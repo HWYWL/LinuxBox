@@ -1,23 +1,35 @@
 #!/bin/sh
-# LinuxBox 安装/配置脚本：可重复执行（升级、重装都走这里）
-# - 自动安装依赖：ip-full / kmod-veth / curl
-# - 下载并校验 Ubuntu Base rootfs（按架构选择 amd64/arm64）
-# - 自动创建 netns + veth 接入 br-lan，DHCP 获取独立 IP
-# - 在子系统内通过 apt 安装 openssh-server，并同步 OpenWrt root 密码
+# LinuxBox 安装 / 切换系统 / 重装脚本（可重复执行）
+#
+# 用法：
+#   install.sh                                  升级或修复当前系统；无系统时安装默认 Ubuntu 24.04.5
+#   install.sh --os alpine --ver 3.22.8         全新安装或切换到指定系统
+#   install.sh --os ubuntu --ver 24.04.5 --reinstall   清空 rootfs 重装当前系统
+#   install.sh ... --password-file <路径>        安装后同时设置 root 密码
+#
+# 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.1.0
+VERSION=0.2.0
 PKG_DIR=/usr/libexec/linuxbox
-DATA_DIR="${LINUXBOX_DATA_DIR:-$(uci -q get linuxbox.main.data_dir 2>/dev/null)}"
+CATALOG=$PKG_DIR/catalog.sh
+STATUS_CLI=/usr/sbin/linuxbox
+DATA_DIR="${LINUXBOX_DATA_DIR:-$(uci -q get linuxbox.main.data_dir 2>/dev/null || true)}"
 [ -n "$DATA_DIR" ] || DATA_DIR=/opt/linuxbox
 ROOTFS="$DATA_DIR/rootfs"
-STATE=/tmp/run/linuxbox
-LOG=/tmp/linuxbox-install.log
+STATE_DIR=/tmp/run/linuxbox
+JOB="$STATE_DIR/job"
+LOG="$STATE_DIR/job.log"
 
-UBUNTU_VER=24.04.5
-SHA_AMD64=e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86
-SHA_ARM64=a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2
-MIRROR_CN=https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/24.04/release
-MIRROR_OFFICIAL=https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release
+OS=""; VER=""; FORCE=0; PW_FILE=""
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--os) OS="$2"; shift 2 ;;
+		--ver) VER="$2"; shift 2 ;;
+		--reinstall) FORCE=1; shift ;;
+		--password-file) PW_FILE="$2"; shift 2 ;;
+		*) shift ;;
+	esac
+done
 
 say() { echo "[linuxbox] $*"; }
 warn() { echo "[linuxbox] 警告: $*" >&2; }
@@ -25,168 +37,380 @@ fail() { echo "[linuxbox] 错误: $*" >&2; exit 1; }
 log() { logger -t linuxbox-install "$*" 2>/dev/null || true; }
 
 [ "$(id -u)" = "0" ] || fail "请以 root 运行"
+[ -f "$CATALOG" ] || fail "缺少镜像目录 $CATALOG"
+. "$CATALOG"
 
-case "$(uname -m)" in
-	x86_64|amd64) ARCH=amd64; ROOTFS_SHA=$SHA_AMD64 ;;
-	aarch64|arm64) ARCH=arm64; ROOTFS_SHA=$SHA_ARM64 ;;
-	*) fail "暂不支持当前架构 $(uname -m)（仅支持 x86_64 / aarch64）" ;;
-esac
-ROOTFS_FILE="ubuntu-base-$UBUNTU_VER-base-$ARCH.tar.gz"
+# ---------- 日志与进度 ----------
+J_RUNNING=0
+J_DONE=0
+J_OK=0
+J_PHASE="prep"
+J_PERCENT=0
+J_MSG=""
+J_STARTED=$(date +%s)
 
-say "LinuxBox v$VERSION 安装程序"
-say "架构: $(uname -m) ($ARCH)  包管理: $( [ -s /etc/apk/arch ] && echo apk || echo opkg )"
-say "数据目录: $DATA_DIR"
-
-is_apk() { [ -s /etc/apk/arch ]; }
-
-pkg_install() {
-	if is_apk; then
-		apk add "$@" >/dev/null 2>&1 || { apk update >/dev/null 2>&1 && apk add "$@" >/dev/null 2>&1; }
-	else
-		opkg install "$@" >/dev/null 2>&1 || { opkg update >/dev/null 2>&1 && opkg install "$@" >/dev/null 2>&1; }
-	fi
+job_flush() {
+	mkdir -p "$STATE_DIR" 2>/dev/null || true
+	{
+		echo "RUNNING=$J_RUNNING"
+		echo "PID=$$"
+		echo "OS=$OS"
+		echo "VER=$VER"
+		echo "FORCE=$FORCE"
+		echo "PHASE=$J_PHASE"
+		echo "PERCENT=$J_PERCENT"
+		echo "MESSAGE=$J_MSG"
+		echo "STARTED_AT=$J_STARTED"
+		echo "UPDATED_AT=$(date +%s)"
+		echo "DONE=$J_DONE"
+		echo "OK=$J_OK"
+	} > "$JOB.tmp.$$" 2>/dev/null && mv -f "$JOB.tmp.$$" "$JOB"
 }
 
-# ---------- 1. 基础配置 ----------
+job_log() {
+	printf '%s\n' "$*" >> "$LOG" 2>/dev/null
+	printf '%s\n' "$*"
+}
+
+job_set() {
+	J_PHASE="$1"; J_PERCENT="$2"; J_MSG="$3"
+	job_flush
+	job_log "[$J_PERCENT%] $3"
+}
+
+job_fail() {
+	J_RUNNING=0; J_DONE=1; J_OK=0; J_PHASE="fail"; J_MSG="$1"
+	job_flush
+	job_log "[错误] $1"
+	log "install failed: $1"
+	rm -f "$DATA_DIR"/*.part "$STATE_DIR/pw.tmp" 2>/dev/null || true
+	exit 1
+}
+
+job_cancel() {
+	J_RUNNING=0; J_DONE=1; J_OK=0; J_PHASE="cancelled"; J_MSG="已取消安装"
+	job_flush
+	job_log "[已取消] 安装被中止"
+	rm -f "$DATA_DIR"/*.part "$STATE_DIR/pw.tmp" 2>/dev/null || true
+	# 切换前的取消：清掉半成品 rootfs.new，旧系统保持原样；若旧 rootfs 已不在则保留 rootfs.new 以免两头落空
+	if [ -x "$ROOTFS/bin/sh" ]; then
+		rm -rf "$ROOTFS.new" 2>/dev/null || true
+	fi
+	exit 143
+}
+
+trap 'job_cancel' TERM INT HUP
+
+# ---------- 防并发：已有安装进程在跑则退出 ----------
+if [ -f "$JOB" ]; then
+	old_pid=$(sed -n 's/^PID=//p' "$JOB" 2>/dev/null | head -1)
+	old_run=$(sed -n 's/^RUNNING=//p' "$JOB" 2>/dev/null | head -1)
+	if [ "$old_run" = "1" ] && [ -n "$old_pid" ] && [ "$old_pid" != "$$" ] && kill -0 "$old_pid" 2>/dev/null; then
+		echo "已有安装任务正在进行（PID $old_pid）" >&2
+		exit 1
+	fi
+fi
+
+# ---------- 读取密码（读完立即删除临时文件） ----------
+PW=""
+if [ -n "$PW_FILE" ] && [ -f "$PW_FILE" ]; then
+	IFS= read -r PW < "$PW_FILE" || true
+	rm -f "$PW_FILE"
+	case "$PW" in
+		*:*) PW=""; warn "密码包含冒号，已忽略，改用默认密码" ;;
+	esac
+fi
+
+lbx_arch || fail "暂不支持当前架构 $(uname -m)（仅支持 x86_64 / aarch64）"
+
+# ---------- 确定目标系统：无参数时升级/修复现有系统 ----------
+NEED_INSTALL=0
+HAVE_ROOTFS=0
+[ -x "$ROOTFS/bin/sh" ] && HAVE_ROOTFS=1
+if [ -z "$OS" ] && [ -z "$VER" ]; then
+	if [ "$HAVE_ROOTFS" = 1 ] && lbx_infer_installed "$ROOTFS"; then
+		OS=$INF_OS; VER=$INF_VER
+		NEED_INSTALL=0
+	else
+		OS=ubuntu; VER=24.04.5
+		NEED_INSTALL=1; FORCE=1
+	fi
+else
+	[ -n "$OS" ] && [ -n "$VER" ] || fail "请同时指定 --os 与 --ver"
+	if [ "$HAVE_ROOTFS" = 1 ] && lbx_infer_installed "$ROOTFS"; then
+		if [ "$FORCE" = 1 ] || [ "$INF_OS" != "$OS" ] || [ "$INF_VER" != "$VER" ]; then
+			NEED_INSTALL=1
+		fi
+	else
+		NEED_INSTALL=1
+	fi
+fi
+img_lookup "$OS" "$VER" || fail "不支持的系统/版本: $OS $VER"
+
+# 保留系统的自定义密码状态（仅在不动 rootfs 时沿用）
+CUSTOM_PW=$(uci -q get linuxbox.main.custom_password 2>/dev/null || true)
+[ -n "$CUSTOM_PW" ] || CUSTOM_PW=0
+
+mkdir -p "$STATE_DIR" "$DATA_DIR" || fail "无法创建 $DATA_DIR"
+: > "$LOG" 2>/dev/null || true
+J_RUNNING=1; J_DONE=0; J_OK=0; J_PHASE="prep"; J_PERCENT=1; J_MSG="准备安装环境"
+job_flush
+trap 'job_cancel' TERM INT HUP
+
+job_set prep 3 "目标系统：$IMG_PRETTY（$(uname -m) / $LBX_ARCH）"
+[ "$NEED_INSTALL" = 1 ] && job_log "安装方式：全新写入 rootfs（替换现有系统）" || job_log "安装方式：保留现有 rootfs，仅修复配置与服务"
+say "LinuxBox v$VERSION 安装程序"
+say "目标系统: $IMG_PRETTY  数据目录: $DATA_DIR"
+
+# ---------- 配置默认项 ----------
 if [ ! -f /etc/config/linuxbox ] && [ -f "$PKG_DIR/config.default" ]; then
 	cp "$PKG_DIR/config.default" /etc/config/linuxbox
 	chmod 644 /etc/config/linuxbox
-	say "写入默认配置 /etc/config/linuxbox"
 fi
 
-# ---------- 2. 依赖 ----------
-if ! ip -V 2>&1 | grep -q iproute2; then
-	say "安装 ip-full ..."
-	pkg_install ip-full || fail "ip-full 安装失败（请检查 opkg/apk 源）"
-fi
-ip -V 2>&1 | grep -q iproute2 || fail "ip-full 安装后仍不可用"
-
-ip link del lbchk0 2>/dev/null || true
-if ip link add lbchk0 type veth peer name lbchk1 2>/dev/null; then
-	ip link del lbchk0 2>/dev/null || true
-else
-	say "安装 kmod-veth ..."
-	pkg_install kmod-veth || true
-	modprobe veth 2>/dev/null || true
-	if ip link add lbchk0 type veth peer name lbchk1 2>/dev/null; then
-		ip link del lbchk0 2>/dev/null || true
+# ---------- 依赖 ----------
+job_set deps 6 "检查依赖（ip-full / kmod-veth / curl）..."
+is_apk() { [ -s /etc/apk/arch ]; }
+pkg_install() {
+	if is_apk; then
+		apk add "$@" >>"$LOG" 2>&1 || { apk update >>"$LOG" 2>&1 && apk add "$@" >>"$LOG" 2>&1; }
 	else
-		fail "内核不支持 veth（缺少 kmod-veth），无法创建虚拟网卡"
+		opkg install "$@" >>"$LOG" 2>&1 || { opkg update >>"$LOG" 2>&1 && opkg install "$@" >>"$LOG" 2>&1; }
+	fi
+}
+
+if ! ip -V 2>&1 | grep -q iproute2; then
+	job_log "安装 ip-full ..."
+	pkg_install ip-full || job_fail "ip-full 安装失败（请检查 opkg/apk 源）"
+fi
+ip -V 2>&1 | grep -q iproute2 || job_fail "ip-full 安装后仍不可用"
+if [ ! -s "$DATA_DIR/rootfs/bin/sh" ] || ! ip link add lbchk0 type veth peer name lbchk1 2>/dev/null; then
+	ip link del lbchk0 2>/dev/null || true
+	command -v curl >/dev/null 2>&1 || job_log "安装 curl ..."
+	command -v curl >/dev/null 2>&1 || pkg_install curl || true
+	if ! ip link add lbchk0 type veth peer name lbchk1 2>/dev/null; then
+		ip link del lbchk0 2>/dev/null || true
+		job_log "安装 kmod-veth ..."
+		pkg_install kmod-veth || true
+		modprobe veth 2>/dev/null || true
+		if ip link add lbchk0 type veth peer name lbchk1 2>/dev/null; then
+			ip link del lbchk0 2>/dev/null || true
+		else
+			job_fail "内核不支持 veth（缺少 kmod-veth），无法创建虚拟网卡"
+		fi
+	else
+		ip link del lbchk0 2>/dev/null || true
 	fi
 fi
-
 if ! command -v curl >/dev/null 2>&1; then
-	say "安装 curl ..."
 	pkg_install curl || true
 	is_apk || pkg_install ca-bundle || true
 fi
-command -v curl >/dev/null 2>&1 || fail "curl 不可用，无法下载根文件系统"
+command -v curl >/dev/null 2>&1 || job_fail "curl 不可用，无法下载根文件系统"
+command -v udhcpc >/dev/null 2>&1 || job_fail "缺少 udhcpc（busybox 默认应自带）"
+command -v sha256sum >/dev/null 2>&1 || job_fail "缺少 sha256sum"
 
-if ! command -v udhcpc >/dev/null 2>&1; then
-	fail "缺少 udhcpc（busybox 默认应自带）"
+# ---------- 磁盘空间检查 ----------
+free_kb=$(df -Pk "$DATA_DIR" 2>/dev/null | awk 'NR==2{print $4}')
+[ -n "$free_kb" ] || free_kb=0
+old_mb=0
+if [ "$NEED_INSTALL" = 1 ] && [ -d "$ROOTFS" ]; then
+	old_mb=$(du -sm "$ROOTFS" 2>/dev/null | awk '{print $1}')
+	[ -n "$old_mb" ] || old_mb=0
 fi
-
-# ---------- 3. 停止旧实例（重装/升级时保留 rootfs） ----------
-if [ -x /usr/sbin/linuxbox ]; then
-	/usr/sbin/linuxbox stop >/dev/null 2>&1 || true
+# 新系统先解压到 rootfs.new，再替换旧系统，因此峰值占用 = 旧系统 + 新系统 + 余量
+need_mb=$((IMG_INSTALLED_MB + old_mb + 120))
+if [ "$NEED_INSTALL" = 1 ] && [ "$free_kb" -lt $((need_mb * 1024)) ]; then
+	job_fail "磁盘空间不足：至少需要 ${need_mb} MB 可用，当前仅 $((free_kb / 1024)) MB"
 fi
+[ "$NEED_INSTALL" = 1 ] && job_log "可用空间 $((free_kb / 1024)) MB，预计需要 ${need_mb} MB"
 
-# ---------- 4. 下载并解压 Ubuntu Base rootfs ----------
-if [ ! -x "$ROOTFS/bin/sh" ] || [ ! -f "$ROOTFS/.linuxbox-image" ]; then
-	mkdir -p "$DATA_DIR" || fail "无法创建 $DATA_DIR"
-	tmp="$DATA_DIR/$ROOTFS_FILE.part"
+# ---------- 下载并解压新 rootfs（此阶段不动现有系统，失败/取消时旧系统保持可用） ----------
+if [ "$NEED_INSTALL" = 1 ]; then
+	job_set prep 4 "准备下载环境 ..."
+	rm -rf "$ROOTFS.new" "$DATA_DIR"/*.part
+
+	tmp="$DATA_DIR/$IMG_FILE.part"
 	ok=0
-	for base in "$MIRROR_CN" "$MIRROR_OFFICIAL"; do
-		[ -n "${LINUXBOX_ROOTFS_URL:-}" ] && base="$LINUXBOX_ROOTFS_URL"
-		say "下载 $ROOTFS_FILE ..."
-		if curl -fL --connect-timeout 20 --retry 2 -o "$tmp" "$base/$ROOTFS_FILE"; then
+	for base in $IMG_MIRRORS; do
+		url="$base/$IMG_FILE"
+		rm -f "$tmp"
+		job_set download 8 "下载 $IMG_FILE ..."
+		job_log "镜像源: $base"
+		curl -fsSL --connect-timeout 20 --retry 2 -o "$tmp" "$url" >>"$LOG" 2>&1 &
+		cpid=$!
+		lastp=-1
+		while kill -0 "$cpid" 2>/dev/null; do
+			sz=$( (wc -c < "$tmp") 2>/dev/null || echo 0)
+			sz=${sz:-0}
+			if [ "$IMG_SIZE" -gt 0 ]; then
+				pct=$((8 + sz * 46 / IMG_SIZE))
+				[ "$pct" -gt 54 ] && pct=54
+				if [ "$pct" != "$lastp" ]; then
+					J_PHASE="download"; J_PERCENT=$pct
+					J_MSG="下载 $IMG_FILE  $((sz / 1024)) KB / $((IMG_SIZE / 1024)) KB"
+					job_flush
+					lastp=$pct
+				fi
+			fi
+			sleep 1
+		done
+		wait "$cpid"
+		rc=$?
+		if [ "$rc" = 0 ] && [ -s "$tmp" ]; then
+			J_PHASE="verify"; J_PERCENT=56; J_MSG="校验 SHA256 ..."; job_flush
 			sum=$(sha256sum "$tmp" | awk '{print $1}')
-			if [ "$sum" = "${LINUXBOX_ROOTFS_SHA256:-$ROOTFS_SHA}" ]; then
+			if [ "$sum" = "$IMG_SHA" ]; then
 				ok=1
 				break
 			fi
-			warn "SHA256 校验失败（$sum），换下一个源"
-			rm -f "$tmp"
+			job_log "SHA256 不匹配（$sum），换下一个源"
 		else
-			warn "从 $base 下载失败"
+			job_log "下载失败（rc=$rc）：$url"
 		fi
+		rm -f "$tmp"
 	done
-	[ "$ok" = 1 ] || fail "rootfs 下载失败，请检查网络后重试"
-	rm -rf "$ROOTFS.new"
+	[ "$ok" = 1 ] || job_fail "镜像下载或校验失败，请检查网络后重试"
+	job_log "下载并校验通过：$IMG_FILE"
+
+	job_set extract 62 "解压 $IMG_PRETTY 根文件系统 ..."
 	mkdir -p "$ROOTFS.new"
-	if ! tar -xzf "$tmp" -C "$ROOTFS.new" 2>/dev/null; then
-		gzip -dc "$tmp" | tar -xf - -C "$ROOTFS.new" || fail "解压 rootfs 失败"
+	if ! gzip -dc "$tmp" | tar -xf - -C "$ROOTFS.new" >>"$LOG" 2>&1; then
+		rm -rf "$ROOTFS.new"
+		job_fail "解压 rootfs 失败（镜像可能损坏）"
 	fi
-	[ -x "$ROOTFS.new/bin/sh" ] || fail "rootfs 内容异常（缺少 /bin/sh）"
-	rm -rf "$ROOTFS"
-	mv "$ROOTFS.new" "$ROOTFS"
-	echo "$ROOTFS_FILE" > "$ROOTFS/.linuxbox-image"
+	if [ ! -x "$ROOTFS.new/bin/sh" ]; then
+		rm -rf "$ROOTFS.new"
+		job_fail "rootfs 内容异常（缺少 /bin/sh）"
+	fi
+	printf 'os=%s\nver=%s\nfile=%s\n' "$OS" "$VER" "$IMG_FILE" > "$ROOTFS.new/.linuxbox-image"
 	rm -f "$tmp"
-	say "rootfs 已解压到 $ROOTFS"
-else
-	say "检测到已有 rootfs，保留并继续配置"
+	job_log "新 rootfs 已解压就绪：$ROOTFS.new"
 fi
 
-# ---------- 5. rootfs 基础配置 ----------
-# apt 源切换国内镜像（Ubuntu Base 默认 archive/security/ports）
-for f in "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources" "$ROOTFS/etc/apt/sources.list"; do
-	[ -f "$f" ] || continue
-	sed -i \
-		-e 's|http://archive.ubuntu.com/ubuntu/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu/|g' \
-		-e 's|http://security.ubuntu.com/ubuntu/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu/|g' \
-		-e 's|http://ports.ubuntu.com/ubuntu-ports/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/|g' \
-		"$f"
+# ---------- 停止旧实例 ----------
+[ "$NEED_INSTALL" = 1 ] && job_set switch 65 "停止旧系统并切换 rootfs ..." || job_log "停止现有实例 ..."
+if [ -x "$STATUS_CLI" ]; then
+	"$STATUS_CLI" stop >>"$LOG" 2>&1 || true
+fi
+# 保证旧挂载点已卸载，避免误删挂载内容（同一挂载点可能被重复挂载，循环卸载至干净）
+still_mounted() {
+	_m="$1"
+	[ "$(df -P "$_m" 2>/dev/null | awk 'NR==2{print $1}')" != "$(df -P "${_m%/*}" 2>/dev/null | awk 'NR==2{print $1}')" ]
+}
+for d in dev/pts dev proc sys; do
+	mnt="$ROOTFS/$d"
+	i=0
+	while [ "$i" -lt 8 ] && grep -qs " $mnt " /proc/mounts; do
+		umount "$mnt" 2>/dev/null || umount -l "$mnt" 2>/dev/null || break
+		i=$((i + 1))
+	done
+	if still_mounted "$mnt"; then
+		[ "$NEED_INSTALL" = 1 ] && [ -d "$ROOTFS.new" ] && rm -rf "$ROOTFS.new"
+		job_fail "无法卸载旧根文件系统挂载点（$mnt），请重启后再试"
+	fi
 done
 
-echo linuxbox > "$ROOTFS/etc/hostname"
-grep -qs '^127.0.1.1[[:space:]]' "$ROOTFS/etc/hosts" || echo '127.0.1.1 linuxbox' >> "$ROOTFS/etc/hosts"
+# ---------- 原子替换 rootfs ----------
+if [ "$NEED_INSTALL" = 1 ]; then
+	rm -rf "$ROOTFS"
+	if ! mv "$ROOTFS.new" "$ROOTFS"; then
+		job_fail "切换根文件系统失败（新系统保留在 $ROOTFS.new，可重启后重试）"
+	fi
+	job_log "rootfs 已就位：$ROOTFS"
+fi
 
-# 阻止 apt 维护脚本尝试启动服务（子系统不用 systemd）
-cat > "$ROOTFS/usr/sbin/policy-rc.d" <<'EOF'
+# ---------- 子系统基础配置 ----------
+configure_base() {
+	echo linuxbox > "$ROOTFS/etc/hostname"
+	grep -qs '^127.0.1.1[[:space:]]' "$ROOTFS/etc/hosts" || echo '127.0.1.1 linuxbox' >> "$ROOTFS/etc/hosts"
+	# 阻止 apt/apk 维护脚本尝试启动服务（子系统不用 systemd/openrc）
+	cat > "$ROOTFS/usr/sbin/policy-rc.d" <<'EOF'
 #!/bin/sh
 exit 101
 EOF
-chmod 755 "$ROOTFS/usr/sbin/policy-rc.d"
+	chmod 755 "$ROOTFS/usr/sbin/policy-rc.d"
 
-# ---------- 6. 启动虚拟网络（DHCP 独立 IP） ----------
-NET_OK=0
-say "创建虚拟网络并获取独立 IP ..."
-if /usr/sbin/linuxbox start; then
-	NET_OK=1
-else
-	warn "虚拟网络启动失败，跳过 apt 安装；请检查后运行 linuxbox start"
+	if [ "$IMG_FAMILY" = "alpine" ]; then
+		mkdir -p "$ROOTFS/etc/apk"
+		# 软件源路径必须带 v 前缀（v3.22），写成 alpine/3.22 会被镜像站 404，
+		# apk 会把 HTTP 404 映射成 ENOENT（"No such file or directory"），排查时极具迷惑性
+		cat > "$ROOTFS/etc/apk/repositories" <<EOF
+https://mirrors.aliyun.com/alpine/v${IMG_BRANCH}/main
+https://mirrors.aliyun.com/alpine/v${IMG_BRANCH}/community
+EOF
+	else
+		for f in "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources" "$ROOTFS/etc/apt/sources.list"; do
+			[ -f "$f" ] || continue
+			sed -i \
+				-e 's|http://archive.ubuntu.com/ubuntu/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu/|g' \
+				-e 's|http://security.ubuntu.com/ubuntu/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu/|g' \
+				-e 's|http://ports.ubuntu.com/ubuntu-ports/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/|g' \
+				"$f"
+		done
+	fi
+}
+configure_base
+
+# 记住当前系统（配置目录）
+uci set "linuxbox.main.os=$OS" 2>/dev/null || true
+uci set "linuxbox.main.ver=$VER" 2>/dev/null || true
+uci set "linuxbox.main.family=$IMG_FAMILY" 2>/dev/null || true
+uci commit linuxbox 2>/dev/null || true
+
+# ---------- 启动虚拟网络（DHCP 独立 IP） ----------
+job_set net 68 "创建独立 IP 网络（DHCP）..."
+if ! "$STATUS_CLI" start >>"$LOG" 2>&1; then
+	job_fail "虚拟网络启动失败：未能通过 DHCP 获取独立 IP，请检查 OpenWrt 网络后重试"
 fi
+job_log "独立网络已就绪，IP: $("$STATUS_CLI" ip 2>/dev/null)"
 
-# ---------- 7. 安装 openssh-server 并配置 ----------
-if [ "$NET_OK" = 1 ]; then
-	say "在 Ubuntu 子系统内安装 openssh-server（首次约 1 分钟）..."
-	{
-		echo "=== apt-get update ==="
-		/usr/sbin/linuxbox exec "DEBIAN_FRONTEND=noninteractive apt-get update"
-		echo "=== apt-get install base packages + openssh-server ==="
-		/usr/sbin/linuxbox exec "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-client openssh-server iproute2 curl ca-certificates iputils-ping"
-	} >"$LOG" 2>&1
-	if [ -x "$ROOTFS/usr/sbin/sshd" ]; then
-		mkdir -p "$ROOTFS/etc/ssh/sshd_config.d" "$ROOTFS/run/sshd"
-		chmod 755 "$ROOTFS/run/sshd"
-		cat > "$ROOTFS/etc/ssh/sshd_config.d/10-linuxbox.conf" <<'EOF'
+# ---------- 安装 SSH 与基础工具 ----------
+if [ "$IMG_FAMILY" = "alpine" ]; then
+	job_set packages 72 "apk update ..."
+	"$STATUS_CLI" exec "apk update" >>"$LOG" 2>&1 || job_fail "apk update 失败，请检查网络与镜像源"
+	job_set packages 80 "安装 openssh-server / iproute2 / curl ..."
+	"$STATUS_CLI" exec "apk add --no-cache openssh-server iproute2 curl ca-certificates" >>"$LOG" 2>&1 \
+		|| job_fail "apk 安装 openssh-server 等组件失败"
+else
+	job_set packages 72 "apt-get update ..."
+	"$STATUS_CLI" exec "DEBIAN_FRONTEND=noninteractive apt-get update" >>"$LOG" 2>&1 \
+		|| job_fail "apt-get update 失败，请检查网络与镜像源"
+	job_set packages 80 "安装 openssh-server / iproute2 / curl（约 1 分钟）..."
+	"$STATUS_CLI" exec "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-client openssh-server iproute2 curl ca-certificates iputils-ping" >>"$LOG" 2>&1 \
+		|| job_fail "apt 安装 openssh-server 等组件失败"
+fi
+[ -x "$ROOTFS/usr/sbin/sshd" ] || job_fail "openssh-server 未安装成功（请查看日志）"
+
+# ---------- SSH 配置 ----------
+job_set config 90 "配置 SSH 服务 ..."
+mkdir -p "$ROOTFS/etc/ssh/sshd_config.d" "$ROOTFS/run/sshd"
+chmod 755 "$ROOTFS/run/sshd"
+cat > "$ROOTFS/etc/ssh/sshd_config.d/10-linuxbox.conf" <<'EOF'
 PermitRootLogin yes
 PasswordAuthentication yes
 PubkeyAuthentication yes
 UseDNS no
 EOF
-		if ! grep -qs '^[[:space:]]*Include[[:space:]]*/etc/ssh/sshd_config.d' "$ROOTFS/etc/ssh/sshd_config"; then
-			printf 'Include /etc/ssh/sshd_config.d/*.conf\n' > "$ROOTFS/etc/ssh/sshd_config.tmp"
-			cat "$ROOTFS/etc/ssh/sshd_config" >> "$ROOTFS/etc/ssh/sshd_config.tmp" 2>/dev/null || true
-			mv -f "$ROOTFS/etc/ssh/sshd_config.tmp" "$ROOTFS/etc/ssh/sshd_config"
-		fi
-		say "openssh-server 安装完成"
-	else
-		warn "openssh-server 安装失败，详情见 $LOG（不影响 linuxbox shell 使用）"
+if [ -f "$ROOTFS/etc/ssh/sshd_config" ]; then
+	if ! grep -qs '^[[:space:]]*Include[[:space:]]\+/etc/ssh/sshd_config.d' "$ROOTFS/etc/ssh/sshd_config"; then
+		{ printf 'Include /etc/ssh/sshd_config.d/*.conf\n'; cat "$ROOTFS/etc/ssh/sshd_config"; } > "$ROOTFS/etc/ssh/sshd_config.tmp"
+		mv -f "$ROOTFS/etc/ssh/sshd_config.tmp" "$ROOTFS/etc/ssh/sshd_config"
 	fi
+else
+	printf 'Include /etc/ssh/sshd_config.d/*.conf\n' > "$ROOTFS/etc/ssh/sshd_config"
 fi
+"$STATUS_CLI" exec "ssh-keygen -A" >>"$LOG" 2>&1 || true
 
-# 把 OpenWrt 的 root 密码哈希同步到 Ubuntu，方便直接 ssh 登录
+# ---------- root 密码 ----------
+set_guest_password() {
+	[ -f "$ROOTFS/etc/shadow" ] || return 1
+	[ -x "$ROOTFS/usr/sbin/chpasswd" ] || return 1
+	printf 'root:%s\n' "$1" | chroot "$ROOTFS" /usr/sbin/chpasswd >/dev/null 2>&1 || return 1
+	grep -qs '^root:[^!*]' "$ROOTFS/etc/shadow" || return 1
+	return 0
+}
+
 sync_root_password() {
 	hash=$(awk -F: '$1=="root"{print $2}' /etc/shadow 2>/dev/null)
 	[ -n "$hash" ] || return 0
@@ -200,31 +424,55 @@ sync_root_password() {
 		chmod 640 "$ROOTFS/etc/shadow.lbtmp"
 		chown 0:0 "$ROOTFS/etc/shadow.lbtmp" 2>/dev/null || true
 		mv -f "$ROOTFS/etc/shadow.lbtmp" "$ROOTFS/etc/shadow"
-		say "已同步 root 密码（与 OpenWrt root 相同）"
-	else
-		rm -f "$ROOTFS/etc/shadow.lbtmp"
+		return 0
 	fi
+	rm -f "$ROOTFS/etc/shadow.lbtmp"
+	return 1
 }
-sync_root_password
 
-# ---------- 8. 重启子系统并启用开机自启 ----------
-if [ "$NET_OK" = 1 ]; then
-	/usr/sbin/linuxbox restart >/dev/null 2>&1 || warn "重启 LinuxBox 失败"
+job_set password 94 "设置 root 密码 ..."
+if [ -n "$PW" ]; then
+	if set_guest_password "$PW"; then
+		CUSTOM_PW=1
+		uci set linuxbox.main.custom_password=1 2>/dev/null || true
+		job_log "已设置自定义 root 密码"
+	else
+		job_fail "设置 root 密码失败（密码可能包含不支持的字符）"
+	fi
+elif [ "$NEED_INSTALL" = 1 ]; then
+	if sync_root_password; then
+		CUSTOM_PW=0
+		uci set linuxbox.main.custom_password=0 2>/dev/null || true
+		job_log "root 密码已同步为 OpenWrt root 密码"
+	fi
 fi
+uci commit linuxbox 2>/dev/null || true
 
+# ---------- 重启并启用开机自启 ----------
+job_set config 97 "启动子系统与 SSH 服务 ..."
+if ! "$STATUS_CLI" restart >>"$LOG" 2>&1; then
+	job_fail "子系统启动失败（请查看日志）"
+fi
+sleep 1
+if [ ! -f "$ROOTFS/run/sshd.pid" ] || ! kill -0 "$(cat "$ROOTFS/run/sshd.pid" 2>/dev/null)" 2>/dev/null; then
+	job_log "警告：sshd 未在预期时间内启动，可在页面点击重启或查看日志"
+fi
 if [ -x /etc/init.d/linuxbox ]; then
 	/etc/init.d/linuxbox enable >/dev/null 2>&1 || true
 fi
 
-IP=$(/usr/sbin/linuxbox ip 2>/dev/null)
+# ---------- 完成 ----------
+IP=$("$STATUS_CLI" ip 2>/dev/null)
+J_RUNNING=0; J_DONE=1; J_OK=1; J_PHASE="done"; J_PERCENT=100
+J_MSG="安装完成，IP: ${IP:-未知}"
+job_flush
+job_log "[100%] 安装完成：$IMG_PRETTY，IP: ${IP:-未知}"
+[ -x "$ROOTFS/usr/sbin/sshd" ] && job_log "SSH：ssh root@${IP:-<IP>}"
+log "install ok os=$OS ver=$VER ip=$IP custom_pw=$CUSTOM_PW"
 echo
 say "安装完成"
-if [ -n "$IP" ]; then
-	say "  子系统 IP : $IP"
-	[ -x "$ROOTFS/usr/sbin/sshd" ] && say "  SSH 登录  : ssh root@$IP  （密码与 OpenWrt root 相同）"
-else
-	say "  子系统当前未获取到 IP，可运行 linuxbox start 重试"
-fi
-say "  进入终端  : linuxbox shell"
-say "  查看状态  : linuxbox status"
-say "  卸载清理  : linuxbox uninstall"
+say "  系统    : $IMG_PRETTY"
+[ -n "$IP" ] && say "  独立 IP : $IP"
+[ -n "$IP" ] && say "  SSH 登录: ssh root@$IP"
+say "  日志    : $LOG"
+exit 0

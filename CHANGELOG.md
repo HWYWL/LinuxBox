@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.2.0 (2026-12-15)
+
+LuCI 可视化管理页面 + 多系统安装。
+
+- 新增 LuCI 页面 `服务 → LinuxBox 子系统`（view `linuxbox/main`，ACL `luci-app-linuxbox`）：
+  - Hero 状态区：运行状态、当前系统、独立 IP、`ssh root@IP`、网关、运行时长、SSH 状态
+  - 4 个实时仪表：磁盘圆环、内存圆环、CPU 实时折线、rootfs 占用圆环
+  - 系统卡片（Ubuntu / Alpine，预留 Debian / Arch）+ 版本卡片
+  - 选完确认即后台安装：百分比、步骤条、终端日志、取消任务，页面自动轮询刷新
+  - root 密码修改（显示切换 + 强度条）、启动/停止/重启/刷新/卸载
+- 新增镜像目录 `catalog.sh` 与镜像元数据：Ubuntu 24.04.5 / 22.04.5、Alpine 3.22.8 / 3.20.9（amd64/arm64 或 x86_64/aarch64，内置 SHA256 与备用镜像）
+- `linuxbox` 新增命令：`catalog`、`info`（JSON）、`install`、`install-stop`、`passwd`
+- `install.sh` 支持 `--os` / `--ver` / `--reinstall` / `--password-file`：任意系统/版本切换与同系统重装；后台任务状态写入 `/tmp/run/linuxbox/job` 与 `job.log`
+- 子系统 `/dev` 改为独立 `tmpfs` + `mknod` 设备节点（null/zero/full/random/urandom/tty/console + fd/std* 软链），`/dev/pts` 独立 `devpts`（`ptmxmode=666`），不再 bind 宿主精简 `/dev`
+- 挂载改为“先清理再重建”并自检设备节点与 `/proc` 可见性，避免旧版本残留挂载（如 512k noexec 的 `/dev`）被沿用；`unmount_rootfs` 循环卸载重复挂载点
+- 修复 Alpine 软件源地址缺少 `v` 前缀导致镜像 404（apk 将 404 报为 `No such file or directory`）的问题；Alpine 源改用阿里云 HTTPS
+- 修复下载进度在文件尚未创建时的 `wc -c` 报错
+- LuCI 页面挂在 `admin/services/linuxbox`，解包安装后自动清理 LuCI 缓存并重载 rpcd
+
 ## v0.1.0 (2026-12-15)
 
 首个可用版本。

@@ -3,7 +3,7 @@
 # 支持 OpenWrt 24.10+（opkg）与 25.x（apk）
 set -e
 
-VER=0.1.0
+VER=0.2.0
 
 [ "$(id -u)" = "0" ] || { echo "请以 root 运行"; exit 1; }
 
@@ -18,11 +18,14 @@ fi
 
 if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
 	cat <<EOF
-LinuxBox v$VER - 在 OpenWrt 上运行完整 Ubuntu（独立 IP）
+LinuxBox v$VER - 在 OpenWrt 上运行带独立 IP 的完整 Linux 子系统
 用法:
-  sh linuxbox-$VER.run              安装 / 升级
-  sh linuxbox-$VER.run --uninstall  卸载并清理虚拟网络
-  linuxbox status|start|stop|shell  日常管理
+  sh linuxbox-$VER.run                          升级/修复当前系统；全新设备默认安装 Ubuntu 24.04.5
+  sh linuxbox-$VER.run --os alpine --ver 3.22.8 安装或切换到指定系统
+  sh linuxbox-$VER.run --os ubuntu --ver 24.04.5 --reinstall  清空并重新安装
+  sh linuxbox-$VER.run --uninstall              卸载并清理虚拟网络
+  linuxbox status|start|stop|shell              命令行管理
+  LuCI 页面: 服务 -> LinuxBox 子系统
 EOF
 	exit 0
 fi
@@ -40,8 +43,16 @@ echo "正在解包..."
 tail -n +"$N" "$0" | tar -xzf - -C / || { echo "错误：解包失败"; exit 1; }
 
 chmod 755 /usr/sbin/linuxbox /etc/init.d/linuxbox /usr/libexec/linuxbox/*.sh /usr/libexec/linuxbox/udhcpc.script 2>/dev/null || true
+chmod 644 /usr/libexec/linuxbox/config.default /usr/share/luci/menu.d/luci-app-linuxbox.json /usr/share/rpcd/acl.d/luci-app-linuxbox.json 2>/dev/null || true
 chown -R root:root /usr/sbin/linuxbox /etc/init.d/linuxbox /usr/libexec/linuxbox 2>/dev/null || true
+chown -R root:root /usr/share/luci/menu.d/luci-app-linuxbox.json /usr/share/rpcd/acl.d/luci-app-linuxbox.json /www/luci-static/resources/view/linuxbox /www/luci-static/resources/app-icons/linuxbox.svg 2>/dev/null || true
 
-/usr/libexec/linuxbox/install.sh
+# 让 LuCI 重新加载菜单与 ACL（旧会话需重新登录后生效）
+rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
+if [ -x /etc/init.d/rpcd ]; then
+	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+fi
+
+/usr/libexec/linuxbox/install.sh "$@"
 exit $?
 __PAYLOAD_BELOW__

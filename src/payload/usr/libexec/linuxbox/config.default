@@ -9,3 +9,9 @@ config linuxbox 'main'
 	# 卸载重装后同一台设备仍是同一 MAC，DHCP 不会与别的设备冲突
 	option mac ''
 	option dhcp_timeout '25'
+	# 当前安装的系统与版本（由安装脚本写入，供 LuCI 页面识别）
+	option os 'ubuntu'
+	option ver '24.04.5'
+	option family 'ubuntu'
+	# 是否设置过自定义 root 密码
+	option custom_password '0'
