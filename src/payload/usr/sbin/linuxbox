@@ -1,0 +1,342 @@
+#!/bin/sh
+# LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Ubuntu 用户态
+# 用法: linuxbox <start|stop|restart|status|shell|exec|ip|uninstall|version>
+
+VERSION=0.1.0
+STATE_DIR=/tmp/run/linuxbox
+CFG_FILE=/etc/config/linuxbox
+DEFAULT_CFG=/usr/libexec/linuxbox/config.default
+
+log() { logger -t linuxbox "$*" 2>/dev/null || true; }
+info() { echo "$*"; }
+err() { echo "错误: $*" >&2; }
+
+[ -f "$CFG_FILE" ] || [ ! -f "$DEFAULT_CFG" ] || cp "$DEFAULT_CFG" "$CFG_FILE" 2>/dev/null || true
+
+cfg() {
+	local v
+	v=$(uci -q get "linuxbox.main.$1" 2>/dev/null) || v=""
+	[ -n "$v" ] || v="$2"
+	echo "$v"
+}
+
+DATA_DIR=$(cfg data_dir /opt/linuxbox)
+ROOTFS="$DATA_DIR/rootfs"
+NS=$(cfg namespace linuxbox)
+HOST_IF=$(cfg host_if lb-host)
+GUEST_IF=$(cfg guest_if lb-linux)
+LAN_IF=$(cfg lan_if br-lan)
+MAC=$(cfg mac "")
+DHCP_TIMEOUT=$(cfg dhcp_timeout 25)
+ROOTFS_PATH=$ROOTFS
+
+require_root() {
+	[ "$(id -u)" = "0" ] || { err "请以 root 运行"; exit 1; }
+}
+
+require_deps() {
+	command -v ip >/dev/null 2>&1 || { err "缺少 ip 命令"; exit 1; }
+	ip -V 2>&1 | grep -q iproute2 || { err "需要 ip-full（当前 ip 不支持网络命名空间）"; exit 1; }
+	command -v udhcpc >/dev/null 2>&1 || { err "缺少 udhcpc"; exit 1; }
+}
+
+ns_exists() {
+	ip netns list 2>/dev/null | awk '{print $1}' | grep -qx "$NS"
+}
+
+lease_get() {
+	sed -n "s/^$1=//p" "$STATE_DIR/lease" 2>/dev/null | head -1
+}
+
+is_running() {
+	ns_exists || return 1
+	ip link show dev "$HOST_IF" >/dev/null 2>&1 || return 1
+	[ -n "$(lease_get IP)" ] || return 1
+	return 0
+}
+
+derive_mac() {
+	local base suffix
+	base=$(cat "/sys/class/net/$LAN_IF/address" 2>/dev/null)
+	suffix=""
+	case "$base" in
+		*:*:*) suffix=$(echo "$base" | awk -F: '{print $4":"$5":"$6}') ;;
+	esac
+	[ -n "$suffix" ] || suffix="01:00:01"
+	echo "02:4c:42:$suffix"
+}
+
+ensure_mac() {
+	if [ -z "$MAC" ]; then
+		MAC=$(derive_mac)
+		if command -v uci >/dev/null 2>&1 && [ -f "$CFG_FILE" ]; then
+			uci set "linuxbox.main.mac=$MAC" 2>/dev/null && uci commit linuxbox 2>/dev/null || true
+		fi
+	fi
+}
+
+unmount_rootfs() {
+	local d mnt
+	for d in dev/pts dev proc sys; do
+		mnt="$ROOTFS/$d"
+		if grep -qs " $mnt " /proc/mounts; then
+			umount "$mnt" 2>/dev/null || umount -l "$mnt" 2>/dev/null || true
+		fi
+	done
+}
+
+mount_rootfs() {
+	mkdir -p "$ROOTFS/proc" "$ROOTFS/sys" "$ROOTFS/dev" "$ROOTFS/dev/pts" "$ROOTFS/run" "$ROOTFS/tmp"
+	grep -qs " $ROOTFS/proc " /proc/mounts || mount -t proc proc "$ROOTFS/proc" || return 1
+	grep -qs " $ROOTFS/sys " /proc/mounts || mount -t sysfs sysfs "$ROOTFS/sys" || return 1
+	grep -qs " $ROOTFS/dev " /proc/mounts || mount -o bind /dev "$ROOTFS/dev" || return 1
+	grep -qs " $ROOTFS/dev/pts " /proc/mounts || mount -o bind /dev/pts "$ROOTFS/dev/pts" || return 1
+	return 0
+}
+
+kill_ns_procs() {
+	local pids i
+	ns_exists || return 0
+	pids=$(ip netns pids "$NS" 2>/dev/null)
+	[ -n "$pids" ] || return 0
+	kill -TERM $pids 2>/dev/null || true
+	i=0
+	while [ "$i" -lt 5 ]; do
+		sleep 1
+		[ -z "$(ip netns pids "$NS" 2>/dev/null)" ] && return 0
+		i=$((i + 1))
+	done
+	pids=$(ip netns pids "$NS" 2>/dev/null)
+	[ -n "$pids" ] && kill -KILL $pids 2>/dev/null || true
+	sleep 1
+	return 0
+}
+
+cleanup_net() {
+	# 1. 先结束残留在该 netns 内的进程（sshd/udhcpc 等）
+	kill_ns_procs
+	# 2. 清理 pid 文件与 host 侧 veth（删除一端会连带删除另一端）
+	[ -f "$STATE_DIR/udhcpc.pid" ] && kill "$(cat "$STATE_DIR/udhcpc.pid" 2>/dev/null)" 2>/dev/null || true
+	rm -f "$STATE_DIR/udhcpc.pid" "$STATE_DIR/sshd.pid"
+	ip link del dev "$HOST_IF" 2>/dev/null || true
+	# 3. 删除 netns；若元数据残留（异常断电等）一并清掉
+	ip netns del "$NS" 2>/dev/null || true
+	rm -f "/var/run/netns/$NS" 2>/dev/null || true
+	rm -f "$STATE_DIR/lease"
+}
+
+start_sshd() {
+	[ -x "$ROOTFS/usr/sbin/sshd" ] || return 0
+	mkdir -p "$ROOTFS/run/sshd"
+	chmod 755 "$ROOTFS/run/sshd"
+	if [ ! -f "$ROOTFS/etc/ssh/ssh_host_ed25519_key" ]; then
+		ip netns exec "$NS" chroot "$ROOTFS" /usr/bin/ssh-keygen -A >/dev/null 2>&1 || true
+	fi
+	if ip netns exec "$NS" chroot "$ROOTFS" /usr/sbin/sshd \
+		-o PermitRootLogin=yes -o PasswordAuthentication=yes >/dev/null 2>&1; then
+		log "sshd started"
+		return 0
+	fi
+	log "sshd failed to start"
+	return 1
+}
+
+cmd_start() {
+	require_root
+	require_deps
+	[ -x "$ROOTFS/bin/sh" ] || { err "未安装根文件系统（$ROOTFS），请先运行安装程序"; exit 1; }
+	ip link show dev "$LAN_IF" >/dev/null 2>&1 || { err "找不到网桥 $LAN_IF，无法接入局域网"; exit 1; }
+
+	if is_running; then
+		info "LinuxBox 已在运行，IP: $(lease_get IP)"
+		return 0
+	fi
+
+	mkdir -p "$STATE_DIR" "$DATA_DIR"
+	# 先清理旧的 netns/veth/进程，再卸载残留挂载，保证重复 start / 重装都不冲突
+	cleanup_net
+	unmount_rootfs
+	ensure_mac
+
+	ip netns add "$NS" || { err "创建网络命名空间失败"; exit 1; }
+	if ! ip link add "$HOST_IF" type veth peer name "$GUEST_IF"; then
+		ip netns del "$NS" 2>/dev/null || true
+		err "创建 veth 对失败（是否缺少 kmod-veth？）"
+		exit 1
+	fi
+	ip link set "$GUEST_IF" netns "$NS" || { cleanup_net; err "无法将 veth 移入命名空间"; exit 1; }
+	ip link set "$HOST_IF" master "$LAN_IF" up || { cleanup_net; err "无法把 $HOST_IF 加入 $LAN_IF"; exit 1; }
+
+	ip netns exec "$NS" ip link set lo up
+	ip netns exec "$NS" ip link set dev "$GUEST_IF" address "$MAC" || { cleanup_net; err "设置 MAC 失败"; exit 1; }
+	ip netns exec "$NS" ip link set dev "$GUEST_IF" up
+
+	: > "$STATE_DIR/lease"
+	rm -f "$STATE_DIR/leasefail"
+	ip netns exec "$NS" udhcpc -i "$GUEST_IF" -s /usr/libexec/linuxbox/udhcpc.script \
+		-x hostname:linuxbox -p "$STATE_DIR/udhcpc.pid" -b -t 6 -T 2 -A 3 \
+		>/dev/null 2>&1 </dev/null &
+
+	i=0
+	while [ "$i" -lt "$DHCP_TIMEOUT" ]; do
+		[ -n "$(lease_get IP)" ] && break
+		sleep 1
+		i=$((i + 1))
+	done
+	IP=$(lease_get IP)
+	if [ -z "$IP" ]; then
+		cleanup_net
+		err "DHCP 获取地址超时（$DHCP_TIMEOUT 秒），已清理虚拟网卡"
+		exit 1
+	fi
+
+	if ! mount_rootfs; then
+		cleanup_net
+		err "挂载根文件系统失败"
+		exit 1
+	fi
+
+	start_sshd || true
+
+	GW=$(lease_get ROUTER)
+	DNS=$(lease_get DNS)
+	{
+		echo "STARTED_AT=$(date +%s)"
+		echo "IP=$IP"
+		echo "GATEWAY=$GW"
+		echo "DNS=$DNS"
+		echo "MAC=$MAC"
+	} > "$STATE_DIR/state"
+	log "started ip=$IP gw=$GW if=$GUEST_IF ns=$NS"
+
+	info "LinuxBox 已启动"
+	info "  IP      : $IP"
+	info "  网关    : $GW"
+	info "  网卡    : $HOST_IF -> $LAN_IF / netns $NS:$GUEST_IF ($MAC)"
+	if [ -x "$ROOTFS/usr/sbin/sshd" ]; then
+		info "  SSH     : ssh root@$IP  （密码与 OpenWrt root 相同）"
+	fi
+	info "  进入终端: linuxbox shell"
+}
+
+cmd_stop() {
+	require_root
+	# 先结束 netns 内进程，再卸载挂载点，最后删 veth/netns
+	kill_ns_procs
+	unmount_rootfs
+	cleanup_net
+	rm -f "$STATE_DIR/state" "$STATE_DIR/leasefail"
+	log "stopped"
+	info "LinuxBox 已停止（根文件系统保留在 $ROOTFS）"
+}
+
+cmd_restart() {
+	cmd_stop >/dev/null 2>&1 || true
+	cmd_start
+}
+
+cmd_status() {
+	if is_running; then
+		IP=$(lease_get IP)
+		info "状态    : 运行中"
+		info "IP 地址 : $IP"
+		info "MAC     : $(lease_get MAC)"
+		info "网关    : $(lease_get ROUTER)"
+		info "DNS     : $(lease_get DNS)"
+		info "网络    : br=$LAN_IF  host_if=$HOST_IF  netns=$NS  guest_if=$GUEST_IF"
+		if [ -f "$ROOTFS/etc/os-release" ]; then
+			OSNAME=$(sed -n 's/^PRETTY_NAME=//p' "$ROOTFS/etc/os-release" | tr -d '"')
+			info "系统    : $OSNAME ($ROOTFS)"
+		fi
+		if [ -f "$ROOTFS/run/sshd.pid" ] && kill -0 "$(cat "$ROOTFS/run/sshd.pid" 2>/dev/null)" 2>/dev/null; then
+			info "SSH     : 已启动（ssh root@$IP）"
+		else
+			info "SSH     : 未运行"
+		fi
+		info "进入终端: linuxbox shell"
+	else
+		info "状态    : 已停止"
+		if [ -x "$ROOTFS/bin/sh" ]; then
+			info "根文件系统: 已安装（$ROOTFS）"
+		else
+			info "根文件系统: 未安装"
+		fi
+	fi
+}
+
+cmd_shell() {
+	require_root
+	is_running || { err "LinuxBox 未运行，请先 linuxbox start"; exit 1; }
+	exec ip netns exec "$NS" chroot "$ROOTFS" /usr/bin/env -i \
+		HOME=/root TERM="${TERM:-xterm}" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+		/bin/bash -l
+}
+
+cmd_exec() {
+	require_root
+	[ "$#" -gt 0 ] || { err "用法: linuxbox exec <命令...>"; exit 1; }
+	is_running || { err "LinuxBox 未运行，请先 linuxbox start"; exit 1; }
+	exec ip netns exec "$NS" chroot "$ROOTFS" /usr/bin/env -i \
+		HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+		/bin/sh -c "$*"
+}
+
+cmd_ip() {
+	IP=$(lease_get IP)
+	[ -n "$IP" ] || exit 1
+	echo "$IP"
+}
+
+cmd_uninstall() {
+	require_root
+	keep=0
+	for a in "$@"; do
+		[ "$a" = "--keep-data" ] && keep=1
+	done
+
+	cmd_stop >/dev/null 2>&1 || true
+
+	[ -x /etc/init.d/linuxbox ] && /etc/init.d/linuxbox disable >/dev/null 2>&1 || true
+	rm -f /etc/rc.d/S*linuxbox /etc/rc.d/K*linuxbox
+	rm -f /usr/sbin/linuxbox /etc/init.d/linuxbox /etc/config/linuxbox
+	rm -rf /usr/libexec/linuxbox "$STATE_DIR"
+
+	if [ "$keep" = 1 ]; then
+		info "已卸载 LinuxBox（保留数据目录 $DATA_DIR）"
+	else
+		rm -rf "$DATA_DIR"
+		info "已卸载 LinuxBox，并删除数据目录 $DATA_DIR"
+	fi
+	info "网络清理完成：netns=$NS、veth=$HOST_IF 均已删除"
+}
+
+usage() {
+	cat <<EOF
+LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
+
+用法: linuxbox <命令>
+  start              创建 netns/veth 并通过 DHCP 获取独立 IP，启动系统
+  stop               停止系统并清理网络（根文件系统保留）
+  restart            重启
+  status             查看状态、IP、系统信息
+  ip                 仅输出 IP 地址
+  shell              进入子系统终端（bash）
+  exec <命令...>     在子系统内执行命令
+  uninstall [--keep-data]  卸载并清理网络与文件
+  version            版本号
+EOF
+}
+
+case "$1" in
+	start) shift; cmd_start "$@" ;;
+	stop) shift; cmd_stop "$@" ;;
+	restart) shift; cmd_restart "$@" ;;
+	status) shift; cmd_status "$@" ;;
+	ip) shift; cmd_ip "$@" ;;
+	shell) shift; cmd_shell "$@" ;;
+	exec) shift; cmd_exec "$@" ;;
+	uninstall) shift; cmd_uninstall "$@" ;;
+	version|--version) echo "$VERSION" ;;
+	""|help|--help|-h) usage ;;
+	*) err "未知命令: $1"; usage; exit 1 ;;
+esac

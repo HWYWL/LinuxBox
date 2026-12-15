@@ -1,0 +1,11 @@
+config linuxbox 'main'
+	option enabled '1'
+	option data_dir '/opt/linuxbox'
+	option namespace 'linuxbox'
+	option host_if 'lb-host'
+	option guest_if 'lb-linux'
+	option lan_if 'br-lan'
+	# MAC 首次启动时按 br-lan MAC 派生（02:4c:42:xx:xx:xx）并写回此处；
+	# 卸载重装后同一台设备仍是同一 MAC，DHCP 不会与别的设备冲突
+	option mac ''
+	option dhcp_timeout '25'

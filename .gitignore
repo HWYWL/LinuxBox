@@ -1,0 +1,4 @@
+# build outputs
+.build/
+dist/*.part
+*.log

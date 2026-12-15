@@ -1,0 +1,20 @@
+#!/bin/sh /etc/rc.common
+# LinuxBox 开机自启：br-lan 就绪后建立 netns/veth 并获取 DHCP 地址
+START=99
+STOP=10
+
+start() {
+	/usr/sbin/linuxbox start >/dev/null 2>&1 || logger -t linuxbox "boot start failed"
+}
+
+stop() {
+	/usr/sbin/linuxbox stop >/dev/null 2>&1 || true
+}
+
+restart() {
+	/usr/sbin/linuxbox restart
+}
+
+status() {
+	/usr/sbin/linuxbox status
+}

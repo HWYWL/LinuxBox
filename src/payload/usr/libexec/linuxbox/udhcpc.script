@@ -1,0 +1,62 @@
+#!/bin/sh
+# udhcpc 回调脚本（仅在 LinuxBox 的 netns 内运行，不触碰宿主 /etc/resolv.conf）
+# 环境变量由 udhcpc 提供：$interface $ip $subnet $router $dns $domain $lease ...
+
+STATE=/tmp/run/linuxbox
+ROOTFS="${LINUXBOX_ROOTFS:-}"
+if [ -z "$ROOTFS" ]; then
+	dir=$(uci -q get linuxbox.main.data_dir 2>/dev/null) || dir=""
+	[ -n "$dir" ] || dir=/opt/linuxbox
+	ROOTFS="$dir/rootfs"
+fi
+mkdir -p "$STATE" 2>/dev/null || true
+
+log() { logger -t linuxbox-dhcp "$*" 2>/dev/null || true; }
+
+netmask_to_prefix() {
+	echo "$1" | awk -F. '{n=0; for(i=1;i<=4;i++){x=$i; while(x>0){n+=x%2; x=int(x/2)}} print n}'
+}
+
+case "$1" in
+	deconfig)
+		ip addr flush dev "$interface" 2>/dev/null
+		ip link set dev "$interface" up
+		rm -f "$STATE/lease"
+		;;
+	bound|renew)
+		prefix=$(netmask_to_prefix "${subnet:-255.255.255.0}")
+		ip addr flush dev "$interface" 2>/dev/null
+		ip addr add "$ip/$prefix" dev "$interface" || exit 1
+		if [ -n "$router" ]; then
+			set -- $router
+			ip route replace default via "$1" dev "$interface"
+		fi
+		{
+			echo "IP=$ip"
+			echo "PREFIX=$prefix"
+			echo "ROUTER=$router"
+			echo "DNS=$dns"
+			echo "SUBNET=$subnet"
+			echo "LEASE=$lease"
+			echo "MAC=$(cat /sys/class/net/$interface/address 2>/dev/null)"
+			echo "TIME=$(date +%s)"
+		} > "$STATE/lease.tmp" && mv -f "$STATE/lease.tmp" "$STATE/lease"
+		# 更新子系统内的 DNS 配置
+		if [ -d "$ROOTFS/etc" ]; then
+			{
+				for d in $dns; do
+					echo "nameserver $d"
+				done
+				[ -n "$domain" ] && echo "search $domain"
+			} > "$ROOTFS/etc/resolv.conf.tmp" 2>/dev/null && \
+				mv -f "$ROOTFS/etc/resolv.conf.tmp" "$ROOTFS/etc/resolv.conf" 2>/dev/null
+		fi
+		rm -f "$STATE/leasefail"
+		log "bound $ip/$prefix via $router dns=$dns"
+		;;
+	leasefail|nak)
+		log "lease failed: $1"
+		touch "$STATE/leasefail"
+		;;
+esac
+exit 0
