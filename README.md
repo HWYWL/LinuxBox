@@ -4,7 +4,7 @@
 
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
-> 安装包：`dist/linuxbox-0.2.1.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+> 安装包：`dist/linuxbox-0.2.2.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
 
 ## 支持的宿主环境
 
@@ -35,6 +35,7 @@
 ## 特性
 
 - **LuCI 页面**（`服务 → LinuxBox 子系统`）：实时仪表盘（CPU 折线、内存/磁盘/rootfs 占用环）、系统与版本卡片、安装进度与终端日志、root 密码修改、启动/停止/重启/卸载。
+- **自动识别硬盘、下拉选择安装位置**：自动扫描内置存储（OpenWrt 系统盘）与已插入的硬盘/分区，页面下拉框直接选择装在哪块盘；未挂载的 ext4 / f2fs 分区会在安装时自动挂载并配置开机自动挂载，切换硬盘成功后自动清理原硬盘上的 LinuxBox 数据。
 - **选完即装**：选择系统与版本 → 确认 → 后台立即开始安装，页面实时显示百分比、步骤条与日志，可随时取消。
 - **可换系统、可重装**：换系统 / 换版本 / 同系统重装都走同一套自动流程（停止旧实例 → 清理挂载 → 重新下载解压 → 重建网络 → 安装 SSH → 启动）。
 - **独立 IP**：通过 DHCP 从局域网获取与 OpenWrt 同网段的独立 IPv4 地址，无需 NAT、无需端口映射。
@@ -49,11 +50,18 @@
 
 ```sh
 # 安装 / 升级（在 OpenWrt 上以 root 运行）
-sh linuxbox-0.2.1.run
+sh linuxbox-0.2.2.run
 
 # 安装或切换到指定系统（命令行）
-sh linuxbox-0.2.1.run --os alpine --ver 3.22.8
-sh linuxbox-0.2.1.run --os ubuntu --ver 22.04.5 --reinstall
+sh linuxbox-0.2.2.run --os alpine --ver 3.22.8
+sh linuxbox-0.2.2.run --os ubuntu --ver 22.04.5 --reinstall
+
+# 查看自动识别到的硬盘（JSON，含容量/可用空间/是否已挂载/是否当前使用）
+linuxbox disks
+
+# 安装到指定硬盘（硬盘 ID 来自 linuxbox disks，也可以是页面下拉选择）
+linuxbox install alpine 3.22.8 '' 1 'dev:/dev/sdb'
+sh linuxbox-0.2.2.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
 
 # 查看状态与 IP
 linuxbox status
@@ -80,7 +88,7 @@ linuxbox start
 linuxbox restart
 
 # 卸载并清理虚拟网络与数据目录
-sh linuxbox-0.2.1.run --uninstall
+sh linuxbox-0.2.2.run --uninstall
 # 或
 linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 ```
@@ -112,6 +120,24 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 - 子系统内安装 `openssh-server`、`iproute2`、`curl` 等基础包并启动 `sshd`；Ubuntu 用清华 apt 源，Alpine 用阿里云 HTTPS 源（路径必须带 `v` 前缀，如 `alpine/v3.22/main`）。
 - root 密码：安装时从 OpenWrt `/etc/shadow` 同步哈希；之后由 `linuxbox passwd` 或页面通过子系统内 `chpasswd` 单独设置。
 
+### 安装硬盘（自动识别与选择）
+
+页面「安装硬盘」下拉框与 `linuxbox disks` 使用同一套扫描逻辑（`/sys/class/block` + `/proc/self/mountinfo` + 文件系统魔数识别），不依赖 `lsblk` / `blkid` / `block-mount`：
+
+| 类型 | 识别对象 | 数据目录 | 说明 |
+|---|---|---|---|
+| `internal` | 内置存储：`/opt` 所在文件系统（overlay 根取 `/overlay` 所在分区） | `/opt/linuxbox` | 默认，显示物理盘符、文件系统与剩余空间 |
+| `mnt:<挂载点>` | 已挂载的外置/数据分区（如 `/mnt/sdb1`） | `<挂载点>/linuxbox` | 直接使用现有挂载点，不改变原挂载方式 |
+| `dev:<设备>` | 存在但未挂载的分区（或整盘直接格式化的盘） | `/mnt/lbx-<设备名>/linuxbox` | 选中安装时自动挂载，并写入配置实现开机自动挂载 |
+| `cur:<目录>` | 手工配置的其他 `data_dir` | 原目录 | 兼容已有自定义目录 |
+
+- 支持直接安装的文件系统：`ext2/ext3/ext4`、`f2fs`、`xfs`、`btrfs`；`vfat/exfat/ntfs` 会列出但置灰并提示需格式化为 `ext4/f2fs`（Linux rootfs 需要符号链接与权限位）；未格式化的盘、<32MB 的引导/保留分区、swap 分区不显示。
+- 页面下拉框实时显示每块盘的型号、盘符、文件系统、容量与可用空间；空间不足（按所选系统预计占用 + 100MB 计）或文件系统不支持的选项自动置灰并标注原因。
+- **切换硬盘**：选择另一块盘安装时，新系统先下载解压到目标盘，旧系统在切换前继续运行；安装成功后配置原子切换到新 `data_dir`，清理原位置（旧 rootfs / 数据目录）并把旧数据盘恢复为未挂载；原硬盘上的其他文件不受影响。
+- **开机自动挂载**：外部数据盘信息记录在 `/etc/config/linuxbox`（`disk_dev` / `disk_mnt` / `disk_fs` / `disk_uuid` / `disk_managed`）。`linuxbox start` 会在开机时检查并挂载数据盘；ext 分区附带 UUID，盘符发生变化（如 `sdb` 变 `sdc`）时按 UUID 找回并自动修正 `disk_dev`。
+- 安装期间取消或失败（切换配置之前）：只清理目标盘上的半成品 `rootfs.new` 与临时挂载，旧系统与数据保持原样。
+- 卸载（`linuxbox uninstall`）：删除当前数据目录；若数据盘由 LinuxBox 自动挂载到 `/mnt/lbx-*`，同时卸载该挂载点。用户自己挂载的目录（如 `/mnt/sdb1`）保持原样。
+
 ### 卸载重装不冲突的机制
 
 | 风险点 | 处理方式 |
@@ -139,6 +165,12 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 | 卸载后全新安装 | `linuxbox uninstall` 删除文件、配置、页面、netns、veth；重新安装成功，无网络冲突 |
 | 端口隔离 | OpenWrt `.1:22` 为 Dropbear，子系统 `.200:22` 为 OpenSSH；子系统内 nginx:80 不影响宿主 LuCI |
 | 整机重启 | 开机约 20s 后 `S99linuxbox` 自动启动并拉起 sshd，SSH 恢复 |
+| 硬盘自动识别 | 挂载 2GB 测试盘：未格式化时列出并置灰提示“未格式化”；`mkfs.ext4` 后自动识别为 ext4、显示容量与 UUID，页面下拉框、`linuxbox disks` 与 `info.disks` 一致 |
+| 选择外置盘安装 | 页面下拉选择 `dev:/dev/sdb`（未挂载）→ 确认弹窗显示安装位置 → 自动挂载到 `/mnt/lbx-sdb` 并完成 Alpine 3.22.8 安装，SSH 正常；安装过程中选中项不跳回内置盘 |
+| 切换硬盘与清理 | 外置盘 → 内置盘重装 Ubuntu 24.04.5：成功后 `/mnt/lbx-sdb/linuxbox` 被删除并自动卸载、原 `/opt/linuxbox` 被清理；再切回外置盘同样成功 |
+| 已挂载外置盘重装 | 对当前 `mnt:/mnt/lbx-sdb` 再次重装 Alpine 3.22.8 成功，挂载归属标记保持正确 |
+| 开机自动挂载 / 盘符漂移 | 停止并卸载数据盘，把配置中的 `disk_dev` 改为不存在的 `/dev/sdz` 后 `linuxbox start`：按 UUID 找回到 `/dev/sdb`、自动挂载 `/mnt/lbx-sdb` 并启动成功，同时回写 `disk_dev=/dev/sdb` |
+| 卸载外置盘 | `linuxbox uninstall` 删除 `/mnt/lbx-sdb/linuxbox`、卸载并移除 `/mnt/lbx-sdb`，netns/veth/配置/页面全部清理 |
 
 > 说明：在 Hyper-V 测试环境中，需要为虚拟机接入 `OWRT-LAN` 的网卡开启 **MAC 地址欺骗**，否则 Hyper-V 交换机会丢弃子系统独立 MAC 的帧。物理 OpenWrt 设备无此限制。
 
@@ -165,7 +197,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 - OpenWrt 24.x（opkg）或 25.x（apk）/ iStoreOS；需要 `br-lan` 网桥和 dnsmasq DHCP 服务器
 - 架构：`x86_64` / `aarch64` / `armv7`（Ubuntu + Alpine）、`armv6` / 32 位 `x86`（仅 Alpine）
 - 内核：支持 network namespace 与 veth（`kmod-veth` 可由安装器自动安装）
-- 存储：数据目录默认 `/opt/linuxbox`，建议 ≥ 700MB 可用（Alpine 约 250MB、Ubuntu 约 600MB）
+- 存储：数据目录默认 `/opt/linuxbox`（内置存储），也可在页面/CLI 选择已插入的外置硬盘；所选盘建议 ≥ 700MB 可用（Alpine 约 250MB、Ubuntu 约 600MB），需要的数据盘文件系统为 `ext4` / `f2fs` / `xfs` / `btrfs`
 - 内存：建议 ≥ 1GB
 - 镜像源：Ubuntu（清华 / 官方）、Alpine（清华 / 阿里云 / 官方），自动回退
 
@@ -185,10 +217,11 @@ src/
   header.sh                          # .run 自解压头（安装 / --uninstall）
   payload/
     etc/init.d/linuxbox              # 开机自启（S99）
-    usr/sbin/linuxbox                # 主命令：start/stop/exec/passwd/install/info/catalog/uninstall
+    usr/sbin/linuxbox                # 主命令：start/stop/exec/passwd/install/info/catalog/disks/uninstall
     usr/libexec/linuxbox/
-      install.sh                     # 依赖、下载校验、解压、装 sshd、密码、进度任务
+      install.sh                     # 依赖、目标硬盘挂载、下载校验、解压、装 sshd、密码、进度任务
       catalog.sh                     # 镜像目录（系统 / 版本 / 镜像地址 / SHA256 / 大小）
+      disks.sh                       # 硬盘自动识别、文件系统识别、UUID 查找
       udhcpc.script                  # netns 内 DHCP 回调：配 IP/路由/DNS
       config.default                 # UCI 默认配置（data_dir、接口名、MAC、os/ver 等）
     usr/share/luci/menu.d/luci-app-linuxbox.json     # 菜单注册
@@ -212,6 +245,11 @@ dist/                                # 构建产物
 | `dhcp_timeout` | `25` | DHCP 等待秒数 |
 | `os` / `ver` / `family` | 自动记录 | 当前已装系统及版本（页面据此展示“已安装”） |
 | `custom_password` | `0` / `1` | 是否已单独设置过子系统 root 密码 |
+| `disk_dev` | 空 | 所选外置数据盘设备（如 `/dev/sdb1`；内置存储时为空） |
+| `disk_mnt` | 空 | 数据盘挂载点（如 `/mnt/sdb1` 或 `/mnt/lbx-sdb1`；内置存储时为空） |
+| `disk_fs` | 空 | 数据盘文件系统（如 `ext4`） |
+| `disk_uuid` | 空 | 数据盘 ext 分区 UUID（盘符变化时用于找回） |
+| `disk_managed` | `0` | 挂载点是否由 LinuxBox 自动创建并负责卸载（`/mnt/lbx-*` 为 `1`） |
 
 修改后执行 `linuxbox restart` 生效。
 

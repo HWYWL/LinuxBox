@@ -2,11 +2,12 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.2.1
+VERSION=0.2.2
 STATE_DIR=/tmp/run/linuxbox
 CFG_FILE=/etc/config/linuxbox
 DEFAULT_CFG=/usr/libexec/linuxbox/config.default
 CATALOG=/usr/libexec/linuxbox/catalog.sh
+DISKS_SH=/usr/libexec/linuxbox/disks.sh
 INSTALLER=/usr/libexec/linuxbox/install.sh
 
 log() { logger -t linuxbox "$*" 2>/dev/null || true; }
@@ -15,6 +16,7 @@ err() { echo "错误: $*" >&2; }
 
 [ -f "$CFG_FILE" ] || [ ! -f "$DEFAULT_CFG" ] || cp "$DEFAULT_CFG" "$CFG_FILE" 2>/dev/null || true
 [ -f "$CATALOG" ] && . "$CATALOG"
+[ -f "$DISKS_SH" ] && . "$DISKS_SH"
 
 cfg() {
 	local v
@@ -81,6 +83,40 @@ ensure_mac() {
 			uci set "linuxbox.main.mac=$MAC" 2>/dev/null && uci commit linuxbox 2>/dev/null || true
 		fi
 	fi
+}
+
+# 数据盘挂载（所选外置硬盘）：开机时若数据目录所在分区尚未挂载，按配置自动挂载
+# disk_dev / disk_mnt / disk_fs 来自安装时写入的配置；ext 分区附带 UUID，盘符变化时按 UUID 找回
+ensure_data_mount() {
+	local dev mnt fs uuid cur n i=0
+	dev=$(cfg disk_dev "")
+	mnt=$(cfg disk_mnt "")
+	fs=$(cfg disk_fs "")
+	uuid=$(cfg disk_uuid "")
+	[ -n "$dev" ] && [ -n "$mnt" ] || return 0
+	case "$mnt" in /|"") return 0 ;; esac
+	grep -qs " $mnt " /proc/mounts && return 0
+	mkdir -p "$mnt" || return 1
+	if [ -n "$uuid" ] && command -v lbx_find_ext_uuid >/dev/null 2>&1; then
+		cur=""
+		[ -b "$dev" ] && cur=$(lbx_ext_uuid "$dev" 2>/dev/null || true)
+		if [ "$cur" != "$uuid" ]; then
+			n=$(lbx_find_ext_uuid "$uuid" 2>/dev/null || true)
+			[ -n "$n" ] && dev="/dev/$n"
+		fi
+	fi
+	while [ ! -b "$dev" ] && [ "$i" -lt 15 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -b "$dev" ] || { log "data disk $dev not found (want mount $mnt)"; return 1; }
+	[ -n "$fs" ] || fs=auto
+	mount -t "$fs" -o rw,noatime "$dev" "$mnt" || { log "mount $dev -> $mnt failed"; return 1; }
+	if [ "$dev" != "$(cfg disk_dev "")" ]; then
+		uci set "linuxbox.main.disk_dev=$dev" 2>/dev/null && uci commit linuxbox 2>/dev/null || true
+	fi
+	log "data disk mounted: $dev -> $mnt"
+	return 0
 }
 
 # 尽力卸载某个挂载点（包括同一挂载点被重复挂载的情况）
@@ -190,6 +226,7 @@ start_sshd() {
 cmd_start() {
 	require_root
 	require_deps
+	ensure_data_mount || { err "无法挂载数据磁盘（$(cfg disk_dev) -> $(cfg disk_mnt)），请检查硬盘是否已插入"; exit 1; }
 	[ -x "$ROOTFS/bin/sh" ] || { err "未安装根文件系统（$ROOTFS），请先在 LuCI 页面选择系统安装"; exit 1; }
 	ip link show dev "$LAN_IF" >/dev/null 2>&1 || { err "找不到网桥 $LAN_IF，无法接入局域网"; exit 1; }
 
@@ -388,14 +425,24 @@ job_running() {
 
 cmd_install() {
 	require_root
-	os="$1"; ver="$2"; pw="${3:-}"; force="${4:-0}"
-	[ -n "$os" ] && [ -n "$ver" ] || { err "用法: linuxbox install <系统> <版本> [密码] [强制重装=1]"; exit 1; }
+	os="$1"; ver="$2"; pw="${3:-}"; force="${4:-0}"; disk="${5:-}"
+	[ -n "$os" ] && [ -n "$ver" ] || { err "用法: linuxbox install <系统> <版本> [密码] [强制重装=1] [硬盘ID]"; exit 1; }
 	[ -f "$CATALOG" ] || { err "缺少镜像目录 $CATALOG"; exit 1; }
 	img_lookup "$os" "$ver" || { err "不支持的系统/版本: $os $ver"; exit 1; }
 	[ -x "$INSTALLER" ] || { err "缺少安装脚本 $INSTALLER"; exit 1; }
 	if job_running; then
 		err "已有安装任务正在进行，请等待完成或先取消"
 		exit 1
+	fi
+	diskarg=""
+	if [ -n "$disk" ]; then
+		if [ -f "$DISKS_SH" ] && lbx_disk_resolve "$disk"; then
+			[ "$DSK_SELECTABLE" = "1" ] || { err "所选硬盘不可用：${DSK_REASON:-不支持的硬盘}"; exit 1; }
+			diskarg="--disk $disk"
+		else
+			err "找不到所选硬盘：$disk"
+			exit 1
+		fi
 	fi
 	mkdir -p "$STATE_DIR"
 	rm -f "$STATE_DIR/job" "$STATE_DIR/job.log" "$STATE_DIR/pw.tmp"
@@ -408,9 +455,9 @@ cmd_install() {
 	[ "$force" = "1" ] && farg="--reinstall"
 	# 新会话运行安装器：脱离 rpcd 的进程组/管道，取消任务时可整组结束
 	if command -v setsid >/dev/null 2>&1; then
-		setsid "$INSTALLER" --os "$os" --ver "$ver" $pwarg $farg >/dev/null 2>&1 </dev/null &
+		setsid "$INSTALLER" --os "$os" --ver "$ver" $pwarg $farg $diskarg >/dev/null 2>&1 </dev/null &
 	else
-		"$INSTALLER" --os "$os" --ver "$ver" $pwarg $farg >/dev/null 2>&1 </dev/null &
+		"$INSTALLER" --os "$os" --ver "$ver" $pwarg $farg $diskarg >/dev/null 2>&1 </dev/null &
 	fi
 	i=0
 	while [ "$i" -lt 30 ]; do
@@ -472,6 +519,31 @@ num() {
 		''|*[!0-9]*) echo 0 ;;
 		*) echo "$1" ;;
 	esac
+}
+
+bool() {
+	[ "$1" = "1" ] && printf 'true' || printf 'false'
+}
+
+# 硬盘列表 JSON（供 info 与 disks 命令使用）
+disks_json() {
+	l_first=1
+	printf '['
+	lbx_disks_scan 2>/dev/null | while IFS= read -r _rec; do
+		[ -n "$_rec" ] || continue
+		IFS='|' read -r _did _dkind _ddev _dfs _dmodel _dsize _dfree _dmnt _ddir _dint _dsel _dreason _drem _duuid <<EOF
+$_rec
+EOF
+		[ "$_ddir" = "$DATA_DIR" ] && _dcur=1 || _dcur=0
+		[ "$_dfree" = "-1" ] && _dfreej="-1" || _dfreej=$(num "$_dfree")
+		[ "$l_first" = 1 ] || printf ','
+		l_first=0
+		printf '\n    {"id": %s, "kind": %s, "dev": %s, "fs": %s, "model": %s, "size_kb": %s, "free_kb": %s, "mount": %s, "data_dir": %s, "internal": %s, "removable": %s, "selectable": %s, "reason": %s, "current": %s, "uuid": %s}' \
+			"$(jstr "$_did")" "$(jstr "$_dkind")" "$(jstr "$_ddev")" "$(jstr "$_dfs")" "$(jstr "$_dmodel")" \
+			"$(num "$_dsize")" "$_dfreej" "$(jstr "$_dmnt")" "$(jstr "$_ddir")" \
+			"$(bool "$_dint")" "$(bool "$_drem")" "$(bool "$_dsel")" "$(jstr "$_dreason")" "$(bool "$_dcur")" "$(jstr "$_duuid")"
+	done
+	printf '\n  ]'
 }
 
 rootfs_kb() {
@@ -597,6 +669,7 @@ cmd_info() {
     "cpu_total": $cpu_total,
     "cpu_idle": $cpu_idle
   },
+  "disks": $(disks_json),
   "installed": $installed,
   "os": {
     "id": $(jstr "$CUR_OS"),
@@ -636,12 +709,19 @@ cmd_catalog() {
 	catalog_json
 }
 
+cmd_disks() {
+	[ -f "$DISKS_SH" ] || { err "缺少硬盘识别脚本 $DISKS_SH"; exit 1; }
+	printf '{\n  "ok": true,\n  "data_dir": %s,\n  "disks": %s\n}\n' "$(jstr "$DATA_DIR")" "$(disks_json)"
+}
+
 cmd_uninstall() {
 	require_root
 	keep=0
 	for a in "$@"; do
 		[ "$a" = "--keep-data" ] && keep=1
 	done
+	old_disk_mnt=$(cfg disk_mnt "")
+	old_disk_managed=$(cfg disk_managed 0)
 
 	job_running && cmd_install_stop >/dev/null 2>&1 || true
 	cmd_stop >/dev/null 2>&1 || true
@@ -662,6 +742,11 @@ cmd_uninstall() {
 	else
 		rm -rf "$DATA_DIR"
 		info "已卸载 LinuxBox，并删除数据目录 $DATA_DIR"
+		# 若数据盘是 LinuxBox 自动挂载的，卸载后恢复未挂载状态
+		if [ "$old_disk_managed" = "1" ] && [ -n "$old_disk_mnt" ] && [ "$old_disk_mnt" != "/" ]; then
+			umount "$old_disk_mnt" 2>/dev/null || true
+			rmdir "$old_disk_mnt" 2>/dev/null || true
+		fi
 	fi
 	info "网络清理完成：netns=$NS、veth=$HOST_IF 均已删除，LuCI 页面已移除"
 }
@@ -680,9 +765,11 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
   exec <命令...>                在子系统内执行命令
   passwd <新密码>               设置子系统 root 密码
   catalog                       输出可安装的系统/版本（JSON）
-  info                          输出状态、资源、安装进度（JSON）
-  install <系统> <版本> [密码] [强制=1]
+  disks                         输出自动识别的硬盘列表（JSON）
+  info                          输出状态、资源、硬盘、安装进度（JSON）
+  install <系统> <版本> [密码] [强制=1] [硬盘ID]
                                 后台安装/重装指定系统（progress 见 info）
+                                硬盘ID 来自 disks（如 internal、mnt:/mnt/sdb1、dev:/dev/sdb1）
   install-stop                  取消正在进行的安装任务
   uninstall [--keep-data]       卸载并清理网络、页面与文件
   version                       版本号
@@ -699,6 +786,7 @@ case "$1" in
 	exec) shift; cmd_exec "$@" ;;
 	passwd) shift; cmd_passwd "$@" ;;
 	catalog) shift; cmd_catalog "$@" ;;
+	disks) shift; cmd_disks "$@" ;;
 	info) shift; cmd_info "$@" ;;
 	install) shift; cmd_install "$@" ;;
 	install-stop) shift; cmd_install_stop "$@" ;;

@@ -25,6 +25,10 @@ function fmtDur(sec) {
 
 function clampNum(v, a, b) { v = Number(v); if (isNaN(v)) v = a; return Math.max(a, Math.min(b, v)); }
 
+function escHtml(s) {
+	return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 function osLogoSVG(id, size) {
 	var s = size || 54;
 	if (id === 'alpine') {
@@ -118,7 +122,8 @@ return view.extend({
 		this.state = {
 			catalog: cat,
 			info: info,
-			sel: { os: '', ver: '' },
+			sel: { os: '', ver: '', disk: '', diskDir: '' },
+			disksSig: '',
 			prevCpu: null,
 			cpuHist: [],
 			cpuNow: null,
@@ -278,6 +283,14 @@ return view.extend({
 			placeholder: '可选：留空则默认与 OpenWrt root 密码相同', autocomplete: 'new-password', maxlength: '64'
 		});
 		el.pwOptEye = E('button', { 'class': 'lbx-eye', type: 'button', title: '显示 / 隐藏' }, '👁');
+		/* 安装硬盘（自动识别已存在硬盘，可下拉选择） */
+		el.diskSelect = E('select', { 'class': 'lbx-select', id: 'lbx-disk-select', 'aria-label': '安装硬盘' });
+		el.diskInfo = E('div', { 'class': 'lbx-disk-info', id: 'lbx-disk-info' });
+		el.diskBox = E('div', { 'class': 'lbx-disk-box', id: 'lbx-disk-box' }, [
+			E('div', { 'class': 'lbx-label' }, '安装硬盘（自动识别已存在硬盘）'),
+			E('div', { 'class': 'lbx-select-wrap' }, [ el.diskSelect, E('span', { 'class': 'lbx-select-arrow' }, '▾') ]),
+			el.diskInfo
+		]);
 		el.btnInstall = E('button', { 'class': 'lbx-btn lbx-btn-primary lbx-btn-lg', type: 'button', id: 'lbx-btn-install' }, '开始安装');
 		el.btnCancel = E('button', { 'class': 'lbx-btn lbx-btn-ghost lbx-btn-lg', type: 'button', id: 'lbx-btn-cancel', style: 'display:none' }, '取消任务');
 		el.installCard = E('div', { 'class': 'lbx-card lbx-install-card' }, [
@@ -295,6 +308,7 @@ return view.extend({
 			el.archNote,
 			E('div', { 'class': 'lbx-label', style: 'margin-top:16px' }, '选择版本'),
 			el.verRow,
+			el.diskBox,
 			el.summary,
 			el.note,
 			E('div', { 'class': 'lbx-install-row' }, [
@@ -482,6 +496,15 @@ return view.extend({
 			});
 		});
 
+		/* 硬盘下拉选择 */
+		this.el.diskSelect.addEventListener('change', function() {
+			if (self.isJobRunning()) return;
+			var d = self.findDisk(self.el.diskSelect.value);
+			self.state.sel.disk = self.el.diskSelect.value;
+			self.state.sel.diskDir = d ? d.data_dir : '';
+			self.updateInstallUI();
+		});
+
 		/* 复制 SSH 命令 */
 		this.el.copySsh.addEventListener('click', function() {
 			var info = self.state.info;
@@ -543,6 +566,128 @@ return view.extend({
 		return !!(info && info.job && info.job.running);
 	},
 
+	findDisk: function(id) {
+		var disks = (this.state.info && this.state.info.disks) || [];
+		for (var i = 0; i < disks.length; i++)
+			if (disks[i].id === id) return disks[i];
+		return null;
+	},
+
+	diskName: function(d) {
+		if (!d) return '';
+		if (d.kind === 'internal') return '内置存储（OpenWrt 系统盘）';
+		if (d.kind === 'custom') return '当前数据目录';
+		var base = d.kind === 'unmounted' ? '外置硬盘' : '外置存储';
+		if (d.model) base += ' · ' + d.model;
+		return base;
+	},
+
+	diskNeedKB: function() {
+		var ver = this.selVer();
+		return (Number(ver.installed_mb) + 100) * 1024;
+	},
+
+	diskUsable: function(d) {
+		if (!d || !d.selectable) return { ok: false, why: (d && d.reason) || '不可用' };
+		var need = this.diskNeedKB();
+		var free = Number(d.free_kb);
+		if (free >= 0) {
+			if (free < need) return { ok: false, why: '空间不足（需约 ' + Math.ceil(need / 1024) + ' MB）' };
+		} else if (Number(d.size_kb) > 0 && Number(d.size_kb) < need) {
+			return { ok: false, why: '容量不足（需约 ' + Math.ceil(need / 1024) + ' MB）' };
+		}
+		return { ok: true, why: '' };
+	},
+
+	diskLabel: function(d) {
+		var t = this.diskName(d);
+		if (d.dev && d.kind !== 'internal') t += ' · ' + d.dev;
+		else if (d.dev) t += ' · ' + d.dev;
+		if (d.fs) t += ' · ' + d.fs;
+		if (Number(d.free_kb) >= 0) t += ' · 可用 ' + fmtKB(d.free_kb) + ' / ' + fmtKB(d.size_kb);
+		else t += ' · 未挂载 · 容量 ' + fmtKB(d.size_kb);
+		if (d.current) t += ' [当前]';
+		var u = this.diskUsable(d);
+		if (!u.ok) t += '（' + u.why + '）';
+		return t;
+	},
+
+	renderDisks: function() {
+		var self = this;
+		var el = this.el, info = this.state.info;
+		if (!el || !el.diskSelect) return;
+		var disks = (info && info.disks) || [];
+		if (!disks.length) {
+			disks = [{
+				id: 'internal', kind: 'internal', dev: '', fs: '', model: '',
+				data_dir: (info.host && info.host.data_dir) || '/opt/linuxbox',
+				size_kb: 0, free_kb: Number(info.host && info.host.disk_free_kb) || 0,
+				selectable: true, current: true, internal: true
+			}];
+		}
+		var curCfg = null;
+		disks.forEach(function(d) { if (d.current) curCfg = d; });
+		var sel = this.state.sel.disk;
+		var cur = this.findDisk(sel);
+		if (!cur && this.state.sel.diskDir) {
+			/* 盘符型 id 会随挂载状态变化（dev:/dev/sdb -> mnt:/mnt/lbx-sdb），按安装目录保持选中 */
+			disks.forEach(function(d) {
+				if (!cur && d.data_dir === self.state.sel.diskDir) { cur = d; sel = d.id; }
+			});
+		}
+		if (!cur) {
+			if (curCfg && this.diskUsable(curCfg).ok) sel = curCfg.id;
+			else {
+				sel = '';
+				for (var i = 0; i < disks.length; i++) {
+					if (this.diskUsable(disks[i]).ok) { sel = disks[i].id; break; }
+				}
+				if (!sel) sel = (curCfg && curCfg.id) || disks[0].id;
+			}
+		} else if (!this.diskUsable(cur).ok) {
+			var alt = '';
+			for (var j = 0; j < disks.length; j++) {
+				if (this.diskUsable(disks[j]).ok) { alt = disks[j].id; break; }
+			}
+			if (alt) sel = alt;
+		}
+		this.state.sel.disk = sel;
+		var selD = this.findDisk(sel) || disks[0];
+		this.state.sel.diskDir = selD ? selD.data_dir : '';
+
+		var html = '';
+		disks.forEach(function(d) {
+			var u = self.diskUsable(d);
+			html += '<option value="' + escHtml(d.id) + '"' + (d.id === sel ? ' selected' : '') + (u.ok ? '' : ' disabled') + '>' +
+				escHtml(self.diskLabel(d)) + '</option>';
+		});
+		if (html !== this.state.disksSig) {
+			this.state.disksSig = html;
+			el.diskSelect.innerHTML = html;
+		}
+		el.diskSelect.value = sel;
+		el.diskSelect.disabled = this.isJobRunning();
+
+		var d = this.findDisk(sel) || disks[0];
+		var box = '';
+		if (d) {
+			var u = this.diskUsable(d);
+			box += '<span>安装位置</span><b class="lbx-disk-path">' + escHtml((d.data_dir || '') + '/rootfs') + '</b>';
+			if (Number(d.free_kb) >= 0) {
+				box += '<span>可用 <b>' + escHtml(fmtKB(d.free_kb)) + '</b> / ' + escHtml(fmtKB(d.size_kb)) + '</span>';
+			} else {
+				box += '<span>未挂载，选中后自动挂载到 <b>' + escHtml(d.mount || '') + '</b></span>';
+			}
+			if (u.ok && d.kind === 'unmounted') box += '<span>容量 <b>' + escHtml(fmtKB(d.size_kb)) + '</b></span>';
+			if (!u.ok) box += '<span class="lbx-disk-warn">' + escHtml(u.why) + '</span>';
+			var curDir = (info.host && info.host.data_dir) || '';
+			if (info.installed && d.data_dir && d.data_dir !== curDir) {
+				box += '<span class="lbx-disk-warn">切换硬盘：成功后清理原位置 ' + escHtml(curDir) + '</span>';
+			}
+		}
+		el.diskInfo.innerHTML = box;
+	},
+
 	renderCatalog: function(root) {
 		var self = this;
 		var cat = this.state.catalog;
@@ -591,8 +736,15 @@ return view.extend({
 		var ver = this.selVer();
 		if (this.state.sel.ver !== ver.ver) this.state.sel.ver = ver.ver;
 
+		this.renderDisks();
+		var disk = this.findDisk(this.state.sel.disk);
+		var curDataDir = (info.host && info.host.data_dir) || '';
+		var diskDir = disk ? disk.data_dir : curDataDir;
+		var diskChanged = !!(info.installed && disk && diskDir && diskDir !== curDataDir);
+
 		var running = !!(info.job && info.job.running);
-		var same = info.installed && info.os.id === sys.id && info.os.ver === ver.ver;
+		var sameOS = info.installed && info.os.id === sys.id && info.os.ver === ver.ver;
+		var same = sameOS && !diskChanged;
 		var key = [sys.id, ver.ver, info.installed ? info.os.id + '@' + info.os.ver : 'none', running ? 'run' : 'idle', this.state.sel.os, this.state.sel.ver].join('|');
 
 		/* 版本 pills：仅在选中系统/版本/安装状态变化时重建 */
@@ -633,7 +785,10 @@ return view.extend({
 		if (running) {
 			noteTxt = '正在执行安装任务，完成后系统将自动切换为新系统并显示新的 IP。';
 		} else if (!info.installed) {
-			noteTxt = '当前未安装系统。确认后开始下载并部署 ' + sys.name + ' ' + ver.label + '，全过程自动完成。';
+			noteTxt = '当前未安装系统。确认后开始下载并部署 ' + sys.name + ' ' + ver.label + '，安装位置 ' + (diskDir || '/opt/linuxbox') + '，全过程自动完成。';
+		} else if (diskChanged) {
+			noteCls += ' lbx-warn'; noteIco = '⚠';
+			noteTxt = '将把 ' + sys.name + ' ' + ver.label + ' 全新安装到所选硬盘（' + diskDir + '/rootfs）；安装成功后原位置 ' + curDataDir + ' 的 LinuxBox 系统与数据会被清理，独立 IP 与 MAC 保持不变。';
 		} else if (same) {
 			noteCls += ' lbx-warn'; noteIco = '⚠';
 			noteTxt = '将重新安装当前系统：现有 rootfs 会被清空并重新下载解压，系统内的软件与数据会丢失；独立 IP 与网络配置保持不变。';
@@ -645,13 +800,14 @@ return view.extend({
 		this.el.note.className = noteCls;
 		this.el.note.innerHTML = '<span class="lbx-note-ico">' + noteIco + '</span><span>' + noteTxt + '</span>';
 
-		var btnTxt = running ? '安装进行中…' : (!info.installed ? '确认安装 · 开始部署' : (same ? '确认重新安装' : '确认切换并安装'));
+		var btnTxt = running ? '安装进行中…' : (!info.installed ? '确认安装 · 开始部署' : (diskChanged ? '确认切换硬盘并安装' : (same ? '确认重新安装' : '确认切换并安装')));
 		this.el.btnInstall.textContent = btnTxt;
 		this.el.btnInstall.disabled = running;
 		this.el.installCard.classList.toggle('lbx-busy', running);
 		this.el.btnCancel.style.display = running ? 'none' : 'none'; /* 取消按钮放在进度面板内 */
 		this.el.osGrid.querySelectorAll('.lbx-os[data-os]').forEach(function(b) { b.disabled = running; });
 		this.el.verRow.querySelectorAll('.lbx-ver').forEach(function(b) { b.disabled = running; });
+		if (this.el.diskSelect) this.el.diskSelect.disabled = running;
 	},
 
 	applyInfo: function(info) {
@@ -991,7 +1147,14 @@ return view.extend({
 		if (this.isJobRunning()) { this.toast('已有安装任务正在进行', 'warn'); return; }
 		var info = this.state.info;
 		var sys = this.selSys(), ver = this.selVer();
-		var same = info.installed && info.os.id === sys.id && info.os.ver === ver.ver;
+		var disk = this.findDisk(this.state.sel.disk) || (info.disks && info.disks[0]);
+		if (!disk) { this.toast('未检测到可用硬盘，请检查硬盘挂载', 'warn', 4000); return; }
+		var du = this.diskUsable(disk);
+		if (!du.ok) { this.toast('所选硬盘不可用：' + du.why, 'warn', 4000); return; }
+		var curDataDir = (info.host && info.host.data_dir) || '';
+		var diskChanged = !!(info.installed && disk.data_dir !== curDataDir);
+		var sameOS = info.installed && info.os.id === sys.id && info.os.ver === ver.ver;
+		var same = sameOS && !diskChanged;
 		var replacing = info.installed && !same;
 		var pw = this.el.pwOpt.value || '';
 		if (pw && (pw.length < 4 || pw.length > 64 || pw.indexOf(':') >= 0)) {
@@ -1004,6 +1167,7 @@ return view.extend({
 			['系统特性', (ver.codename || '') + (ver.lts ? ' · LTS' : '')],
 			['下载大小', ver.size_mb + ' MB'],
 			['预计占用', ver.installed_mb + ' MB'],
+			['安装硬盘', this.diskName(disk) + (disk.dev ? '（' + disk.dev + '）' : '') + ' → ' + disk.data_dir],
 			['网络方式', '独立 netns + veth，DHCP 自动获取同网段 IP'],
 			['root 密码', pw ? '使用本次填写的新密码（' + pw.length + ' 位）' : '同步 OpenWrt root 密码'],
 			['当前状态', !info.installed ? '全新安装' : (same ? '重新安装当前系统' : '替换现有 ' + (info.os.name || info.os.ver))]
@@ -1016,30 +1180,39 @@ return view.extend({
 				E('b', {}, r[1])
 			]));
 		});
-		if (replacing || same) {
+		if (diskChanged) {
+			body.push(E('div', { 'class': 'lbx-mwarn' },
+				'⚠ 新系统将安装到所选硬盘 ' + disk.data_dir + '；安装成功后原位置 ' + curDataDir + ' 上的 LinuxBox 系统与数据会被删除，该硬盘上的其他文件不受影响。'));
+		} else if (replacing || same) {
 			body.push(E('div', { 'class': 'lbx-mwarn' },
 				replacing
 					? '⚠ 将清空现有 rootfs 并安装新系统，系统内已有软件与数据会丢失；独立 IP / MAC 保持不变。'
 					: '⚠ 将清空当前 rootfs 并重新下载解压，系统内已有软件与数据会丢失。'));
 		}
+		if (disk.kind === 'unmounted') {
+			body.push(E('div', { 'class': 'lbx-mhint' },
+				'所选硬盘尚未挂载：安装时会自动挂载到 ' + (disk.mount || '') + ' 并配置开机自动挂载。'));
+		}
 		body.push(E('div', { 'class': 'lbx-mhint' },
 			'安装期间请不要断电或关闭页面；约需 30 秒（Alpine）到 1–2 分钟（Ubuntu）。'));
 
+		var title = diskChanged ? '确认切换硬盘并安装' : (!info.installed ? '确认安装系统' : (same ? '确认重新安装' : '确认切换系统'));
+		var okText = diskChanged ? '确认切换硬盘并安装' : (same ? '确认重新安装' : (replacing ? '确认替换并安装' : '确认安装'));
 		this.openModal({
-			title: !info.installed ? '确认安装系统' : (same ? '确认重新安装' : '确认切换系统'),
-			tone: (replacing || same) ? 'warn' : 'primary',
+			title: title,
+			tone: (replacing || same || diskChanged) ? 'warn' : 'primary',
 			body: body,
-			okText: same ? '确认重新安装' : (replacing ? '确认替换并安装' : '确认安装'),
+			okText: okText,
 			onOk: function() {
-				self.startInstall(sys, ver, pw);
+				self.startInstall(sys, ver, pw, disk.id);
 			}
 		});
 	},
 
-	startInstall: function(sys, ver, pw) {
+	startInstall: function(sys, ver, pw, diskId) {
 		var self = this;
 		this.toast('正在启动安装任务…', 'info', 2000);
-		fs.exec('/usr/sbin/linuxbox', ['install', sys.id, ver.ver, pw || '', '1']).then(function(res) {
+		fs.exec('/usr/sbin/linuxbox', ['install', sys.id, ver.ver, pw || '', '1', diskId || '']).then(function(res) {
 			var out = ((res && res.stdout) || '').trim();
 			if (res && res.code === 0) {
 				self.state.jobPrevRunning = true;
@@ -1371,6 +1544,25 @@ return view.extend({
 #lbx-root .lbx-field-pw { flex: 1 1 300px; }
 #lbx-root .lbx-install-btns { display: flex; gap: 10px; align-items: center; flex: 0 0 auto; padding-bottom: 0; }
 
+/* ---------- 安装硬盘下拉 ---------- */
+#lbx-root .lbx-disk-box { margin-top: 16px; }
+#lbx-root .lbx-select-wrap { position: relative; display: flex; align-items: center; }
+#lbx-root .lbx-select {
+	width: 100%; padding: 11px 40px 11px 13px; border-radius: 13px; border: 1.5px solid var(--lbx-border);
+	background: var(--lbx-subtle); color: var(--lbx-ink); font-size: 13.5px; font-weight: 600; line-height: 1.4;
+	outline: none; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer;
+	transition: border-color .2s, box-shadow .2s, background .2s; text-overflow: ellipsis; font-family: inherit;
+}
+#lbx-root .lbx-select:hover:not(:disabled) { border-color: rgba(24, 163, 186, .5); }
+#lbx-root .lbx-select:focus { border-color: var(--lbx-accent); box-shadow: 0 0 0 3px rgba(24, 163, 186, .16); background: var(--lbx-card); }
+#lbx-root .lbx-select:disabled { opacity: .55; cursor: not-allowed; }
+#lbx-root .lbx-select option { background: var(--lbx-card); color: var(--lbx-ink); }
+#lbx-root .lbx-select-arrow { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--lbx-muted); font-size: 12px; line-height: 1; }
+#lbx-root .lbx-disk-info { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; margin-top: 8px; padding: 9px 12px; border-radius: 12px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); font-size: 12px; line-height: 1.5; color: var(--lbx-muted); }
+#lbx-root .lbx-disk-info b { color: var(--lbx-ink); font-weight: 700; }
+#lbx-root .lbx-disk-info .lbx-disk-path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; word-break: break-all; }
+#lbx-root .lbx-disk-info .lbx-disk-warn { color: var(--lbx-warn); font-weight: 700; }
+
 #lbx-root .lbx-input { width: 100%; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--lbx-border); background: var(--lbx-subtle); color: var(--lbx-ink); font-size: 13.5px; outline: none; transition: border-color .2s, box-shadow .2s; }
 #lbx-root .lbx-input::placeholder { color: var(--lbx-muted); opacity: .75; }
 #lbx-root .lbx-input:focus { border-color: var(--lbx-accent); box-shadow: 0 0 0 3px rgba(24, 163, 186, .16); background: var(--lbx-card); }
@@ -1509,6 +1701,12 @@ html[data-darkmode="true"] #lbx-root .lbx-hero-chips span { background: rgba(255
 html[data-darkmode="true"] #lbx-root .lbx-hero-strip { border-top-color: rgba(255,255,255,.13); }
 html[data-darkmode="true"] #lbx-root .lbx-strip-cell span { color: rgba(203, 224, 230, .72); }
 html[data-darkmode="true"] #lbx-root .lbx-strip-cell b { color: #fff; }
+html[data-darkmode="true"] #lbx-root .lbx-select { background: #181b1f; color: #eef1f5; border-color: #2c313b; }
+html[data-darkmode="true"] #lbx-root .lbx-select:focus { background: #1d2126; border-color: #3ccae0; box-shadow: 0 0 0 3px rgba(60, 202, 224, .18); }
+html[data-darkmode="true"] #lbx-root .lbx-select option { background: #181b1f; color: #eef1f5; }
+html[data-darkmode="true"] #lbx-root .lbx-disk-info { background: #181b1f; border-color: #2c313b; color: #98a2b3; }
+html[data-darkmode="true"] #lbx-root .lbx-disk-info b { color: #fff; }
+html[data-darkmode="true"] #lbx-root .lbx-disk-info .lbx-disk-warn { color: #f5cd64; }
 
 html[data-darkmode="true"] #lbx-root .lbx-job { background: #141619; color: #eef1f5; border-color: #2c313b; box-shadow: 0 18px 44px rgba(20, 22, 25, .3); }
 html[data-darkmode="true"] #lbx-root .lbx-job-title { color: #fff; }

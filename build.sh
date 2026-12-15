@@ -25,7 +25,8 @@ chmod 755 "$BUILD/payload/usr/sbin/linuxbox" \
 	"$BUILD/payload/etc/init.d/linuxbox" \
 	"$BUILD/payload/usr/libexec/linuxbox/install.sh" \
 	"$BUILD/payload/usr/libexec/linuxbox/udhcpc.script" \
-	"$BUILD/payload/usr/libexec/linuxbox/catalog.sh" 2>/dev/null || true
+	"$BUILD/payload/usr/libexec/linuxbox/catalog.sh" \
+	"$BUILD/payload/usr/libexec/linuxbox/disks.sh" 2>/dev/null || true
 chmod 644 "$BUILD/payload/usr/libexec/linuxbox/config.default" 2>/dev/null || true
 
 tar -czf "$BUILD/payload.tgz" --owner=0 --group=0 --numeric-owner --sort=name \

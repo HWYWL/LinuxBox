@@ -3,7 +3,7 @@
 # 支持 OpenWrt 24.x（opkg）与 25.x（apk）；x86_64 / aarch64 / armv7 / armv6 / x86 32位
 set -e
 
-VER=0.2.1
+VER=0.2.2
 
 [ "$(id -u)" = "0" ] || { echo "请以 root 运行"; exit 1; }
 
@@ -23,6 +23,7 @@ LinuxBox v$VER - 在 OpenWrt 上运行带独立 IP 的完整 Linux 子系统
   sh linuxbox-$VER.run                          升级/修复当前系统；全新设备默认安装 Ubuntu 24.04.5
   sh linuxbox-$VER.run --os alpine --ver 3.22.8 安装或切换到指定系统
   sh linuxbox-$VER.run --os ubuntu --ver 24.04.5 --reinstall  清空并重新安装
+  sh linuxbox-$VER.run --os alpine --ver 3.22.8 --disk dev:/dev/sdb1  安装到指定硬盘
   sh linuxbox-$VER.run --uninstall              卸载并清理虚拟网络
   linuxbox status|start|stop|shell              命令行管理
   LuCI 页面: 服务 -> LinuxBox 子系统

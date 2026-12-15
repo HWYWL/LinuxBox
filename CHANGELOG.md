@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.2.2 (2026-12-15)
+
+自动识别硬盘 + 下拉选择安装硬盘。
+
+- 新增 `disks.sh`（`/usr/libexec/linuxbox/disks.sh`）：不依赖 `lsblk` / `blkid` / `block-mount`，通过 `/sys/class/block`、`/proc/self/mountinfo`、`df` 与文件系统魔数识别
+  - 内置存储（`/opt` 所在文件系统；overlay 根取 `/overlay` 上层分区）
+  - 已挂载的外置/数据分区（`mnt:<挂载点>`）
+  - 未挂载的磁盘/分区（`dev:<设备>`，含整盘直接格式化；<32MB 分区与 swap 自动忽略）
+  - 识别 `ext2/3/4`、`f2fs`、`btrfs`、`xfs`、`vfat`、`exfat`、`ntfs`、`swap`；不支持的会标出原因并置灰
+  - 读取 ext 分区 UUID，用于开机盘符漂移时按 UUID 找回设备
+- 新增命令 `linuxbox disks`（JSON）；`linuxbox info` 增加 `disks` 数组（每块盘的设备、文件系统、型号、容量、可用空间、挂载点、安装目录、是否当前、是否可选、不可选原因）
+- LuCI 页面新增「安装硬盘」下拉框：实时列出自动识别到的硬盘（含内置存储/外置存储/未挂载硬盘），显示可用空间与安装位置；空间不足或文件系统不支持的选项自动置灰；切换硬盘时提示将清理原位置；确认弹窗展示安装硬盘与目标目录
+- `linuxbox install <os> <ver> [密码] [force] [硬盘ID]` 与安装器 `install.sh --disk <ID>`：可指定安装到任意识别到的硬盘
+  - 未挂载分区安装时自动挂载到 `/mnt/lbx-<设备>`（缺少 `kmod-fs-*` 时自动补装后重试）
+  - 切换硬盘采用“先在新盘解压，成功后原子切换配置并启动，最后清理原位置”；切换前取消/失败不影响旧系统
+  - 原位置的旧 rootfs / 数据目录在新系统启动成功后清理；由 LinuxBox 自动挂载的旧数据盘同时卸载
+  - 数据盘配置持久化到 UCI（`disk_dev/disk_mnt/disk_fs/disk_uuid/disk_managed`），`linuxbox start`（含开机 S99）自动挂载；盘符变化时按 UUID 纠正设备名并回写配置
+  - `linuxbox uninstall` 清理数据目录并卸载 LinuxBox 自建挂载点（用户自行挂载的目录保持不动）
+- 修复切换过程中页面轮询导致下拉选中项从 `dev:/dev/sdb` 跳回内置盘的问题（按安装目录保持选中，挂载后自动映射到 `mnt:/mnt/lbx-sdb`）
+
 ## v0.2.1 (2026-12-15)
 
 支持 OpenWrt 24.x / 25.x（opkg / apk）与 x86_64 / ARM 多架构。

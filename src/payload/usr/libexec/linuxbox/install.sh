@@ -9,24 +9,30 @@
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.2.1
+VERSION=0.2.2
 PKG_DIR=/usr/libexec/linuxbox
 CATALOG=$PKG_DIR/catalog.sh
+DISKS_SH=$PKG_DIR/disks.sh
 STATUS_CLI=/usr/sbin/linuxbox
-DATA_DIR="${LINUXBOX_DATA_DIR:-$(uci -q get linuxbox.main.data_dir 2>/dev/null || true)}"
-[ -n "$DATA_DIR" ] || DATA_DIR=/opt/linuxbox
+# 当前配置的数据目录 / 根文件系统（旧系统所在位置）
+OLD_DATA_DIR="${LINUXBOX_DATA_DIR:-$(uci -q get linuxbox.main.data_dir 2>/dev/null || true)}"
+[ -n "$OLD_DATA_DIR" ] || OLD_DATA_DIR=/opt/linuxbox
+OLD_ROOTFS="$OLD_DATA_DIR/rootfs"
+# 本次安装目标（默认与旧位置相同；--disk 可切换到其他硬盘）
+DATA_DIR="$OLD_DATA_DIR"
 ROOTFS="$DATA_DIR/rootfs"
 STATE_DIR=/tmp/run/linuxbox
 JOB="$STATE_DIR/job"
 LOG="$STATE_DIR/job.log"
 
-OS=""; VER=""; FORCE=0; PW_FILE=""
+OS=""; VER=""; FORCE=0; PW_FILE=""; TARGET_DISK=""
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 		--os) OS="$2"; shift 2 ;;
 		--ver) VER="$2"; shift 2 ;;
 		--reinstall) FORCE=1; shift ;;
 		--password-file) PW_FILE="$2"; shift 2 ;;
+		--disk) TARGET_DISK="$2"; shift 2 ;;
 		*) shift ;;
 	esac
 done
@@ -39,6 +45,32 @@ log() { logger -t linuxbox-install "$*" 2>/dev/null || true; }
 [ "$(id -u)" = "0" ] || fail "请以 root 运行"
 [ -f "$CATALOG" ] || fail "缺少镜像目录 $CATALOG"
 . "$CATALOG"
+[ -f "$DISKS_SH" ] && . "$DISKS_SH"
+
+# ---------- 旧磁盘信息（切换硬盘成功后用于清理） ----------
+OLD_DISK_MNT=$(uci -q get linuxbox.main.disk_mnt 2>/dev/null || true)
+OLD_DISK_MANAGED=$(uci -q get linuxbox.main.disk_managed 2>/dev/null || true)
+[ -n "$OLD_DISK_MANAGED" ] || OLD_DISK_MANAGED=0
+OLD_HAS_ROOTFS=0
+[ -x "$OLD_ROOTFS/bin/sh" ] && OLD_HAS_ROOTFS=1
+
+# ---------- 解析本次目标硬盘 ----------
+TARGET_KIND=""; TARGET_DEV=""; TARGET_MNT=""; TARGET_FS=""; TARGET_UUID=""
+TARGET_NEED_MOUNT=0; TARGET_MOUNTED_BY_US=0; SWITCHED=0; CONFIG_SWITCHED=0; DISK_CHANGED=0
+if [ -n "$TARGET_DISK" ]; then
+	[ -f "$DISKS_SH" ] || fail "缺少硬盘识别脚本 $DISKS_SH"
+	lbx_disk_resolve "$TARGET_DISK" || fail "找不到所选硬盘：$TARGET_DISK（硬盘可能已拔出）"
+	[ "$DSK_SELECTABLE" = "1" ] || fail "所选硬盘不可用：${DSK_REASON:-不支持的文件系统}"
+	TARGET_KIND="$DSK_KIND"; TARGET_DEV="$DSK_DEV"; TARGET_MNT="$DSK_MOUNT"; TARGET_FS="$DSK_FS"; TARGET_UUID="$DSK_UUID"
+	[ "$DSK_KIND" = "unmounted" ] && TARGET_NEED_MOUNT=1
+	DATA_DIR="$DSK_DATA_DIR"
+else
+	DATA_DIR="$OLD_DATA_DIR"
+fi
+[ -n "$DATA_DIR" ] || fail "数据目录为空"
+[ "$DATA_DIR" = "/" ] && fail "数据目录不能是根目录"
+ROOTFS="$DATA_DIR/rootfs"
+[ "$DATA_DIR" != "$OLD_DATA_DIR" ] && DISK_CHANGED=1
 
 # ---------- 日志与进度 ----------
 J_RUNNING=0
@@ -78,12 +110,22 @@ job_set() {
 	job_log "[$J_PERCENT%] $3"
 }
 
+# 安装尚未切换配置前，卸载本次临时挂载的目标数据盘（失败/取消时恢复原状）
+release_target_disk() {
+	if [ "$TARGET_MOUNTED_BY_US" = "1" ] && [ "$CONFIG_SWITCHED" != "1" ] && [ -n "$TARGET_MNT" ] && [ "$TARGET_MNT" != "/" ]; then
+		umount "$TARGET_MNT" 2>/dev/null || true
+		rmdir "$TARGET_MNT" 2>/dev/null || true
+		TARGET_MOUNTED_BY_US=0
+	fi
+}
+
 job_fail() {
 	J_RUNNING=0; J_DONE=1; J_OK=0; J_PHASE="fail"; J_MSG="$1"
 	job_flush
 	job_log "[错误] $1"
 	log "install failed: $1"
 	rm -f "$DATA_DIR"/*.part "$STATE_DIR/pw.tmp" 2>/dev/null || true
+	release_target_disk
 	exit 1
 }
 
@@ -92,10 +134,9 @@ job_cancel() {
 	job_flush
 	job_log "[已取消] 安装被中止"
 	rm -f "$DATA_DIR"/*.part "$STATE_DIR/pw.tmp" 2>/dev/null || true
-	# 切换前的取消：清掉半成品 rootfs.new，旧系统保持原样；若旧 rootfs 已不在则保留 rootfs.new 以免两头落空
-	if [ -x "$ROOTFS/bin/sh" ]; then
-		rm -rf "$ROOTFS.new" 2>/dev/null || true
-	fi
+	# 切换前的取消：清掉目标盘上的半成品 rootfs.new；旧位置 rootfs 完全未被改动
+	rm -rf "$ROOTFS.new" 2>/dev/null || true
+	release_target_disk
 	exit 143
 }
 
@@ -147,7 +188,10 @@ if [ -z "$OS" ] && [ -z "$VER" ]; then
 	fi
 else
 	[ -n "$OS" ] && [ -n "$VER" ] || fail "请同时指定 --os 与 --ver"
-	if [ "$HAVE_ROOTFS" = 1 ] && lbx_infer_installed "$ROOTFS"; then
+	if [ "$DISK_CHANGED" = 1 ]; then
+		# 切换硬盘：目标盘上无论之前有什么都在此全新部署
+		NEED_INSTALL=1
+	elif [ "$HAVE_ROOTFS" = 1 ] && lbx_infer_installed "$ROOTFS"; then
 		if [ "$FORCE" = 1 ] || [ "$INF_OS" != "$OS" ] || [ "$INF_VER" != "$VER" ]; then
 			NEED_INSTALL=1
 		fi
@@ -161,7 +205,7 @@ img_lookup "$OS" "$VER" || fail "不支持的系统/版本: $OS $VER"
 CUSTOM_PW=$(uci -q get linuxbox.main.custom_password 2>/dev/null || true)
 [ -n "$CUSTOM_PW" ] || CUSTOM_PW=0
 
-mkdir -p "$STATE_DIR" "$DATA_DIR" || fail "无法创建 $DATA_DIR"
+mkdir -p "$STATE_DIR" || fail "无法创建 $STATE_DIR"
 : > "$LOG" 2>/dev/null || true
 J_RUNNING=1; J_DONE=0; J_OK=0; J_PHASE="prep"; J_PERCENT=1; J_MSG="准备安装环境"
 job_flush
@@ -170,6 +214,11 @@ trap 'job_cancel' TERM INT HUP
 job_set prep 3 "目标系统：$IMG_PRETTY（$LBX_LABEL）"
 job_log "宿主：$HOST_DESC"
 say "宿主环境: $HOST_DESC"
+if [ -n "$TARGET_DEV" ]; then
+	job_log "安装硬盘：$TARGET_DEV（$TARGET_KIND · $TARGET_FS）→ $DATA_DIR"
+else
+	job_log "安装位置：$DATA_DIR（沿用当前数据目录）"
+fi
 [ "$NEED_INSTALL" = 1 ] && job_log "安装方式：全新写入 rootfs（替换现有系统）" || job_log "安装方式：保留现有 rootfs，仅修复配置与服务"
 say "LinuxBox v$VERSION 安装程序"
 say "目标系统: $IMG_PRETTY  数据目录: $DATA_DIR"
@@ -201,7 +250,7 @@ if ! ip_ok; then
 	fi
 fi
 ip_ok || job_fail "ip-full 安装后仍不可用（需要 iproute2 与 ip netns）"
-if [ ! -s "$DATA_DIR/rootfs/bin/sh" ] || ! ip link add lbchk0 type veth peer name lbchk1 2>/dev/null; then
+if [ ! -s "$ROOTFS/bin/sh" ] || ! ip link add lbchk0 type veth peer name lbchk1 2>/dev/null; then
 	ip link del lbchk0 2>/dev/null || true
 	command -v curl >/dev/null 2>&1 || job_log "安装 curl ..."
 	command -v curl >/dev/null 2>&1 || pkg_install curl || true
@@ -232,6 +281,37 @@ fi
 command -v udhcpc >/dev/null 2>&1 || job_fail "缺少 udhcpc（busybox 默认应自带）"
 command -v sha256sum >/dev/null 2>&1 || job_fail "缺少 sha256sum"
 
+# ---------- 挂载目标硬盘（仅选中的未挂载分区需要） ----------
+mount_target_disk() {
+	[ "$TARGET_NEED_MOUNT" = 1 ] || return 0
+	[ -n "$TARGET_DEV" ] && [ -n "$TARGET_MNT" ] || return 1
+	if grep -qs " $TARGET_MNT " /proc/mounts; then
+		TARGET_NEED_MOUNT=0
+		return 0
+	fi
+	mkdir -p "$TARGET_MNT" || return 1
+	if mount -t "$TARGET_FS" -o rw,noatime "$TARGET_DEV" "$TARGET_MNT" >>"$LOG" 2>&1; then
+		TARGET_MOUNTED_BY_US=1; TARGET_NEED_MOUNT=0
+		return 0
+	fi
+	# 缺少文件系统内核模块时补装后再试一次
+	case "$TARGET_FS" in
+		ext4) pkg_install kmod-fs-ext4 ;;
+		f2fs) pkg_install kmod-fs-f2fs ;;
+		xfs) pkg_install kmod-fs-xfs ;;
+		btrfs) pkg_install kmod-fs-btrfs ;;
+	esac
+	if mount -t "$TARGET_FS" -o rw,noatime "$TARGET_DEV" "$TARGET_MNT" >>"$LOG" 2>&1; then
+		TARGET_MOUNTED_BY_US=1; TARGET_NEED_MOUNT=0
+		return 0
+	fi
+	return 1
+}
+if ! mount_target_disk; then
+	job_fail "无法挂载所选硬盘 $TARGET_DEV 到 $TARGET_MNT（请检查分区文件系统与内核模块）"
+fi
+mkdir -p "$DATA_DIR" || job_fail "无法创建数据目录 $DATA_DIR"
+
 # ---------- 磁盘空间检查 ----------
 free_kb=$(df -Pk "$DATA_DIR" 2>/dev/null | awk 'NR==2{print $4}')
 [ -n "$free_kb" ] || free_kb=0
@@ -240,8 +320,18 @@ if [ "$NEED_INSTALL" = 1 ] && [ -d "$ROOTFS" ]; then
 	old_mb=$(du -sm "$ROOTFS" 2>/dev/null | awk '{print $1}')
 	[ -n "$old_mb" ] || old_mb=0
 fi
-# 新系统先解压到 rootfs.new，再替换旧系统，因此峰值占用 = 旧系统 + 新系统 + 余量
-need_mb=$((IMG_INSTALLED_MB + old_mb + 120))
+# 切换硬盘：若旧系统与新位置在同一文件系统上，峰值还要加上旧系统占用（成功后才删除）
+other_mb=0
+if [ "$NEED_INSTALL" = 1 ] && [ "$DISK_CHANGED" = 1 ] && [ -d "$OLD_ROOTFS" ]; then
+	_new_fs=$(df -Pk "$DATA_DIR" 2>/dev/null | awk 'NR==2{print $1"|"$6}')
+	_old_fs=$(df -Pk "$OLD_DATA_DIR" 2>/dev/null | awk 'NR==2{print $1"|"$6}')
+	if [ -n "$_new_fs" ] && [ "$_new_fs" = "$_old_fs" ]; then
+		other_mb=$(du -sm "$OLD_ROOTFS" 2>/dev/null | awk '{print $1}')
+		[ -n "$other_mb" ] || other_mb=0
+	fi
+fi
+# 新系统先解压到 rootfs.new，再替换旧系统，因此峰值占用 = 目标盘旧 rootfs + 新系统 + 同一文件系统上的旧系统 + 余量
+need_mb=$((IMG_INSTALLED_MB + old_mb + other_mb + 120))
 if [ "$NEED_INSTALL" = 1 ] && [ "$free_kb" -lt $((need_mb * 1024)) ]; then
 	job_fail "磁盘空间不足：至少需要 ${need_mb} MB 可用，当前仅 $((free_kb / 1024)) MB"
 fi
@@ -320,17 +410,20 @@ still_mounted() {
 	_m="$1"
 	[ "$(df -P "$_m" 2>/dev/null | awk 'NR==2{print $1}')" != "$(df -P "${_m%/*}" 2>/dev/null | awk 'NR==2{print $1}')" ]
 }
-for d in dev/pts dev proc sys; do
-	mnt="$ROOTFS/$d"
-	i=0
-	while [ "$i" -lt 8 ] && grep -qs " $mnt " /proc/mounts; do
-		umount "$mnt" 2>/dev/null || umount -l "$mnt" 2>/dev/null || break
-		i=$((i + 1))
+for _base in "$ROOTFS" "$OLD_ROOTFS"; do
+	[ -n "$_base" ] || continue
+	for d in dev/pts dev proc sys; do
+		mnt="$_base/$d"
+		i=0
+		while [ "$i" -lt 8 ] && grep -qs " $mnt " /proc/mounts; do
+			umount "$mnt" 2>/dev/null || umount -l "$mnt" 2>/dev/null || break
+			i=$((i + 1))
+		done
+		if still_mounted "$mnt"; then
+			[ "$NEED_INSTALL" = 1 ] && [ -d "$ROOTFS.new" ] && rm -rf "$ROOTFS.new"
+			job_fail "无法卸载旧根文件系统挂载点（$mnt），请重启后再试"
+		fi
 	done
-	if still_mounted "$mnt"; then
-		[ "$NEED_INSTALL" = 1 ] && [ -d "$ROOTFS.new" ] && rm -rf "$ROOTFS.new"
-		job_fail "无法卸载旧根文件系统挂载点（$mnt），请重启后再试"
-	fi
 done
 
 # ---------- 原子替换 rootfs ----------
@@ -339,7 +432,33 @@ if [ "$NEED_INSTALL" = 1 ]; then
 	if ! mv "$ROOTFS.new" "$ROOTFS"; then
 		job_fail "切换根文件系统失败（新系统保留在 $ROOTFS.new，可重启后重试）"
 	fi
+	SWITCHED=1
 	job_log "rootfs 已就位：$ROOTFS"
+fi
+
+# ---------- 写入安装位置配置（切换硬盘时原子指向新数据目录） ----------
+if [ -n "$TARGET_DISK" ] || [ "$DATA_DIR" != "$(uci -q get linuxbox.main.data_dir 2>/dev/null || true)" ]; then
+	uci set "linuxbox.main.data_dir=$DATA_DIR" 2>/dev/null || true
+	if [ "$TARGET_KIND" = "internal" ] || [ -z "$TARGET_KIND" ]; then
+		uci set linuxbox.main.disk_dev="" 2>/dev/null || true
+		uci set linuxbox.main.disk_mnt="" 2>/dev/null || true
+		uci set linuxbox.main.disk_fs="" 2>/dev/null || true
+		uci set linuxbox.main.disk_uuid="" 2>/dev/null || true
+		uci set linuxbox.main.disk_managed=0 2>/dev/null || true
+	else
+		uci set "linuxbox.main.disk_dev=$TARGET_DEV" 2>/dev/null || true
+		uci set "linuxbox.main.disk_mnt=$TARGET_MNT" 2>/dev/null || true
+		uci set "linuxbox.main.disk_fs=$TARGET_FS" 2>/dev/null || true
+		uci set "linuxbox.main.disk_uuid=$TARGET_UUID" 2>/dev/null || true
+		# 挂载点由 LinuxBox 自建（/mnt/lbx-*）时由我们负责卸载；用户自己的挂载点（如 /mnt/sdb1）保持不动
+		case "$TARGET_MNT" in
+			/mnt/lbx-*) _managed=1 ;;
+			*) _managed=$TARGET_MOUNTED_BY_US ;;
+		esac
+		uci set "linuxbox.main.disk_managed=$_managed" 2>/dev/null || true
+	fi
+	CONFIG_SWITCHED=1
+	job_log "数据目录已切换为：$DATA_DIR"
 fi
 
 # ---------- 子系统基础配置 ----------
@@ -481,6 +600,23 @@ if [ ! -f "$ROOTFS/run/sshd.pid" ] || ! kill -0 "$(cat "$ROOTFS/run/sshd.pid" 2>
 fi
 if [ -x /etc/init.d/linuxbox ]; then
 	/etc/init.d/linuxbox enable >/dev/null 2>&1 || true
+fi
+
+# ---------- 切换硬盘成功：清理原位置的旧系统 ----------
+if [ "$DISK_CHANGED" = 1 ] && [ -n "$OLD_DATA_DIR" ] && [ "$OLD_DATA_DIR" != "$DATA_DIR" ]; then
+	_clean_old=1
+	[ "$OLD_DATA_DIR" = "/" ] && _clean_old=0
+	# 防止误删新目录的上级/下级（正常不会出现，仅作保护）
+	case "$DATA_DIR" in "$OLD_DATA_DIR"/*) _clean_old=0 ;; esac
+	case "$OLD_DATA_DIR" in "$DATA_DIR"/*) _clean_old=0 ;; esac
+	if [ "$_clean_old" = 1 ]; then
+		rm -rf "$OLD_DATA_DIR" >>"$LOG" 2>&1 || true
+		job_log "已清理原位置的旧系统：$OLD_DATA_DIR"
+		if [ "$OLD_DISK_MANAGED" = "1" ] && [ -n "$OLD_DISK_MNT" ] && [ "$OLD_DISK_MNT" != "/" ]; then
+			umount "$OLD_DISK_MNT" 2>/dev/null || true
+			rmdir "$OLD_DISK_MNT" 2>/dev/null || true
+		fi
+	fi
 fi
 
 # ---------- 完成 ----------
