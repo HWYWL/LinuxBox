@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.2.0
+VERSION=0.2.1
 STATE_DIR=/tmp/run/linuxbox
 CFG_FILE=/etc/config/linuxbox
 DEFAULT_CFG=/usr/libexec/linuxbox/config.default
@@ -499,11 +499,13 @@ cmd_info() {
 	local sshd="false" rootkb=0 custom_pw=0
 	local mem_total=0 mem_avail=0 disk_total=0 disk_free=0 cores=0 load1=0 cpu_total=0 cpu_idle=0
 	local job_run=0 job_done=0 job_ok=0 job_phase="" job_pct=0 job_msg="" job_os="" job_ver="" job_started=0 job_updated=0 job_pid=0 job_log=""
-	local host_name="" kernel="" arch="" job_present=0
+	local host_name="" kernel="" arch="" arch_label="" host_pm="" job_present=0
 
 	mkdir -p "$STATE_DIR" 2>/dev/null || true
 
 	arch=$(uname -m)
+	lbx_arch 2>/dev/null && arch_label="$LBX_LABEL"
+	if [ -s /etc/apk/arch ] && command -v apk >/dev/null 2>&1; then host_pm="apk"; else host_pm="opkg"; fi
 	host_name=$(sed -n 's/^DISTRIB_DESCRIPTION=//p' /etc/openwrt_release 2>/dev/null | tr -d "\"'" | head -1)
 	[ -n "$host_name" ] || host_name="OpenWrt"
 	kernel=$(uname -r 2>/dev/null)
@@ -579,9 +581,11 @@ cmd_info() {
   "ok": true,
   "version": "$VERSION",
   "arch": "$arch",
+  "arch_label": $(jstr "$arch_label"),
   "now": $(date +%s),
   "host": {
     "name": $(jstr "$host_name"),
+    "pkgmgr": $(jstr "$host_pm"),
     "kernel": $(jstr "$kernel"),
     "mem_total_kb": $mem_total,
     "mem_avail_kb": $mem_avail,

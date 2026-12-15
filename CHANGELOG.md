@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.1 (2026-12-15)
+
+支持 OpenWrt 24.x / 25.x（opkg / apk）与 x86_64 / ARM 多架构。
+
+- 宿主兼容：自动识别 OpenWrt 24.x（opkg）与 25.x（apk-tools 3），安装器/页面/CLI 均按宿主包管理器处理依赖；25.12 下自动补齐 `ca-bundle`、先移除冲突的 `ip-tiny` 再装 `ip-full`
+- 架构支持：`x86_64`（amd64/x86_64）、`aarch64`（arm64/aarch64）、`armv7`（Ubuntu armhf + Alpine armv7）、`armv6`（仅 Alpine armhf）、32 位 `x86`（仅 Alpine x86）；未知架构明确报错
+- 镜像目录为每个架构补充真实 SHA256 与文件大小（Ubuntu 24.04.5 / 22.04.5 armhf，Alpine 3.22.8 / 3.20.9 的 armv7 / armhf / x86）
+- 页面：页脚显示宿主架构；仅 Alpine 可用时只展示 Alpine 并提示原因；`info` JSON 增加 `arch_label` 与 `host.pkgmgr`
+- 验证：OpenWrt 24.10.8 x86_64 全新重装 Ubuntu 24.04.5 成功；OpenWrt 25.12.4 chroot（apk 3.0.5）完整安装 Alpine 3.22.8 并通过 SSH 登录
+
 ## v0.2.0 (2026-12-15)
 
 LuCI 可视化管理页面 + 多系统安装。

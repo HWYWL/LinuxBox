@@ -9,7 +9,7 @@
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.2.0
+VERSION=0.2.1
 PKG_DIR=/usr/libexec/linuxbox
 CATALOG=$PKG_DIR/catalog.sh
 STATUS_CLI=/usr/sbin/linuxbox
@@ -121,7 +121,17 @@ if [ -n "$PW_FILE" ] && [ -f "$PW_FILE" ]; then
 	esac
 fi
 
-lbx_arch || fail "暂不支持当前架构 $(uname -m)（仅支持 x86_64 / aarch64）"
+lbx_arch || fail "暂不支持当前架构 $(uname -m)（支持 x86_64 / aarch64 / armv7 / armv6 / 32位 x86）"
+
+# 宿主 OpenWrt 版本与包管理器：24.x 使用 opkg，25.x（25.12+）使用 apk
+is_apk() {
+	[ -s /etc/apk/arch ] && return 0
+	command -v apk >/dev/null 2>&1 && ! command -v opkg >/dev/null 2>&1
+}
+HOST_NAME=$(sed -n "s/^DISTRIB_DESCRIPTION=\(.*\)$/\1/p" /etc/openwrt_release 2>/dev/null | tr -d "'\"" | head -1)
+[ -n "$HOST_NAME" ] || HOST_NAME="OpenWrt"
+HOST_PM="opkg"; is_apk && HOST_PM="apk"
+HOST_DESC="$HOST_NAME · $HOST_PM · $(uname -m)"
 
 # ---------- 确定目标系统：无参数时升级/修复现有系统 ----------
 NEED_INSTALL=0
@@ -132,7 +142,7 @@ if [ -z "$OS" ] && [ -z "$VER" ]; then
 		OS=$INF_OS; VER=$INF_VER
 		NEED_INSTALL=0
 	else
-		OS=ubuntu; VER=24.04.5
+		if [ "$LBX_UBUNTU_SUPPORTED" = 1 ]; then OS=ubuntu; VER=24.04.5; else OS=alpine; VER=3.22.8; fi
 		NEED_INSTALL=1; FORCE=1
 	fi
 else
@@ -157,7 +167,9 @@ J_RUNNING=1; J_DONE=0; J_OK=0; J_PHASE="prep"; J_PERCENT=1; J_MSG="准备安装�
 job_flush
 trap 'job_cancel' TERM INT HUP
 
-job_set prep 3 "目标系统：$IMG_PRETTY（$(uname -m) / $LBX_ARCH）"
+job_set prep 3 "目标系统：$IMG_PRETTY（$LBX_LABEL）"
+job_log "宿主：$HOST_DESC"
+say "宿主环境: $HOST_DESC"
 [ "$NEED_INSTALL" = 1 ] && job_log "安装方式：全新写入 rootfs（替换现有系统）" || job_log "安装方式：保留现有 rootfs，仅修复配置与服务"
 say "LinuxBox v$VERSION 安装程序"
 say "目标系统: $IMG_PRETTY  数据目录: $DATA_DIR"
@@ -170,7 +182,6 @@ fi
 
 # ---------- 依赖 ----------
 job_set deps 6 "检查依赖（ip-full / kmod-veth / curl）..."
-is_apk() { [ -s /etc/apk/arch ]; }
 pkg_install() {
 	if is_apk; then
 		apk add "$@" >>"$LOG" 2>&1 || { apk update >>"$LOG" 2>&1 && apk add "$@" >>"$LOG" 2>&1; }
@@ -179,11 +190,17 @@ pkg_install() {
 	fi
 }
 
-if ! ip -V 2>&1 | grep -q iproute2; then
+ip_ok() { ip -V 2>&1 | grep -q iproute2 && ip netns list >/dev/null 2>&1; }
+if ! ip_ok; then
 	job_log "安装 ip-full ..."
-	pkg_install ip-full || job_fail "ip-full 安装失败（请检查 opkg/apk 源）"
+	# OpenWrt 25.12（apk）：ip-full 与 ip-tiny 冲突，需先移除 ip-tiny
+	if is_apk; then apk del ip-tiny >>"$LOG" 2>&1 || true; fi
+	if ! pkg_install ip-full; then
+		if is_apk; then pkg_install ip-tiny >>"$LOG" 2>&1 || true; fi
+		job_fail "ip-full 安装失败（请检查 opkg/apk 源）"
+	fi
 fi
-ip -V 2>&1 | grep -q iproute2 || job_fail "ip-full 安装后仍不可用"
+ip_ok || job_fail "ip-full 安装后仍不可用（需要 iproute2 与 ip netns）"
 if [ ! -s "$DATA_DIR/rootfs/bin/sh" ] || ! ip link add lbchk0 type veth peer name lbchk1 2>/dev/null; then
 	ip link del lbchk0 2>/dev/null || true
 	command -v curl >/dev/null 2>&1 || job_log "安装 curl ..."
@@ -204,9 +221,14 @@ if [ ! -s "$DATA_DIR/rootfs/bin/sh" ] || ! ip link add lbchk0 type veth peer nam
 fi
 if ! command -v curl >/dev/null 2>&1; then
 	pkg_install curl || true
-	is_apk || pkg_install ca-bundle || true
 fi
 command -v curl >/dev/null 2>&1 || job_fail "curl 不可用，无法下载根文件系统"
+# HTTPS 镜像依赖 CA 证书；缺失时补齐（25.12/apk 同时有 ca-bundle 与 ca-certificates）
+if ! curl -fsI --connect-timeout 8 https://mirrors.tuna.tsinghua.edu.cn/ >/dev/null 2>&1; then
+	job_log "补齐 CA 证书（ca-bundle / ca-certificates）..."
+	pkg_install ca-bundle || true
+	if is_apk; then pkg_install ca-certificates || true; fi
+fi
 command -v udhcpc >/dev/null 2>&1 || job_fail "缺少 udhcpc（busybox 默认应自带）"
 command -v sha256sum >/dev/null 2>&1 || job_fail "缺少 sha256sum"
 

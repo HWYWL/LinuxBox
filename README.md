@@ -4,18 +4,33 @@
 
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
-> 安装包：`dist/linuxbox-0.2.0.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+> 安装包：`dist/linuxbox-0.2.1.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+
+## 支持的宿主环境
+
+| 宿主 | 包管理 | 说明 |
+|---|---|---|
+| OpenWrt 24.x（24.10 实测） / iStoreOS | `opkg` | 自动安装 `ip-full`、`kmod-veth`、`curl` 等依赖 |
+| OpenWrt 25.x（25.12.4 实测） | `apk`（apk-tools 3） | 自动识别 apk 宿主，处理 `ip-full` 与 `ip-tiny` 的替代关系，补齐 `ca-bundle` / `ca-certificates` |
+
+| 宿主架构（`uname -m`） | 可选子系统 |
+|---|---|
+| `x86_64` / `amd64` | Ubuntu 24.04 / 22.04（amd64）、Alpine 3.22 / 3.20（x86_64） |
+| `aarch64` / `arm64` | Ubuntu 24.04 / 22.04（arm64）、Alpine 3.22 / 3.20（aarch64） |
+| `armv7l` / `armv7` | Ubuntu 24.04 / 22.04（armhf）、Alpine 3.22 / 3.20（armv7） |
+| `armv6l` / `armv6` | Alpine 3.22 / 3.20（armhf）——Ubuntu Base 无该架构镜像 |
+| `i686` / `i386` | Alpine 3.22 / 3.20（x86）——Ubuntu Base 无 32 位 x86 镜像 |
 
 ## 支持的系统
 
 | 系统 | 版本 | 包管理 | 架构 | 体积（下载 / 安装后） |
 |---|---|---|---|---|
-| Ubuntu 24.04 LTS | 24.04.5 | apt | amd64 / arm64 | ~29 MB / ~430 MB |
-| Ubuntu 22.04 LTS | 22.04.5 | apt | amd64 / arm64 | ~28 MB / ~360 MB |
-| Alpine Linux | 3.22.8 | apk | x86_64 / aarch64 | ~3.6 MB / ~30 MB |
-| Alpine Linux | 3.20.9 (LTS) | apk | x86_64 / aarch64 | ~3.5 MB / ~28 MB |
+| Ubuntu 24.04 LTS | 24.04.5 | apt | amd64 / arm64 / armhf | ~27–29 MB / ~430 MB |
+| Ubuntu 22.04 LTS | 22.04.5 | apt | amd64 / arm64 / armhf | ~26–28 MB / ~360 MB |
+| Alpine Linux | 3.22.8 | apk | x86_64 / aarch64 / armv7 / armhf / x86 | ~3.0–3.8 MB / ~30 MB |
+| Alpine Linux | 3.20.9 (LTS) | apk | x86_64 / aarch64 / armv7 / armhf / x86 | ~2.9–3.8 MB / ~28 MB |
 
-所有镜像下载后均校验内置 SHA256；下载源失败自动切换备用镜像（清华 / 阿里云 / 官方）。
+所有镜像下载后均校验内置 SHA256；下载源失败自动切换备用镜像（清华 / 阿里云 / 官方）。不在支持列表的架构（如 `riscv64`）会直接提示不支持，不会下载错误镜像。
 
 ## 特性
 
@@ -34,11 +49,11 @@
 
 ```sh
 # 安装 / 升级（在 OpenWrt 上以 root 运行）
-sh linuxbox-0.2.0.run
+sh linuxbox-0.2.1.run
 
 # 安装或切换到指定系统（命令行）
-sh linuxbox-0.2.0.run --os alpine --ver 3.22.8
-sh linuxbox-0.2.0.run --os ubuntu --ver 22.04.5 --reinstall
+sh linuxbox-0.2.1.run --os alpine --ver 3.22.8
+sh linuxbox-0.2.1.run --os ubuntu --ver 22.04.5 --reinstall
 
 # 查看状态与 IP
 linuxbox status
@@ -65,7 +80,7 @@ linuxbox start
 linuxbox restart
 
 # 卸载并清理虚拟网络与数据目录
-sh linuxbox-0.2.0.run --uninstall
+sh linuxbox-0.2.1.run --uninstall
 # 或
 linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 ```
@@ -109,9 +124,9 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 | 与宿主/局域网互通 | veth 桥接到 `br-lan`，二层直通；不使用 macvlan，因此没有“宿主无法访问容器 IP”的问题 |
 | 开机后未恢复 | init 脚本注册 S99，在 network/dnsmasq 之后执行 `linuxbox start`；即使 boot 时 DHCP 慢，等几秒也会拿到地址 |
 
-## 实测记录（OpenWrt 24.10.8 x86_64 虚拟机）
+## 实测记录
 
-测试机：`192.168.101.1`（OpenWrt 24.10.8，x86_64，2GB 内存，8.5GB 磁盘）。
+### OpenWrt 24.10.8 x86_64 虚拟机（`192.168.101.1`，opkg，2GB 内存，8.5GB 磁盘）
 
 | 测试项 | 结果 |
 |---|---|
@@ -127,10 +142,28 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 > 说明：在 Hyper-V 测试环境中，需要为虚拟机接入 `OWRT-LAN` 的网卡开启 **MAC 地址欺骗**，否则 Hyper-V 交换机会丢弃子系统独立 MAC 的帧。物理 OpenWrt 设备无此限制。
 
+### OpenWrt 25.12.4 兼容性验证（`apk` 3.0.5 / apk-tools 3）
+
+用官方 `openwrt-25.12.4-x86-64-rootfs.tar.gz` 在同一台测试机上建立 chroot 环境验证（完整使用 25.12 的 apk、ip-full、curl、busybox 与 uci）：
+
+| 测试项 | 结果 |
+|---|---|
+| 包管理器识别 | 安装器识别为 `apk` 宿主（`pkgmgr=apk`），`apk update/add` 正常，自动补齐 `ca-bundle` |
+| 依赖安装 | `apk add ip-full` 成功（25.12 中 `ip-tiny` 与 `ip-full` 冲突时先移除，失败再回退） |
+| 在 25.12 环境安装 Alpine 3.22.8 | 下载校验、解压、建 netns/veth、DHCP 获取 `192.168.101.200/24`、`apk add openssh-server iproute2 curl ca-certificates`、root 密码设置全部成功 |
+| SSH 登录 | 用 25.12 环境下的 `linuxbox passwd` 改密码后，`ssh root@192.168.101.200` 登录 Alpine 3.22.8 成功 |
+
+### ARM / 32 位支持验证
+
+- 内置目录在 `x86_64` / `aarch64` / `armv7l` / `armv6l` / `i686` 下逐一生成并校验 JSON；`riscv64` 等未知架构正确返回不支持。
+- 各架构镜像（Ubuntu 24.04/22.04 armhf、Alpine 3.22/3.20 的 armv7/armhf/x86）均已从实际使用的清华 / 阿里云镜像站下载并核对内置 SHA256 与文件大小，ELF 架构与 `os-release` 校验一致。
+- 页面在“仅 Alpine 架构”（如 armv6）下自动只展示 Alpine、默认选中 Alpine，并显示不支持 Ubuntu 的原因提示。
+- 未在 ARM 实体路由器上做整机实测；架构相关代码路径通过镜像内容、目录映射与安装器逻辑验证。
+
 ## 系统要求
 
-- OpenWrt 24.10+ / iStoreOS（支持 opkg 或 apk；需要 `br-lan` 网桥和 dnsmasq DHCP 服务器）
-- 架构：`x86_64` 或 `aarch64`（自动选择 amd64 / arm64 rootfs）
+- OpenWrt 24.x（opkg）或 25.x（apk）/ iStoreOS；需要 `br-lan` 网桥和 dnsmasq DHCP 服务器
+- 架构：`x86_64` / `aarch64` / `armv7`（Ubuntu + Alpine）、`armv6` / 32 位 `x86`（仅 Alpine）
 - 内核：支持 network namespace 与 veth（`kmod-veth` 可由安装器自动安装）
 - 存储：数据目录默认 `/opt/linuxbox`，建议 ≥ 700MB 可用（Alpine 约 250MB、Ubuntu 约 600MB）
 - 内存：建议 ≥ 1GB
@@ -187,6 +220,7 @@ dist/                                # 构建产物
 - 共享 OpenWrt 内核：不能在子系统内加载内核模块或换内核；`uname -r` 显示 OpenWrt 内核版本；UTS 主机名暂与宿主共享。
 - 仅自动启动 `sshd`；其他服务可通过 `linuxbox exec` 手动启动（后续可加 supervisor / rc 脚本机制）。
 - 仅 IPv4 DHCP 状态展示。
+- 尚未在 ARM 实体路由器上整机实测（镜像校验、架构映射与目录/逻辑已验证）。
 - 规划中：Debian / Arch 支持（页面已预留占位卡）、iStore 上架、opkg/apk 包构建、ARM 实体机实测。
 
 ## License

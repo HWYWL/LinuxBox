@@ -1,9 +1,9 @@
 #!/bin/sh
 # LinuxBox - 自解压安装器（OpenWrt / iStoreOS）
-# 支持 OpenWrt 24.10+（opkg）与 25.x（apk）
+# 支持 OpenWrt 24.x（opkg）与 25.x（apk）；x86_64 / aarch64 / armv7 / armv6 / x86 32位
 set -e
 
-VER=0.2.0
+VER=0.2.1
 
 [ "$(id -u)" = "0" ] || { echo "请以 root 运行"; exit 1; }
 
@@ -26,13 +26,17 @@ LinuxBox v$VER - 在 OpenWrt 上运行带独立 IP 的完整 Linux 子系统
   sh linuxbox-$VER.run --uninstall              卸载并清理虚拟网络
   linuxbox status|start|stop|shell              命令行管理
   LuCI 页面: 服务 -> LinuxBox 子系统
+支持: OpenWrt 24.x (opkg) / 25.x (apk)
+架构: x86_64、aarch64 (ARM64)、armv7 (32位 ARM)、armv6 (仅 Alpine)、x86 32位 (仅 Alpine)
 EOF
 	exit 0
 fi
 
+PM=opkg
+if [ -s /etc/apk/arch ] && command -v apk >/dev/null 2>&1; then PM=apk; fi
 echo "=============================================="
 echo " LinuxBox v$VER · OpenWrt 上的完整 Linux 子系统"
-echo " 目标系统：$(. /etc/openwrt_release 2>/dev/null; echo "$DISTRIB_DESCRIPTION")"
+echo " 宿主：$(. /etc/openwrt_release 2>/dev/null; echo "$DISTRIB_DESCRIPTION")（$PM）"
 echo " 架构：$(uname -m)"
 echo "=============================================="
 

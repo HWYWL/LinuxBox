@@ -269,6 +269,7 @@ return view.extend({
 
 		/* ---------- 安装 / 切换系统 ---------- */
 		el.osGrid = E('div', { 'class': 'lbx-os-grid', id: 'lbx-os-grid' });
+		el.archNote = E('div', { 'class': 'lbx-hint', id: 'lbx-arch-note', style: 'display:none;margin-top:8px' });
 		el.verRow = E('div', { 'class': 'lbx-ver-row', id: 'lbx-ver-row' });
 		el.summary = E('div', { 'class': 'lbx-sel-summary', id: 'lbx-sel-summary' });
 		el.note = E('div', { 'class': 'lbx-install-note', id: 'lbx-install-note' });
@@ -291,6 +292,7 @@ return view.extend({
 			]),
 			E('div', { 'class': 'lbx-label' }, '选择发行版'),
 			el.osGrid,
+			el.archNote,
 			E('div', { 'class': 'lbx-label', style: 'margin-top:16px' }, '选择版本'),
 			el.verRow,
 			el.summary,
@@ -399,7 +401,7 @@ return view.extend({
 			el.jobPanel,
 			E('div', { 'class': 'lbx-bottom-grid' }, [ pwCard, ctlCard ]),
 			E('div', { 'class': 'lbx-foot' }, [
-				E('span', {}, 'LinuxBox v' + (info.version || '') + ' · 数据目录 ' + ((info.host && info.host.data_dir) || '/opt/linuxbox')),
+				E('span', {}, 'LinuxBox v' + (info.version || '') + ((info.arch_label || (info.host && info.host.arch_label)) ? ' · ' + (info.arch_label || info.host.arch_label) : '') + ' · 数据目录 ' + ((info.host && info.host.data_dir) || '/opt/linuxbox')),
 				E('span', {}, '独立 netns + veth，端口与 OpenWrt 完全隔离')
 			]),
 			el.toast,
@@ -571,6 +573,14 @@ return view.extend({
 			'<span class="lbx-os-foot"><span>规划中</span><span class="lbx-os-arrow">Coming soon</span></span>' +
 		'</div>';
 		this.el.osGrid.innerHTML = html;
+		if (this.el.archNote) {
+			if (!cat.ubuntu_supported) {
+				this.el.archNote.textContent = '当前宿主架构为 ' + (cat.arch_label || cat.arch) + '：Ubuntu Base 官方不提供该架构镜像，因此仅可选 Alpine Linux（3.22 / 3.20 均可用）。';
+				this.el.archNote.style.display = '';
+			} else {
+				this.el.archNote.style.display = 'none';
+			}
+		}
 		this.updateInstallUI();
 	},
 
