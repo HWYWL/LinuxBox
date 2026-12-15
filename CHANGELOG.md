@@ -10,6 +10,7 @@ LuCI 可视化管理页面 + 多系统安装。
   - 系统卡片（Ubuntu / Alpine，预留 Debian / Arch）+ 版本卡片
   - 选完确认即后台安装：百分比、步骤条、终端日志、取消任务，页面自动轮询刷新
   - root 密码修改（显示切换 + 强度条）、启动/停止/重启/刷新/卸载
+  - 视觉：模块间距统一 16px；全页面纯色扁平配色（无渐变、无光晕），支持 Maofan 浅色/深色模式
 - 新增镜像目录 `catalog.sh` 与镜像元数据：Ubuntu 24.04.5 / 22.04.5、Alpine 3.22.8 / 3.20.9（amd64/arm64 或 x86_64/aarch64，内置 SHA256 与备用镜像）
 - `linuxbox` 新增命令：`catalog`、`info`（JSON）、`install`、`install-stop`、`passwd`
 - `install.sh` 支持 `--os` / `--ver` / `--reinstall` / `--password-file`：任意系统/版本切换与同系统重装；后台任务状态写入 `/tmp/run/linuxbox/job` 与 `job.log`
