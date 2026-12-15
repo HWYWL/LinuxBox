@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.2.4 (2026-12-16)
+
+新增国产 Linux 发行版：开放欧拉（openEuler）与龙蜥（Anolis OS）。
+
+- 镜像目录扩展到 7 个系统、13 个版本（`catalog.sh`）：
+  - **openEuler**：新增 24.03 LTS SP4（长期支持）与 25.09（创新版），官方 `docker_img`（docker save 归档，外层 xz），SHA256 内置，支持 x86_64 / aarch64
+  - **Anolis OS**：新增 23.5（龙蜥社区，100% 兼容 CentOS 生态），官方容器基础镜像（阿里云 OSS 上的纯 rootfs tar，约 317 MB / ARM64 约 407 MB），SHA256 内置，支持 amd64 / arm64
+  - 页面新增 openEuler（蓝色六边形）与 Anolis OS（绿色龙蜥）卡片与图标；“更多系统”占位卡更新为 openSUSE / Arch / Void
+- 安装器新增两种镜像格式：
+  - `docker`：解压外层 xz 后读取 `manifest.json` 的 `Layers` 顺序逐层解包（openEuler）
+  - `tar`：纯 rootfs tar 直接解包（Anolis OS）
+  - 下载进度百分比改为 KB 级计算，避免 300MB+ 镜像在 32 位宿主上乘法溢出；失败/取消时同步清理临时 `.docker` 目录
+- 软件源与包管理：
+  - openEuler → 阿里云 `openeuler/openEuler-<版本>/OS` 与 `everything` 仓库，gpgkey 使用镜像内 `RPM-GPG-KEY-openEuler`（替换官方 repo 与 metalink 避免境外访问）
+  - Anolis OS → 阿里云 `anolis/23.5/os|updates/<arch>/os` 仓库，gpgkey 使用镜像内 `RPM-GPG-KEY-ANOLIS`
+  - dnf / dnf5 / microdnf 自动探测修正：镜像只有 `dnf5` 时正确选用 `dnf5`；`linuxbox info` 的 `family` 对 openEuler / Anolis 归一为 `dnf`
+  - `lbx_infer_installed` 支持从 os-release 的 `ID=openEuler` / `ID=anolis` 识别系统
+- 修复：openEuler 归档 `manifest.json` 的 `Layers` 解析曾把键名 `"Layers"` 当作层文件名；改为只提取 `*.tar`
+- 实测（OpenWrt 24.10.8 x86_64，IP 192.168.101.200）：openEuler 24.03 LTS SP4（rootfs 302 MB，CLI + 页面安装）、openEuler 25.09（279 MB）、Anolis OS 23.5（398 MB）全部安装成功，SSH 登录正常，`dnf install jq` 可用，`info.family=dnf`；页面 7 个系统卡片 + 更多系统卡片显示正常，图标/浅色深色/16px 间距/无渐变检查通过
+
 ## v0.2.3 (2026-12-15)
 
 新增更多 Linux 发行版与 Ubuntu 26.04 LTS。

@@ -53,6 +53,25 @@ function osLogoSVG(id, size) {
 			'<path d="M22 23 L27 33 L23 34 L19 30 Z" fill="#D1FAE5"/>' +
 			'<path d="M40 28 L45 36 L41 35 L37 37 Z" fill="#D1FAE5"/></svg>';
 	}
+	if (id === 'openeuler') {
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#0047AB"/>' +
+			'<path d="M32 10 L50 21 V42 L32 52 L14 42 V21 Z" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linejoin="round"/>' +
+			'<path d="M25 25 L31 33 L38 23 M31 33 L42 36 M31 33 L24 40" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>' +
+			'<circle cx="25" cy="25" r="3.6" fill="#ffffff"/>' +
+			'<circle cx="38" cy="23" r="2.8" fill="#ffffff"/>' +
+			'<circle cx="31" cy="33" r="3.8" fill="#ffffff"/>' +
+			'<circle cx="42" cy="36" r="3" fill="#2E7CF6"/>' +
+			'<circle cx="24" cy="40" r="2.8" fill="#2E7CF6"/></svg>';
+	}
+	if (id === 'anolis') {
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#7CC142"/>' +
+			'<circle cx="32" cy="32" r="21" fill="#ffffff"/>' +
+			'<path d="M19 38c4-10 12-15 21-14 5 .6 8 3 8 6 0 2-2 3.4-4.4 3.4 2.2 1.2 3.2 3.2 2.2 5.2-2 3.4-7.4 4.6-12.4 4.6-5.6 0-11.2-1.2-14.4-5.2z" fill="#7CC142"/>' +
+			'<circle cx="37" cy="28" r="2.4" fill="#ffffff"/>' +
+			'<path d="M23 41c4 3 10 4 16 3" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/></svg>';
+	}
 	if (id === 'alpine') {
 		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
 			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#0D597F"/>' +
@@ -736,14 +755,14 @@ return view.extend({
 		html += '<div class="lbx-os lbx-os-more">' +
 			'<span class="lbx-os-top"><span class="lbx-os-icon lbx-soon">＋</span>' +
 			'<span class="lbx-os-name"><b>更多系统</b><small>openSUSE / Arch / Void …</small></span></span>' +
-			'<span class="lbx-os-desc">Debian、Fedora、Rocky Linux 已加入；openSUSE、Arch、Void 等持续评估中，欢迎反馈你想用的发行版。</span>' +
+			'<span class="lbx-os-desc">Debian、Fedora、Rocky Linux、openEuler、Anolis OS 已加入；openSUSE、Arch、Void 等持续评估中，欢迎反馈你想用的发行版。</span>' +
 			'<span class="lbx-os-foot"><span>规划中</span><span class="lbx-os-arrow">Coming soon</span></span>' +
 		'</div>';
 		this.el.osGrid.innerHTML = html;
 		if (this.el.archNote) {
 			var onlyAlpine = cat.systems.length === 1 && cat.systems[0].id === 'alpine';
 			if (onlyAlpine) {
-				this.el.archNote.textContent = '当前宿主架构为 ' + (cat.arch_label || cat.arch) + '：该架构仅提供 Alpine Linux 镜像（Ubuntu / Debian / Fedora / Rocky 官方未提供该架构），因此仅可选 Alpine（3.22 / 3.20 均可用）。';
+				this.el.archNote.textContent = '当前宿主架构为 ' + (cat.arch_label || cat.arch) + '：该架构仅提供 Alpine Linux 镜像（Ubuntu / Debian / Fedora / Rocky / openEuler / Anolis 官方未提供该架构），因此仅可选 Alpine（3.22 / 3.20 均可用）。';
 				this.el.archNote.style.display = '';
 			} else {
 				this.el.archNote.style.display = 'none';

@@ -8,14 +8,17 @@
 #   Alpine 3.22.8 / 3.20.9              (minirootfs, apk)       x86_64 / aarch64 / armv7 / armhf / x86
 #   Fedora 45                           (Container Minimal, dnf) x86_64 / aarch64
 #   Rocky Linux 10                      (Container Minimal, dnf) x86_64 / aarch64
+#   openEuler 24.03 LTS SP4 / 25.09     (官方 docker_img, dnf)   x86_64 / aarch64
+#   Anolis OS 23.5                      (官方容器 rootfs tar, dnf) amd64 / arm64
 #
-# 镜像格式：IMG_FMT=tar.gz | tar.xz | oci（OCI 镜像布局，内含单层 rootfs 压缩包）
+# 镜像格式：IMG_FMT=tar.gz | tar.xz | tar（纯 rootfs tar）| oci（OCI 镜像布局，内含单层 rootfs 压缩包）
+#   | docker（docker save 归档：manifest.json + 若干层 tar，外层 xz）
 # LXC 镜像（IMG_LXC=1）：镜像目录每日更新，IMG_MIRRORS 为目录地址，安装时解析最新时间戳
 #   并从该目录 SHA256SUMS 获取校验和；其余镜像为固定文件，SHA256 内置于本文件。
 
-# 识别宿主架构：设置 LBX_ARCH（apt 发行版架构）/ LBX_TAG（Alpine/Fedora 架构名）/ LBX_LXC
+# 识别宿主架构：设置 LBX_ARCH（apt 发行版架构）/ LBX_TAG（Alpine/Fedora/Rocky/openEuler 架构名）/ LBX_LXC
 # （LXC 镜像目录名）/ LBX_LABEL；LBX_UBUNTU_SUPPORTED=1 表示支持 apt 系发行版（amd64/arm64/armhf）；
-# LBX_BIG_ARCH=1 表示 64 位架构（额外支持 Fedora / Rocky）
+# LBX_BIG_ARCH=1 表示 64 位架构（额外支持 Fedora / Rocky / openEuler / Anolis）
 lbx_arch() {
 	LBX_ARCH=""; LBX_TAG=""; LBX_LXC=""; LBX_LABEL=""; LBX_UBUNTU_SUPPORTED=0; LBX_BIG_ARCH=0
 	case "$(uname -m)" in
@@ -156,6 +159,45 @@ img_lookup() {
 			esac
 			IMG_INSTALLED_MB=230
 			;;
+		openeuler:24.03|openeuler:25.09)
+			[ "$LBX_BIG_ARCH" = 1 ] || return 1
+			IMG_FAMILY="openeuler"; IMG_FMT="docker"
+			IMG_FILE="openEuler-docker.$LBX_TAG.tar.xz"
+			case "$_ver" in
+				24.03)
+					IMG_BRANCH="openEuler-24.03-LTS-SP4"; IMG_LABEL="24.03 LTS SP4"; IMG_PRETTY="openEuler 24.03 LTS SP4"
+					IMG_MIRRORS="https://mirrors.aliyun.com/openeuler/$IMG_BRANCH/docker_img/$LBX_TAG https://mirrors.tuna.tsinghua.edu.cn/openeuler/$IMG_BRANCH/docker_img/$LBX_TAG"
+					case "$LBX_TAG" in
+						x86_64) IMG_SHA="4ef566402b9da32bf156b18bfc95f8ac14eb956bc940237fcc9d46aaf4955c34"; IMG_SIZE=45817428 ;;
+						aarch64) IMG_SHA="d503890430ad45e5c1b405e0ae988b5650dd717d5916c40e79d83de5e7478da0"; IMG_SIZE=43099564 ;;
+						*) return 1 ;;
+					esac
+					;;
+				25.09)
+					IMG_BRANCH="openEuler-25.09"; IMG_LABEL="25.09 最新版"; IMG_PRETTY="openEuler 25.09"
+					IMG_MIRRORS="https://mirrors.aliyun.com/openeuler/$IMG_BRANCH/docker_img/$LBX_TAG https://mirrors.tuna.tsinghua.edu.cn/openeuler/$IMG_BRANCH/docker_img/$LBX_TAG"
+					case "$LBX_TAG" in
+						x86_64) IMG_SHA="859de95b79f6d59a2652623066923d4d9d08d49714251f0480372b190e24bbe5"; IMG_SIZE=50273544 ;;
+						aarch64) IMG_SHA="475d9f8c43af9423a55bd99533722bf0eabe7de493d86bce88abff3f16157c7d"; IMG_SIZE=46428256 ;;
+						*) return 1 ;;
+					esac
+					;;
+				*) return 1 ;;
+			esac
+			IMG_INSTALLED_MB=420
+			;;
+		anolis:23.5)
+			[ "$LBX_BIG_ARCH" = 1 ] || return 1
+			IMG_FAMILY="anolis"; IMG_FMT="tar"; IMG_LABEL="23.5 稳定版"; IMG_PRETTY="Anolis OS 23.5"
+			IMG_FILE="AnolisOS-23.5-docker-$LBX_ARCH.tar"
+			IMG_MIRRORS="https://cr-images-pub.oss-cn-hangzhou.aliyuncs.com/root/base"
+			case "$LBX_ARCH" in
+				amd64) IMG_SHA="a04dcdc7cac600ac296aa895b454adbbfe72e642d28b17af3517bce7276f1dd8"; IMG_SIZE=332339200 ;;
+				arm64) IMG_SHA="fd8009aa180b6b8302100422ff757cb2e50a2e218e5ebff21d5cd2aa9d3a9d09"; IMG_SIZE=426987520 ;;
+				*) return 1 ;;
+			esac
+			IMG_INSTALLED_MB=480
+			;;
 		*) return 1 ;;
 	esac
 	IMG_SIZE_MB=$(awk -v b="$IMG_SIZE" 'BEGIN{printf "%.1f", b/1048576}')
@@ -192,6 +234,8 @@ lbx_infer_installed() {
 			case "$_id" in
 				alpine|ubuntu|debian|fedora) _os="$_id" ;;
 				rocky|rockylinux) _os="rocky" ;;
+				openEuler|openeuler) _os="openeuler" ;;
+				anolis) _os="anolis" ;;
 				*) _os="ubuntu" ;;
 			esac
 		fi
@@ -341,6 +385,53 @@ EOF
       "color2": "#34D399",
       "family": "rocky",
       "tags": ["dnf", "rpm", "企业级"],
+      "versions": [
+$_cur_vers
+      ]
+    }
+EOF
+)
+		_sys_add "$_j"
+	fi
+
+	# openEuler
+	_cur_vers=""
+	if img_lookup openeuler 24.03; then _ver_add "$(_ver_json "24.03" "24.03 LTS SP4" "LTS-SP4" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true true "国产 · 长期支持")"; fi
+	if img_lookup openeuler 25.09; then _ver_add "$(_ver_json "25.09" "25.09 最新版" "25.09" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false false "国产 · 创新版")"; fi
+	if [ -n "$_cur_vers" ]; then
+		_j=$(cat <<EOF
+    {
+      "id": "openeuler",
+      "name": "openEuler",
+      "tagline": "国产开源 · dnf 生态",
+      "desc": "开放原子开源基金会孵化的企业级 Linux 发行版，面向服务器、云原生与国产化硬件，提供长期支持版本。",
+      "color": "#0047AB",
+      "color2": "#2E7CF6",
+      "family": "openeuler",
+      "tags": ["dnf", "rpm", "国产"],
+      "versions": [
+$_cur_vers
+      ]
+    }
+EOF
+)
+		_sys_add "$_j"
+	fi
+
+	# Anolis OS
+	_cur_vers=""
+	if img_lookup anolis 23.5; then _ver_add "$(_ver_json "23.5" "23.5 稳定版" "Anolis 23" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false true "国产 · 云原生")"; fi
+	if [ -n "$_cur_vers" ]; then
+		_j=$(cat <<EOF
+    {
+      "id": "anolis",
+      "name": "Anolis OS",
+      "tagline": "开放龙蜥 · dnf 生态",
+      "desc": "龙蜥社区打造的开源 Linux 发行版，100% 兼容 CentOS 生态，面向云原生、AI 与国产芯片平台。",
+      "color": "#7CC142",
+      "color2": "#9BE05A",
+      "family": "anolis",
+      "tags": ["dnf", "rpm", "国产"],
       "versions": [
 $_cur_vers
       ]

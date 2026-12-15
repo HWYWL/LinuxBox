@@ -9,7 +9,7 @@
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.2.3
+VERSION=0.2.4
 # 从 LuCI(rpcd) 启动时可能继承 umask 077，统一为 022，避免 rootfs 内文件（resolv.conf 等）只有 root 可读
 umask 022
 PKG_DIR=/usr/libexec/linuxbox
@@ -127,7 +127,7 @@ job_fail() {
 	job_log "[错误] $1"
 	log "install failed: $1"
 	rm -f "$DATA_DIR"/*.part "$STATE_DIR/pw.tmp" 2>/dev/null || true
-	rm -rf "$ROOTFS.oci" 2>/dev/null || true
+	rm -rf "$ROOTFS.oci" "$ROOTFS.docker" 2>/dev/null || true
 	release_target_disk
 	exit 1
 }
@@ -138,7 +138,7 @@ job_cancel() {
 	job_log "[已取消] 安装被中止"
 	rm -f "$DATA_DIR"/*.part "$STATE_DIR/pw.tmp" 2>/dev/null || true
 	# 切换前的取消：清掉目标盘上的半成品 rootfs.new；旧位置 rootfs 完全未被改动
-	rm -rf "$ROOTFS.new" "$ROOTFS.oci" 2>/dev/null || true
+	rm -rf "$ROOTFS.new" "$ROOTFS.oci" "$ROOTFS.docker" 2>/dev/null || true
 	release_target_disk
 	exit 143
 }
@@ -285,8 +285,8 @@ if ! curl -fsI --connect-timeout 8 https://mirrors.tuna.tsinghua.edu.cn/ >/dev/n
 fi
 command -v udhcpc >/dev/null 2>&1 || job_fail "缺少 udhcpc（busybox 默认应自带）"
 command -v sha256sum >/dev/null 2>&1 || job_fail "缺少 sha256sum"
-# Debian / Fedora / Rocky 镜像为 xz 压缩，解压需要 xz
-if [ "$IMG_FMT" = "tar.xz" ] || [ "$IMG_FMT" = "oci" ]; then
+# Debian / Fedora / Rocky / openEuler 镜像为 xz 压缩，解压需要 xz
+if [ "$IMG_FMT" = "tar.xz" ] || [ "$IMG_FMT" = "oci" ] || [ "$IMG_FMT" = "docker" ]; then
 	if ! command -v xz >/dev/null 2>&1; then
 		job_log "安装 xz（解压 xz 镜像需要）..."
 		pkg_install xz-utils || pkg_install xz || true
@@ -399,6 +399,39 @@ extract_oci() {
 	return $_rc
 }
 
+# 解压 docker save 归档（openEuler docker_img：外层 xz，内含 manifest.json 与若干层 tar）
+extract_docker() {
+	_arch="$1"
+	rm -rf "$ROOTFS.docker"
+	mkdir -p "$ROOTFS.docker" "$_arch" || return 1
+	if ! xz -dc "$tmp" | tar -xf - -C "$ROOTFS.docker" >>"$LOG" 2>&1; then
+		rm -rf "$ROOTFS.docker"
+		return 1
+	fi
+	# 只取 .tar 文件名，避免把 "Layers" 键名本身当成一层
+	_layers=$(grep -o '"Layers":\[[^]]*\]' "$ROOTFS.docker/manifest.json" 2>/dev/null | grep -o '"[^"]*\.tar"' | tr -d '"')
+	if [ -z "$_layers" ]; then
+		# 无 manifest 时退回：按顺序解压根目录下所有 .tar
+		_layers=""
+		for _f in "$ROOTFS.docker"/*.tar; do
+			[ -f "$_f" ] || continue
+			_layers="$_layers $(basename "$_f")"
+		done
+	fi
+	if [ -z "$_layers" ]; then
+		rm -rf "$ROOTFS.docker"
+		return 1
+	fi
+	for _l in $_layers; do
+		if [ ! -f "$ROOTFS.docker/$_l" ] || ! tar -xf "$ROOTFS.docker/$_l" -C "$_arch" >>"$LOG" 2>&1; then
+			rm -rf "$ROOTFS.docker"
+			return 1
+		fi
+	done
+	rm -rf "$ROOTFS.docker"
+	return 0
+}
+
 # ---------- 下载并解压新 rootfs（此阶段不动现有系统，失败/取消时旧系统保持可用） ----------
 if [ "$NEED_INSTALL" = 1 ]; then
 	job_set prep 4 "准备下载环境 ..."
@@ -429,8 +462,9 @@ if [ "$NEED_INSTALL" = 1 ]; then
 		while kill -0 "$cpid" 2>/dev/null; do
 			sz=$( (wc -c < "$tmp") 2>/dev/null || echo 0)
 			sz=${sz:-0}
-			if [ "$IMG_SIZE" -gt 0 ]; then
-				pct=$((8 + sz * 46 / IMG_SIZE))
+			if [ "$IMG_SIZE" -gt 1024 ]; then
+				# 以 KB 为单位计算，避免大镜像（>300MB）在 32 位宿主上乘法溢出
+				pct=$((8 + (sz / 1024) * 46 / (IMG_SIZE / 1024)))
 				[ "$pct" -gt 54 ] && pct=54
 				if [ "$pct" != "$lastp" ]; then
 					J_PHASE="download"; J_PERCENT=$pct
@@ -464,11 +498,13 @@ if [ "$NEED_INSTALL" = 1 ]; then
 	case "$IMG_FMT" in
 		tar.gz) gzip -dc "$tmp" | tar -xf - -C "$ROOTFS.new" >>"$LOG" 2>&1 ;;
 		tar.xz) xz -dc "$tmp" | tar -xf - -C "$ROOTFS.new" >>"$LOG" 2>&1 ;;
+		tar) tar -xf "$tmp" -C "$ROOTFS.new" >>"$LOG" 2>&1 ;;
 		oci) extract_oci "$ROOTFS.new" ;;
+		docker) extract_docker "$ROOTFS.new" ;;
 		*) false ;;
 	esac
 	if [ $? -ne 0 ] || [ ! -x "$ROOTFS.new/bin/sh" ]; then
-		rm -rf "$ROOTFS.new" "$ROOTFS.oci"
+		rm -rf "$ROOTFS.new" "$ROOTFS.oci" "$ROOTFS.docker"
 		job_fail "解压 rootfs 失败（镜像可能损坏或内容异常）"
 	fi
 	printf 'os=%s\nver=%s\nfile=%s\n' "$OS" "$VER" "$IMG_FILE" > "$ROOTFS.new/.linuxbox-image"
@@ -622,6 +658,52 @@ $_gpg
 EOF
 			fi
 			;;
+		openeuler)
+			# 官方镜像仓库指向 repo.openeuler.org 且带 metalink，改写为阿里云镜像（gpgkey 用镜像内自带 key）
+			mkdir -p "$ROOTFS/etc/yum.repos.d"
+			rm -f "$ROOTFS"/etc/yum.repos.d/*.repo
+			_gpg="gpgcheck=0"
+			if [ -f "$ROOTFS/etc/pki/rpm-gpg/RPM-GPG-KEY-openEuler" ]; then
+				_gpg="gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-openEuler"
+			fi
+			cat > "$ROOTFS/etc/yum.repos.d/linuxbox-openeuler.repo" <<EOF
+[os]
+name=openEuler ${IMG_VER} - OS
+baseurl=https://mirrors.aliyun.com/openeuler/${IMG_BRANCH}/OS/\$basearch/
+enabled=1
+$_gpg
+
+[everything]
+name=openEuler ${IMG_VER} - Everything
+baseurl=https://mirrors.aliyun.com/openeuler/${IMG_BRANCH}/everything/\$basearch/
+enabled=1
+$_gpg
+EOF
+			;;
+		anolis)
+			# 官方镜像仓库指向 mirrors.openanolis.cn；阿里云镜像同结构（os/<arch>/os、updates/<arch>/os）
+			mkdir -p "$ROOTFS/etc/yum.repos.d"
+			rm -f "$ROOTFS"/etc/yum.repos.d/*.repo
+			_gpg="gpgcheck=0"
+			if [ -f "$ROOTFS/etc/pki/rpm-gpg/RPM-GPG-KEY-ANOLIS" ]; then
+				_gpg="gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-ANOLIS"
+			fi
+			cat > "$ROOTFS/etc/yum.repos.d/linuxbox-anolis.repo" <<EOF
+[os]
+name=Anolis OS ${IMG_VER} - OS
+baseurl=https://mirrors.aliyun.com/anolis/${IMG_VER}/os/\$basearch/os/
+enabled=1
+$_gpg
+
+[updates]
+name=Anolis OS ${IMG_VER} - Updates
+baseurl=https://mirrors.aliyun.com/anolis/${IMG_VER}/updates/\$basearch/os/
+enabled=1
+$_gpg
+EOF
+			;;
 	esac
 }
 configure_base
@@ -685,9 +767,11 @@ elif [ "$IMG_FAMILY" = "ubuntu" ] || [ "$IMG_FAMILY" = "debian" ]; then
 	done
 	[ "$apt_ok" = 1 ] || job_fail "apt 安装 openssh-server 等组件失败（请检查网络与镜像源）"
 fi
-if [ "$IMG_FAMILY" = "fedora" ] || [ "$IMG_FAMILY" = "rocky" ]; then
+if [ "$IMG_FAMILY" = "fedora" ] || [ "$IMG_FAMILY" = "rocky" ] || [ "$IMG_FAMILY" = "openeuler" ] || [ "$IMG_FAMILY" = "anolis" ]; then
 	RPM_PM="dnf"
-	[ -x "$ROOTFS/usr/bin/dnf" ] || [ -x "$ROOTFS/usr/bin/dnf5" ] || RPM_PM="microdnf"
+	if [ ! -x "$ROOTFS/usr/bin/dnf" ]; then
+		if [ -x "$ROOTFS/usr/bin/dnf5" ]; then RPM_PM="dnf5"; else RPM_PM="microdnf"; fi
+	fi
 	job_set packages 72 "$RPM_PM 刷新软件源元数据 ..."
 	run_pm "$RPM_PM makecache " "$RPM_PM -y makecache" \
 		|| job_fail "$RPM_PM 刷新软件源失败，请检查网络与镜像源"
