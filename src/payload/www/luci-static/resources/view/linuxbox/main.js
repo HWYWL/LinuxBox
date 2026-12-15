@@ -31,6 +31,28 @@ function escHtml(s) {
 
 function osLogoSVG(id, size) {
 	var s = size || 54;
+	if (id === 'debian') {
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#A80030"/>' +
+			'<circle cx="32" cy="32" r="19" fill="none" stroke="#ffffff" stroke-width="4.6" stroke-linecap="round" stroke-dasharray="94 28" transform="rotate(-42 32 32)"/>' +
+			'<circle cx="45" cy="21" r="4" fill="#ffffff"/>' +
+			'<circle cx="25" cy="45" r="2.6" fill="#D70A53"/></svg>';
+	}
+	if (id === 'fedora') {
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#294172"/>' +
+			'<path d="M41 15c-7-2-13 2-13 9v17c0 4-3 6-7 6" fill="none" stroke="#ffffff" stroke-width="5.4" stroke-linecap="round"/>' +
+			'<path d="M26 31h15" fill="none" stroke="#ffffff" stroke-width="5.4" stroke-linecap="round"/>' +
+			'<circle cx="44" cy="48" r="3.4" fill="#3C6EB4"/>' +
+			'<circle cx="24" cy="48" r="3.4" fill="#3C6EB4"/></svg>';
+	}
+	if (id === 'rocky') {
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#10B981"/>' +
+			'<path d="M8 49 L22 23 L32 39 L40 28 L56 49 Z" fill="#ffffff"/>' +
+			'<path d="M22 23 L27 33 L23 34 L19 30 Z" fill="#D1FAE5"/>' +
+			'<path d="M40 28 L45 36 L41 35 L37 37 Z" fill="#D1FAE5"/></svg>';
+	}
 	if (id === 'alpine') {
 		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
 			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#0D597F"/>' +
@@ -713,14 +735,15 @@ return view.extend({
 		});
 		html += '<div class="lbx-os lbx-os-more">' +
 			'<span class="lbx-os-top"><span class="lbx-os-icon lbx-soon">＋</span>' +
-			'<span class="lbx-os-name"><b>更多系统</b><small>Debian / Arch …</small></span></span>' +
-			'<span class="lbx-os-desc">持续评估国内镜像下载体验后加入，欢迎反馈你想用的发行版。</span>' +
+			'<span class="lbx-os-name"><b>更多系统</b><small>openSUSE / Arch / Void …</small></span></span>' +
+			'<span class="lbx-os-desc">Debian、Fedora、Rocky Linux 已加入；openSUSE、Arch、Void 等持续评估中，欢迎反馈你想用的发行版。</span>' +
 			'<span class="lbx-os-foot"><span>规划中</span><span class="lbx-os-arrow">Coming soon</span></span>' +
 		'</div>';
 		this.el.osGrid.innerHTML = html;
 		if (this.el.archNote) {
-			if (!cat.ubuntu_supported) {
-				this.el.archNote.textContent = '当前宿主架构为 ' + (cat.arch_label || cat.arch) + '：Ubuntu Base 官方不提供该架构镜像，因此仅可选 Alpine Linux（3.22 / 3.20 均可用）。';
+			var onlyAlpine = cat.systems.length === 1 && cat.systems[0].id === 'alpine';
+			if (onlyAlpine) {
+				this.el.archNote.textContent = '当前宿主架构为 ' + (cat.arch_label || cat.arch) + '：该架构仅提供 Alpine Linux 镜像（Ubuntu / Debian / Fedora / Rocky 官方未提供该架构），因此仅可选 Alpine（3.22 / 3.20 均可用）。';
 				this.el.archNote.style.display = '';
 			} else {
 				this.el.archNote.style.display = 'none';

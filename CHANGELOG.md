@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.2.3 (2026-12-15)
+
+新增更多 Linux 发行版与 Ubuntu 26.04 LTS。
+
+- 镜像目录扩展到 5 个系统、10 个版本（`catalog.sh`）：
+  - **Ubuntu**：新增 26.04.1 LTS（最新 LTS，页面默认推荐并作为全新安装默认系统）；保留 24.04.5 / 22.04.5
+  - **Debian**：新增 13 (trixie) 稳定版、12 (bookworm) LTS（apt 系，页面新增 Debian 卡片/图标）
+  - **Fedora**：新增 45（dnf 系，页面新增 Fedora 卡片/图标）
+  - **Rocky Linux**：新增 10（dnf / microdnf 系，页面新增 Rocky 卡片/图标）
+  - **Alpine**：保留 3.22.8 / 3.20.9；页面“更多系统”改为 openSUSE / Arch / Void 占位说明
+- 新增镜像格式支持：`tar.gz`（Ubuntu / Alpine）、`tar.xz`（Debian，LXC 镜像站）、`oci`（Fedora / Rocky 容器最小镜像）
+  - Debian：安装时解析 LXC 目录最新时间戳并读取 `SHA256SUMS` 校验 `rootfs.tar.xz`
+  - Fedora / Rocky：解压 `.oci.tar.xz`，取最大 blob 为 rootfs 层，按魔数识别并解包 gzip / xz / zstd / 裸 tar
+  - 宿主缺少 `xz` 时安装器自动 `opkg/apk` 安装 `xz-utils` / `xz`
+- 软件源与包管理按发行版分支处理：
+  - Ubuntu → 清华 apt（同前）；Debian → `deb.debian.org` / `security.debian.org` 替换为清华；但两者统一走 `apt-get update` + `apt-get install --no-install-recommends`
+  - Alpine → 阿里云 apk（同前）；Fedora → 清华 `releases/<ver>/Everything` + `updates`；Rocky → 阿里云 `BaseOS` / `AppStream`，gpgcheck 按镜像内 key 自动判定
+  - Fedora / Rocky 自动选择包管理器：`dnf` → `dnf5` → `microdnf`（Rocky 10 容器镜像仅有 `microdnf`）；额外装入 `procps-ng`、`hostname`
+  - `linuxbox info` 的 `family` 探测同步支持 `dnf`/`dnf5`/`microdnf`，系统名称去掉 ` (Container Image)` 后缀，`lbx_infer_installed` 支持从 os-release 识别 debian / fedora / rocky
+- 修复从 LuCI 页面安装时 apt 报 `Temporary failure resolving`：rpcd 启动的安装器继承 `umask 077`，使 udhcpc 写出的 `/etc/resolv.conf` 权限为 600，apt 的 `_apt` 沙箱用户无法读取（curl / getent 以 root 运行不受影响）。修复：udhcpc 回调写入 `resolv.conf` 后显式 `chmod 644`；`linuxbox` 与 `install.sh` 统一 `umask 022`；新增包管理阶段失败自动重试（apt 将 update 与 install 合并为一次尝试，整体重试最多 3 次）
+- 修复 Fedora 45 镜像文件名（`Minimal-45-1.4.x86_64.oci.tar.xz`，架构前为点号）及非 Alpine 系统误入 apt 分支的问题
+- 实测（OpenWrt 24.10.8 x86_64）：Ubuntu 26.04.1、Debian 13/12、Fedora 45、Rocky Linux 10 均完成 CLI 与页面安装、SSH 登录、软件包安装验证；页面依次切换 Fedora 45 → Debian 13 → Rocky 10 → Fedora 45 → Ubuntu 26.04.1 全部成功，IP 保持 192.168.101.200；浅色/深色截图与 16px 间距、无渐变检查通过
+
 ## v0.2.2 (2026-12-15)
 
 自动识别硬盘 + 下拉选择安装硬盘。

@@ -11,7 +11,7 @@ config linuxbox 'main'
 	option dhcp_timeout '25'
 	# 当前安装的系统与版本（由安装脚本写入，供 LuCI 页面识别）
 	option os 'ubuntu'
-	option ver '24.04.5'
+	option ver '26.04.1'
 	option family 'ubuntu'
 	# 外置数据盘信息（安装到所选硬盘时写入；内置存储时为空）
 	option disk_dev ''

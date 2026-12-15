@@ -41,15 +41,16 @@ case "$1" in
 			echo "MAC=$(cat /sys/class/net/$interface/address 2>/dev/null)"
 			echo "TIME=$(date +%s)"
 		} > "$STATE/lease.tmp" && mv -f "$STATE/lease.tmp" "$STATE/lease"
-		# 更新子系统内的 DNS 配置
+		# 更新子系统内的 DNS 配置（显式 644：apt 的 _apt 沙箱用户需要能读取，否则出现 Temporary failure resolving）
 		if [ -d "$ROOTFS/etc" ]; then
 			{
 				for d in $dns; do
 					echo "nameserver $d"
 				done
 				[ -n "$domain" ] && echo "search $domain"
-			} > "$ROOTFS/etc/resolv.conf.tmp" 2>/dev/null && \
-				mv -f "$ROOTFS/etc/resolv.conf.tmp" "$ROOTFS/etc/resolv.conf" 2>/dev/null
+			} > "$ROOTFS/etc/resolv.conf.tmp" 2>/dev/null
+			chmod 644 "$ROOTFS/etc/resolv.conf.tmp" 2>/dev/null || true
+			mv -f "$ROOTFS/etc/resolv.conf.tmp" "$ROOTFS/etc/resolv.conf" 2>/dev/null || true
 		fi
 		rm -f "$STATE/leasefail"
 		log "bound $ip/$prefix via $router dns=$dns"

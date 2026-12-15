@@ -9,7 +9,9 @@
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.2.2
+VERSION=0.2.3
+# 从 LuCI(rpcd) 启动时可能继承 umask 077，统一为 022，避免 rootfs 内文件（resolv.conf 等）只有 root 可读
+umask 022
 PKG_DIR=/usr/libexec/linuxbox
 CATALOG=$PKG_DIR/catalog.sh
 DISKS_SH=$PKG_DIR/disks.sh
@@ -125,6 +127,7 @@ job_fail() {
 	job_log "[错误] $1"
 	log "install failed: $1"
 	rm -f "$DATA_DIR"/*.part "$STATE_DIR/pw.tmp" 2>/dev/null || true
+	rm -rf "$ROOTFS.oci" 2>/dev/null || true
 	release_target_disk
 	exit 1
 }
@@ -135,7 +138,7 @@ job_cancel() {
 	job_log "[已取消] 安装被中止"
 	rm -f "$DATA_DIR"/*.part "$STATE_DIR/pw.tmp" 2>/dev/null || true
 	# 切换前的取消：清掉目标盘上的半成品 rootfs.new；旧位置 rootfs 完全未被改动
-	rm -rf "$ROOTFS.new" 2>/dev/null || true
+	rm -rf "$ROOTFS.new" "$ROOTFS.oci" 2>/dev/null || true
 	release_target_disk
 	exit 143
 }
@@ -183,7 +186,9 @@ if [ -z "$OS" ] && [ -z "$VER" ]; then
 		OS=$INF_OS; VER=$INF_VER
 		NEED_INSTALL=0
 	else
-		if [ "$LBX_UBUNTU_SUPPORTED" = 1 ]; then OS=ubuntu; VER=24.04.5; else OS=alpine; VER=3.22.8; fi
+		if img_lookup ubuntu 26.04.1; then OS=ubuntu; VER=26.04.1
+		elif [ "$LBX_UBUNTU_SUPPORTED" = 1 ]; then OS=ubuntu; VER=24.04.5
+		else OS=alpine; VER=3.22.8; fi
 		NEED_INSTALL=1; FORCE=1
 	fi
 else
@@ -280,6 +285,14 @@ if ! curl -fsI --connect-timeout 8 https://mirrors.tuna.tsinghua.edu.cn/ >/dev/n
 fi
 command -v udhcpc >/dev/null 2>&1 || job_fail "缺少 udhcpc（busybox 默认应自带）"
 command -v sha256sum >/dev/null 2>&1 || job_fail "缺少 sha256sum"
+# Debian / Fedora / Rocky 镜像为 xz 压缩，解压需要 xz
+if [ "$IMG_FMT" = "tar.xz" ] || [ "$IMG_FMT" = "oci" ]; then
+	if ! command -v xz >/dev/null 2>&1; then
+		job_log "安装 xz（解压 xz 镜像需要）..."
+		pkg_install xz-utils || pkg_install xz || true
+	fi
+	command -v xz >/dev/null 2>&1 || job_fail "缺少 xz 解压工具（请先安装 xz / xz-utils 后重试）"
+fi
 
 # ---------- 挂载目标硬盘（仅选中的未挂载分区需要） ----------
 mount_target_disk() {
@@ -337,15 +350,76 @@ if [ "$NEED_INSTALL" = 1 ] && [ "$free_kb" -lt $((need_mb * 1024)) ]; then
 fi
 [ "$NEED_INSTALL" = 1 ] && job_log "可用空间 $((free_kb / 1024)) MB，预计需要 ${need_mb} MB"
 
+# LXC 镜像：从镜像目录解析最新时间戳并读取 SHA256SUMS
+lbx_resolve_lxc() {
+	_dir="$1"
+	_html=$(curl -fsSL --connect-timeout 15 --max-time 40 "$_dir/" 2>/dev/null) || return 1
+	_ts=$(printf '%s\n' "$_html" | grep -oE 'href="20[0-9]{6}_[0-9]{2}(%3A|:)[0-9]{2}/"' | sed 's/^href="//;s/"$//' | sort | tail -1)
+	[ -n "$_ts" ] || return 1
+	_sum=$(curl -fsSL --connect-timeout 15 --max-time 40 "$_dir/$_ts/SHA256SUMS" 2>/dev/null) || return 1
+	_sha=$(printf '%s\n' "$_sum" | awk '$2 == "rootfs.tar.xz" || $2 == "*rootfs.tar.xz" { print $1; exit }')
+	case "$_sha" in
+		""|*[!0-9a-f]*) return 1 ;;
+	esac
+	[ ${#_sha} -eq 64 ] || return 1
+	RES_URL="$_dir/$_ts/rootfs.tar.xz"
+	RES_SHA="$_sha"
+	RES_TS="$_ts"
+	return 0
+}
+
+# 解压 OCI 镜像布局中的 rootfs 层（单个最大 blob；按魔数识别 gzip/xz/zstd）
+extract_oci() {
+	_arch="$1"
+	rm -rf "$ROOTFS.oci"
+	mkdir -p "$ROOTFS.oci" "$_arch" || return 1
+	if ! xz -dc "$tmp" | tar -xf - -C "$ROOTFS.oci" >>"$LOG" 2>&1; then
+		rm -rf "$ROOTFS.oci"
+		return 1
+	fi
+	_layer=""; _lmax=0
+	for _f in "$ROOTFS.oci"/blobs/sha256/*; do
+		[ -f "$_f" ] || continue
+		_ls=$(wc -c < "$_f" 2>/dev/null || echo 0)
+		[ "${_ls:-0}" -gt "$_lmax" ] && { _layer="$_f"; _lmax=$_ls; }
+	done
+	if [ -z "$_layer" ]; then
+		rm -rf "$ROOTFS.oci"
+		return 1
+	fi
+	_magic=$(dd if="$_layer" bs=1 count=4 2>/dev/null | hexdump -v -e '1/1 "%02x"' 2>/dev/null)
+	case "$_magic" in
+		1f8b*) gzip -dc "$_layer" | tar -xf - -C "$_arch" >>"$LOG" 2>&1 ;;
+		fd377a585a00*) xz -dc "$_layer" | tar -xf - -C "$_arch" >>"$LOG" 2>&1 ;;
+		28b52ffd*) zstd -dc "$_layer" | tar -xf - -C "$_arch" >>"$LOG" 2>&1 ;;
+		*) tar -xf "$_layer" -C "$_arch" >>"$LOG" 2>&1 ;;
+	esac
+	_rc=$?
+	rm -rf "$ROOTFS.oci"
+	return $_rc
+}
+
 # ---------- 下载并解压新 rootfs（此阶段不动现有系统，失败/取消时旧系统保持可用） ----------
 if [ "$NEED_INSTALL" = 1 ]; then
 	job_set prep 4 "准备下载环境 ..."
-	rm -rf "$ROOTFS.new" "$DATA_DIR"/*.part
+	rm -rf "$ROOTFS.new" "$ROOTFS.oci" "$DATA_DIR"/*.part
 
 	tmp="$DATA_DIR/$IMG_FILE.part"
 	ok=0
 	for base in $IMG_MIRRORS; do
-		url="$base/$IMG_FILE"
+		want_sha="$IMG_SHA"
+		if [ "$IMG_LXC" = 1 ]; then
+			job_set prep 5 "解析镜像目录 ..."
+			if ! lbx_resolve_lxc "$base"; then
+				job_log "镜像目录不可用或结构异常：$base"
+				continue
+			fi
+			url="$RES_URL"
+			want_sha="$RES_SHA"
+			job_log "LXC 镜像：$RES_TS/$IMG_FILE"
+		else
+			url="$base/$IMG_FILE"
+		fi
 		rm -f "$tmp"
 		job_set download 8 "下载 $IMG_FILE ..."
 		job_log "镜像源: $base"
@@ -372,7 +446,7 @@ if [ "$NEED_INSTALL" = 1 ]; then
 		if [ "$rc" = 0 ] && [ -s "$tmp" ]; then
 			J_PHASE="verify"; J_PERCENT=56; J_MSG="校验 SHA256 ..."; job_flush
 			sum=$(sha256sum "$tmp" | awk '{print $1}')
-			if [ "$sum" = "$IMG_SHA" ]; then
+			if [ -n "$want_sha" ] && [ "$sum" = "$want_sha" ]; then
 				ok=1
 				break
 			fi
@@ -387,13 +461,15 @@ if [ "$NEED_INSTALL" = 1 ]; then
 
 	job_set extract 62 "解压 $IMG_PRETTY 根文件系统 ..."
 	mkdir -p "$ROOTFS.new"
-	if ! gzip -dc "$tmp" | tar -xf - -C "$ROOTFS.new" >>"$LOG" 2>&1; then
-		rm -rf "$ROOTFS.new"
-		job_fail "解压 rootfs 失败（镜像可能损坏）"
-	fi
-	if [ ! -x "$ROOTFS.new/bin/sh" ]; then
-		rm -rf "$ROOTFS.new"
-		job_fail "rootfs 内容异常（缺少 /bin/sh）"
+	case "$IMG_FMT" in
+		tar.gz) gzip -dc "$tmp" | tar -xf - -C "$ROOTFS.new" >>"$LOG" 2>&1 ;;
+		tar.xz) xz -dc "$tmp" | tar -xf - -C "$ROOTFS.new" >>"$LOG" 2>&1 ;;
+		oci) extract_oci "$ROOTFS.new" ;;
+		*) false ;;
+	esac
+	if [ $? -ne 0 ] || [ ! -x "$ROOTFS.new/bin/sh" ]; then
+		rm -rf "$ROOTFS.new" "$ROOTFS.oci"
+		job_fail "解压 rootfs 失败（镜像可能损坏或内容异常）"
 	fi
 	printf 'os=%s\nver=%s\nfile=%s\n' "$OS" "$VER" "$IMG_FILE" > "$ROOTFS.new/.linuxbox-image"
 	rm -f "$tmp"
@@ -465,31 +541,88 @@ fi
 configure_base() {
 	echo linuxbox > "$ROOTFS/etc/hostname"
 	grep -qs '^127.0.1.1[[:space:]]' "$ROOTFS/etc/hosts" || echo '127.0.1.1 linuxbox' >> "$ROOTFS/etc/hosts"
-	# 阻止 apt/apk 维护脚本尝试启动服务（子系统不用 systemd/openrc）
+	# 阻止维护脚本尝试启动服务（子系统不用 systemd/openrc）
 	cat > "$ROOTFS/usr/sbin/policy-rc.d" <<'EOF'
 #!/bin/sh
 exit 101
 EOF
 	chmod 755 "$ROOTFS/usr/sbin/policy-rc.d"
 
-	if [ "$IMG_FAMILY" = "alpine" ]; then
-		mkdir -p "$ROOTFS/etc/apk"
-		# 软件源路径必须带 v 前缀（v3.22），写成 alpine/3.22 会被镜像站 404，
-		# apk 会把 HTTP 404 映射成 ENOENT（"No such file or directory"），排查时极具迷惑性
-		cat > "$ROOTFS/etc/apk/repositories" <<EOF
+	case "$IMG_FAMILY" in
+		alpine)
+			mkdir -p "$ROOTFS/etc/apk"
+			# 软件源路径必须带 v 前缀（v3.22），写成 alpine/3.22 会被镜像站 404，
+			# apk 会把 HTTP 404 映射成 ENOENT（"No such file or directory"），排查时极具迷惑性
+			cat > "$ROOTFS/etc/apk/repositories" <<EOF
 https://mirrors.aliyun.com/alpine/v${IMG_BRANCH}/main
 https://mirrors.aliyun.com/alpine/v${IMG_BRANCH}/community
 EOF
-	else
-		for f in "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources" "$ROOTFS/etc/apt/sources.list"; do
-			[ -f "$f" ] || continue
-			sed -i \
-				-e 's|http://archive.ubuntu.com/ubuntu/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu/|g' \
-				-e 's|http://security.ubuntu.com/ubuntu/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu/|g' \
-				-e 's|http://ports.ubuntu.com/ubuntu-ports/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/|g' \
-				"$f"
-		done
-	fi
+			;;
+		ubuntu)
+			for f in "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources" "$ROOTFS/etc/apt/sources.list"; do
+				[ -f "$f" ] || continue
+				sed -i \
+					-e 's|http://archive.ubuntu.com/ubuntu/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu/|g' \
+					-e 's|http://security.ubuntu.com/ubuntu/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu/|g' \
+					-e 's|http://ports.ubuntu.com/ubuntu-ports/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/|g' \
+					"$f"
+			done
+			;;
+		debian)
+			for f in "$ROOTFS"/etc/apt/sources.list "$ROOTFS"/etc/apt/sources.list.d/*.list "$ROOTFS"/etc/apt/sources.list.d/*.sources; do
+				[ -f "$f" ] || continue
+				sed -i \
+					-e 's|http://deb.debian.org/|https://mirrors.tuna.tsinghua.edu.cn/|g' \
+					-e 's|https://deb.debian.org/|https://mirrors.tuna.tsinghua.edu.cn/|g' \
+					-e 's|http://security.debian.org/|https://mirrors.tuna.tsinghua.edu.cn/|g' \
+					-e 's|https://security.debian.org/|https://mirrors.tuna.tsinghua.edu.cn/|g' \
+					"$f"
+			done
+			;;
+		fedora|rocky)
+			# 容器基础镜像不带仓库配置（或指向境外 mirrorlist），改写成国内镜像站
+			mkdir -p "$ROOTFS/etc/yum.repos.d"
+			rm -f "$ROOTFS"/etc/yum.repos.d/*.repo
+			_gpg="gpgcheck=0"
+			if [ "$IMG_FAMILY" = "fedora" ]; then
+				for k in "/etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-${IMG_VER}-${LBX_TAG}" "/usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-${IMG_VER}-${LBX_TAG}"; do
+					if [ -f "$ROOTFS$k" ]; then _gpg="gpgcheck=1
+gpgkey=file://$k"; break; fi
+				done
+				cat > "$ROOTFS/etc/yum.repos.d/linuxbox-fedora.repo" <<EOF
+[fedora]
+name=Fedora ${IMG_VER} - \$basearch
+baseurl=https://mirrors.tuna.tsinghua.edu.cn/fedora/releases/${IMG_VER}/Everything/\$basearch/os/
+enabled=1
+$_gpg
+
+[fedora-updates]
+name=Fedora ${IMG_VER} - Updates
+baseurl=https://mirrors.tuna.tsinghua.edu.cn/fedora/updates/${IMG_VER}/Everything/\$basearch/
+enabled=1
+$_gpg
+EOF
+			else
+				for k in "/etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-${IMG_VER}" "/usr/share/pki/rpm-gpg/RPM-GPG-KEY-Rocky-${IMG_VER}"; do
+					if [ -f "$ROOTFS$k" ]; then _gpg="gpgcheck=1
+gpgkey=file://$k"; break; fi
+				done
+				cat > "$ROOTFS/etc/yum.repos.d/linuxbox-rocky.repo" <<EOF
+[baseos]
+name=Rocky Linux ${IMG_VER} - BaseOS
+baseurl=https://mirrors.aliyun.com/rockylinux/${IMG_VER}/BaseOS/\$basearch/os/
+enabled=1
+$_gpg
+
+[appstream]
+name=Rocky Linux ${IMG_VER} - AppStream
+baseurl=https://mirrors.aliyun.com/rockylinux/${IMG_VER}/AppStream/\$basearch/os/
+enabled=1
+$_gpg
+EOF
+			fi
+			;;
+	esac
 }
 configure_base
 
@@ -507,26 +640,68 @@ fi
 job_log "独立网络已就绪，IP: $("$STATUS_CLI" ip 2>/dev/null)"
 
 # ---------- 安装 SSH 与基础工具 ----------
+# 刚获取 DHCP 租约时 DNS 可能尚未就绪，包管理命令失败时重试最多 3 次
+run_pm() {
+	pm_desc="$1"; pm_cmd="$2"; pm_i=1
+	while [ "$pm_i" -le 3 ]; do
+		"$STATUS_CLI" exec "$pm_cmd" >>"$LOG" 2>&1 && return 0
+		if [ "$pm_i" -lt 3 ]; then
+			job_log "$pm_desc失败，3 秒后重试（第 $((pm_i + 1)) 次）..."
+			sleep 3
+		fi
+		pm_i=$((pm_i + 1))
+	done
+	return 1
+}
 if [ "$IMG_FAMILY" = "alpine" ]; then
 	job_set packages 72 "apk update ..."
-	"$STATUS_CLI" exec "apk update" >>"$LOG" 2>&1 || job_fail "apk update 失败，请检查网络与镜像源"
+	run_pm "apk update " "apk update" || job_fail "apk update 失败，请检查网络与镜像源"
 	job_set packages 80 "安装 openssh-server / iproute2 / curl ..."
-	"$STATUS_CLI" exec "apk add --no-cache openssh-server iproute2 curl ca-certificates" >>"$LOG" 2>&1 \
+	run_pm "apk 安装" "apk add --no-cache openssh-server iproute2 curl ca-certificates" \
 		|| job_fail "apk 安装 openssh-server 等组件失败"
-else
-	job_set packages 72 "apt-get update ..."
-	"$STATUS_CLI" exec "DEBIAN_FRONTEND=noninteractive apt-get update" >>"$LOG" 2>&1 \
-		|| job_fail "apt-get update 失败，请检查网络与镜像源"
-	job_set packages 80 "安装 openssh-server / iproute2 / curl（约 1 分钟）..."
-	"$STATUS_CLI" exec "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-client openssh-server iproute2 curl ca-certificates iputils-ping" >>"$LOG" 2>&1 \
-		|| job_fail "apt 安装 openssh-server 等组件失败"
+elif [ "$IMG_FAMILY" = "ubuntu" ] || [ "$IMG_FAMILY" = "debian" ]; then
+	# apt-get update 在 DNS 解析失败时退出码仍为 0（仅打印警告），
+	# 因此每次尝试都先 update 再 install，install 失败则整体重试，保证软件包列表重新拉取
+	apt_ok=0; apt_i=1
+	while [ "$apt_i" -le 3 ]; do
+		if [ "$apt_i" -eq 1 ]; then
+			job_set packages 72 "apt-get update ..."
+		else
+			job_set packages 80 "重试 apt-get update / 安装组件（第 $apt_i 次）..."
+		fi
+		"$STATUS_CLI" exec "DEBIAN_FRONTEND=noninteractive apt-get update" >>"$LOG" 2>&1
+		if [ "$apt_i" -eq 1 ]; then
+			job_set packages 80 "安装 openssh-server / iproute2 / curl（约 1 分钟）..."
+		fi
+		if "$STATUS_CLI" exec "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-client openssh-server iproute2 curl ca-certificates iputils-ping" >>"$LOG" 2>&1; then
+			apt_ok=1
+			break
+		fi
+		apt_i=$((apt_i + 1))
+		if [ "$apt_i" -le 3 ]; then
+			job_log "apt 安装失败，3 秒后重试（第 $apt_i 次）..."
+			sleep 3
+		fi
+	done
+	[ "$apt_ok" = 1 ] || job_fail "apt 安装 openssh-server 等组件失败（请检查网络与镜像源）"
+fi
+if [ "$IMG_FAMILY" = "fedora" ] || [ "$IMG_FAMILY" = "rocky" ]; then
+	RPM_PM="dnf"
+	[ -x "$ROOTFS/usr/bin/dnf" ] || [ -x "$ROOTFS/usr/bin/dnf5" ] || RPM_PM="microdnf"
+	job_set packages 72 "$RPM_PM 刷新软件源元数据 ..."
+	run_pm "$RPM_PM makecache " "$RPM_PM -y makecache" \
+		|| job_fail "$RPM_PM 刷新软件源失败，请检查网络与镜像源"
+	job_set packages 80 "安装 openssh-server / iproute / curl（约 1–2 分钟）..."
+	run_pm "$RPM_PM 安装" "$RPM_PM install -y openssh-server iproute curl ca-certificates iputils procps-ng hostname" \
+		|| job_fail "$RPM_PM 安装 openssh-server 等组件失败"
 fi
 [ -x "$ROOTFS/usr/sbin/sshd" ] || job_fail "openssh-server 未安装成功（请查看日志）"
 
 # ---------- SSH 配置 ----------
 job_set config 90 "配置 SSH 服务 ..."
-mkdir -p "$ROOTFS/etc/ssh/sshd_config.d" "$ROOTFS/run/sshd"
+mkdir -p "$ROOTFS/etc/ssh/sshd_config.d" "$ROOTFS/run/sshd" "$ROOTFS/var/empty/sshd"
 chmod 755 "$ROOTFS/run/sshd"
+chmod 711 "$ROOTFS/var/empty/sshd"
 cat > "$ROOTFS/etc/ssh/sshd_config.d/10-linuxbox.conf" <<'EOF'
 PermitRootLogin yes
 PasswordAuthentication yes
@@ -546,8 +721,11 @@ fi
 # ---------- root 密码 ----------
 set_guest_password() {
 	[ -f "$ROOTFS/etc/shadow" ] || return 1
-	[ -x "$ROOTFS/usr/sbin/chpasswd" ] || return 1
-	printf 'root:%s\n' "$1" | chroot "$ROOTFS" /usr/sbin/chpasswd >/dev/null 2>&1 || return 1
+	_cp=""
+	[ -x "$ROOTFS/usr/sbin/chpasswd" ] && _cp=/usr/sbin/chpasswd
+	[ -z "$_cp" ] && [ -x "$ROOTFS/usr/bin/chpasswd" ] && _cp=/usr/bin/chpasswd
+	[ -n "$_cp" ] || return 1
+	printf 'root:%s\n' "$1" | chroot "$ROOTFS" "$_cp" >/dev/null 2>&1 || return 1
 	grep -qs '^root:[^!*]' "$ROOTFS/etc/shadow" || return 1
 	return 0
 }

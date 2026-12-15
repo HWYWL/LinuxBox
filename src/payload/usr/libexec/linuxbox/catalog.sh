@@ -2,20 +2,28 @@
 # LinuxBox 镜像目录（供 linuxbox 命令与 install.sh 共用）
 # 只包含镜像元数据与查询函数，不做任何写操作。
 #
-# 支持的系统与版本（镜像均来自清华镜像站，官方校验和已内置）：
-#   Ubuntu 24.04.5 LTS / 22.04.5 LTS  (ubuntu-base, apt)   x86_64 / aarch64 / armv7
-#   Alpine 3.22.8 / 3.20.9            (minirootfs, apk)   x86_64 / aarch64 / armv7 / armv6 / x86
+# 支持的系统与版本：
+#   Ubuntu 26.04.1 / 24.04.5 / 22.04.5  (ubuntu-base, apt)      amd64 / arm64 / armhf
+#   Debian 13 (trixie) / 12 (bookworm)  (LXC rootfs, apt)       amd64 / arm64 / armhf
+#   Alpine 3.22.8 / 3.20.9              (minirootfs, apk)       x86_64 / aarch64 / armv7 / armhf / x86
+#   Fedora 45                           (Container Minimal, dnf) x86_64 / aarch64
+#   Rocky Linux 10                      (Container Minimal, dnf) x86_64 / aarch64
+#
+# 镜像格式：IMG_FMT=tar.gz | tar.xz | oci（OCI 镜像布局，内含单层 rootfs 压缩包）
+# LXC 镜像（IMG_LXC=1）：镜像目录每日更新，IMG_MIRRORS 为目录地址，安装时解析最新时间戳
+#   并从该目录 SHA256SUMS 获取校验和；其余镜像为固定文件，SHA256 内置于本文件。
 
-# 识别宿主架构：设置 LBX_ARCH（Ubuntu 架构）/ LBX_TAG（Alpine 镜像标签）/ LBX_LABEL
-# LBX_UBUNTU_SUPPORTED=1 表示该架构有可用的 Ubuntu Base 镜像（armv6 / 32位 x86 仅支持 Alpine）
+# 识别宿主架构：设置 LBX_ARCH（apt 发行版架构）/ LBX_TAG（Alpine/Fedora 架构名）/ LBX_LXC
+# （LXC 镜像目录名）/ LBX_LABEL；LBX_UBUNTU_SUPPORTED=1 表示支持 apt 系发行版（amd64/arm64/armhf）；
+# LBX_BIG_ARCH=1 表示 64 位架构（额外支持 Fedora / Rocky）
 lbx_arch() {
-	LBX_ARCH=""; LBX_TAG=""; LBX_LABEL=""; LBX_UBUNTU_SUPPORTED=0
+	LBX_ARCH=""; LBX_TAG=""; LBX_LXC=""; LBX_LABEL=""; LBX_UBUNTU_SUPPORTED=0; LBX_BIG_ARCH=0
 	case "$(uname -m)" in
-		x86_64|amd64) LBX_ARCH=amd64; LBX_TAG=x86_64; LBX_LABEL="x86_64"; LBX_UBUNTU_SUPPORTED=1 ;;
-		aarch64|arm64) LBX_ARCH=arm64; LBX_TAG=aarch64; LBX_LABEL="aarch64 (ARM64)"; LBX_UBUNTU_SUPPORTED=1 ;;
-		armv7l|armv7|armv7-a|armv7b|armv8l) LBX_ARCH=armhf; LBX_TAG=armv7; LBX_LABEL="armv7 (32位 ARM)"; LBX_UBUNTU_SUPPORTED=1 ;;
-		armv6l|armv6) LBX_ARCH=armhf; LBX_TAG=armhf; LBX_LABEL="armv6 (32位 ARM)"; LBX_UBUNTU_SUPPORTED=0 ;;
-		i386|i486|i586|i686|x86) LBX_ARCH=i386; LBX_TAG=x86; LBX_LABEL="x86 (32位)"; LBX_UBUNTU_SUPPORTED=0 ;;
+		x86_64|amd64) LBX_ARCH=amd64; LBX_TAG=x86_64; LBX_LXC=amd64; LBX_LABEL="x86_64"; LBX_UBUNTU_SUPPORTED=1; LBX_BIG_ARCH=1 ;;
+		aarch64|arm64) LBX_ARCH=arm64; LBX_TAG=aarch64; LBX_LXC=arm64; LBX_LABEL="aarch64 (ARM64)"; LBX_UBUNTU_SUPPORTED=1; LBX_BIG_ARCH=1 ;;
+		armv7l|armv7|armv7-a|armv7b|armv8l) LBX_ARCH=armhf; LBX_TAG=armv7; LBX_LXC=armhf; LBX_LABEL="armv7 (32位 ARM)"; LBX_UBUNTU_SUPPORTED=1; LBX_BIG_ARCH=0 ;;
+		armv6l|armv6) LBX_ARCH=armhf; LBX_TAG=armhf; LBX_LXC=armhf; LBX_LABEL="armv6 (32位 ARM)"; LBX_UBUNTU_SUPPORTED=0; LBX_BIG_ARCH=0 ;;
+		i386|i486|i586|i686|x86) LBX_ARCH=i386; LBX_TAG=x86; LBX_LXC=""; LBX_LABEL="x86 (32位)"; LBX_UBUNTU_SUPPORTED=0; LBX_BIG_ARCH=0 ;;
 		*) return 1 ;;
 	esac
 	return 0
@@ -25,60 +33,128 @@ lbx_arch() {
 img_lookup() {
 	_os="$1"; _ver="$2"
 	lbx_arch || return 1
-	case "${_os}" in
-		ubuntu) [ "$LBX_UBUNTU_SUPPORTED" = 1 ] || return 1 ;;
-	esac
 	IMG_OS="$_os"; IMG_VER="$_ver"; IMG_FAMILY=""; IMG_BRANCH=""
 	IMG_LABEL=""; IMG_PRETTY=""; IMG_FILE=""; IMG_MIRRORS=""
 	IMG_SHA=""; IMG_SIZE=0; IMG_INSTALLED_MB=0
+	IMG_FMT="tar.gz"; IMG_LXC=0
 	case "${_os}:${_ver}" in
-		ubuntu:24.04.5)
-			IMG_FAMILY="ubuntu"; IMG_LABEL="24.04 LTS"; IMG_PRETTY="Ubuntu 24.04.5 LTS"
-			IMG_FILE="ubuntu-base-24.04.5-base-$LBX_ARCH.tar.gz"
-			IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/24.04/release https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release"
-			case "$LBX_ARCH" in
-				amd64) IMG_SHA="e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86"; IMG_SIZE=30028293 ;;
-				arm64) IMG_SHA="a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2"; IMG_SIZE=29936675 ;;
-				armhf) IMG_SHA="4fcee4d278f1c5232e085a021a85e4c6cef3853557a88d98ff380b5e5d5841bb"; IMG_SIZE=27120839 ;;
+		ubuntu:*)
+			[ "$LBX_UBUNTU_SUPPORTED" = 1 ] || return 1
+			IMG_FAMILY="ubuntu"
+			case "$_ver" in
+				26.04.1)
+					IMG_LABEL="26.04 LTS"; IMG_PRETTY="Ubuntu 26.04.1 LTS"
+					IMG_FILE="ubuntu-base-26.04.1-base-$LBX_ARCH.tar.gz"
+					IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/26.04/release https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release"
+					case "$LBX_ARCH" in
+						amd64) IMG_SHA="a496a960472ce474a59590b8987d3a1135d3cbef1991f3b1abe8cacfea8bf85a"; IMG_SIZE=34931253 ;;
+						arm64) IMG_SHA="5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd"; IMG_SIZE=35092106 ;;
+						armhf) IMG_SHA="a40848e9c4ed72c22bdcb6a7bc9832e1ca8a30e5a3e2a0543dc56ed14e2e38b7"; IMG_SIZE=33351763 ;;
+					esac
+					IMG_INSTALLED_MB=450
+					;;
+				24.04.5)
+					IMG_LABEL="24.04 LTS"; IMG_PRETTY="Ubuntu 24.04.5 LTS"
+					IMG_FILE="ubuntu-base-24.04.5-base-$LBX_ARCH.tar.gz"
+					IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/24.04/release https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release"
+					case "$LBX_ARCH" in
+						amd64) IMG_SHA="e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86"; IMG_SIZE=30028293 ;;
+						arm64) IMG_SHA="a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2"; IMG_SIZE=29936675 ;;
+						armhf) IMG_SHA="4fcee4d278f1c5232e085a021a85e4c6cef3853557a88d98ff380b5e5d5841bb"; IMG_SIZE=27120839 ;;
+					esac
+					IMG_INSTALLED_MB=430
+					;;
+				22.04.5)
+					IMG_LABEL="22.04 LTS"; IMG_PRETTY="Ubuntu 22.04.5 LTS"
+					IMG_FILE="ubuntu-base-22.04.5-base-$LBX_ARCH.tar.gz"
+					IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release"
+					case "$LBX_ARCH" in
+						amd64) IMG_SHA="242cd8898b33ea806ef5f13b1076ed7c76f9f989d18384452f7166692438ff1a"; IMG_SIZE=29832285 ;;
+						arm64) IMG_SHA="075d4abd2817a5023ab0a82f5cb314c5ec0aa64a9c0b40fd3154ca3bfdae979f"; IMG_SIZE=27671306 ;;
+						armhf) IMG_SHA="fd77cb0659326b75c08ce06b6b8649d2e13ef9a704a8e9212fec32cb97d42add"; IMG_SIZE=26885935 ;;
+					esac
+					IMG_INSTALLED_MB=360
+					;;
+				*) return 1 ;;
 			esac
-			IMG_INSTALLED_MB=430
 			;;
-		ubuntu:22.04.5)
-			IMG_FAMILY="ubuntu"; IMG_LABEL="22.04 LTS"; IMG_PRETTY="Ubuntu 22.04.5 LTS"
-			IMG_FILE="ubuntu-base-22.04.5-base-$LBX_ARCH.tar.gz"
-			IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release"
-			case "$LBX_ARCH" in
-				amd64) IMG_SHA="242cd8898b33ea806ef5f13b1076ed7c76f9f989d18384452f7166692438ff1a"; IMG_SIZE=29832285 ;;
-				arm64) IMG_SHA="075d4abd2817a5023ab0a82f5cb314c5ec0aa64a9c0b40fd3154ca3bfdae979f"; IMG_SIZE=27671306 ;;
-				armhf) IMG_SHA="fd77cb0659326b75c08ce06b6b8649d2e13ef9a704a8e9212fec32cb97d42add"; IMG_SIZE=26885935 ;;
+		debian:*)
+			[ "$LBX_UBUNTU_SUPPORTED" = 1 ] || return 1
+			IMG_FAMILY="debian"; IMG_FMT="tar.xz"; IMG_LXC=1; IMG_FILE="rootfs.tar.xz"
+			case "$_ver" in
+				13)
+					IMG_BRANCH="trixie"; IMG_LABEL="13 稳定版"; IMG_PRETTY="Debian GNU/Linux 13 (trixie)"
+					IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/lxc-images/images/debian/trixie/$LBX_LXC/default https://mirrors.bfsu.edu.cn/lxc-images/images/debian/trixie/$LBX_LXC/default https://images.linuxcontainers.org/images/debian/trixie/$LBX_LXC/default"
+					case "$LBX_LXC" in
+						amd64) IMG_SIZE=93282684 ;;
+						arm64) IMG_SIZE=90375912 ;;
+						armhf) IMG_SIZE=83710936 ;;
+					esac
+					IMG_INSTALLED_MB=470
+					;;
+				12)
+					IMG_BRANCH="bookworm"; IMG_LABEL="12 长期支持"; IMG_PRETTY="Debian GNU/Linux 12 (bookworm)"
+					IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/lxc-images/images/debian/bookworm/$LBX_LXC/default https://mirrors.bfsu.edu.cn/lxc-images/images/debian/bookworm/$LBX_LXC/default https://images.linuxcontainers.org/images/debian/bookworm/$LBX_LXC/default"
+					case "$LBX_LXC" in
+						amd64) IMG_SIZE=98750392 ;;
+						arm64) IMG_SIZE=94956220 ;;
+						armhf) IMG_SIZE=79474996 ;;
+					esac
+					IMG_INSTALLED_MB=470
+					;;
+				*) return 1 ;;
 			esac
-			IMG_INSTALLED_MB=360
 			;;
-		alpine:3.22.8)
-			IMG_FAMILY="alpine"; IMG_BRANCH="3.22"; IMG_LABEL="3.22 稳定版"; IMG_PRETTY="Alpine Linux 3.22.8"
-			IMG_FILE="alpine-minirootfs-3.22.8-$LBX_TAG.tar.gz"
-			IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.22/releases/$LBX_TAG https://mirrors.aliyun.com/alpine/v3.22/releases/$LBX_TAG https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/$LBX_TAG"
+		alpine:3.22.8|alpine:3.20.9)
+			IMG_FAMILY="alpine"
+			if [ "$_ver" = "3.22.8" ]; then
+				IMG_BRANCH="3.22"; IMG_LABEL="3.22 稳定版"; IMG_PRETTY="Alpine Linux 3.22.8"; IMG_INSTALLED_MB=30
+			else
+				IMG_BRANCH="3.20"; IMG_LABEL="3.20 长期支持"; IMG_PRETTY="Alpine Linux 3.20.9"; IMG_INSTALLED_MB=28
+			fi
+			IMG_FILE="alpine-minirootfs-$_ver-$LBX_TAG.tar.gz"
+			IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/alpine/v${IMG_BRANCH}/releases/$LBX_TAG https://mirrors.aliyun.com/alpine/v${IMG_BRANCH}/releases/$LBX_TAG https://dl-cdn.alpinelinux.org/alpine/v${IMG_BRANCH}/releases/$LBX_TAG"
+			if [ "$_ver" = "3.22.8" ]; then
+				case "$LBX_TAG" in
+					x86_64) IMG_SHA="2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5"; IMG_SIZE=3647469 ;;
+					aarch64) IMG_SHA="36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4"; IMG_SIZE=3971704 ;;
+					armv7) IMG_SHA="a641f002abf617db94379110ffa798e0ed9903dbcec2bb1caa79df1fc7af8e8c"; IMG_SIZE=3130793 ;;
+					armhf) IMG_SHA="1eba584655d74b4705ad2b3260aea0265644b1cc1acee10a0cba1b5d7aa8196b"; IMG_SIZE=3378398 ;;
+					x86) IMG_SHA="8e30123124a53fde96125d4c45818f1c20adfcc32c7de7bfb0e3bc7c1b4d8f6e"; IMG_SIZE=3482553 ;;
+				esac
+			else
+				case "$LBX_TAG" in
+					x86_64) IMG_SHA="ad094d86f5ae5189d4236524e8ebe042c42b3d4d8555825664cea34e103886ff"; IMG_SIZE=3492459 ;;
+					aarch64) IMG_SHA="7e8b4adbf33b1363b90b50e614bbe7bf3d2c8863f9f1718cbc65a883b27c2f43"; IMG_SIZE=3949657 ;;
+					armv7) IMG_SHA="717bb0fab85b7db95e0b856bd3582db2e7acfef963843c1d5d623153e265a122"; IMG_SIZE=3017760 ;;
+					armhf) IMG_SHA="a1c8d9ee2da3c3fd38b5ed640f8f29907c77cef310487309b77a5726a19fd4a6"; IMG_SIZE=3258224 ;;
+					x86) IMG_SHA="80f170036c4c546fd7e69482e526fd929033480f182f97f87a1f03405bb85f99"; IMG_SIZE=3351041 ;;
+				esac
+			fi
+			;;
+		fedora:45)
+			[ "$LBX_BIG_ARCH" = 1 ] || return 1
+			IMG_FAMILY="fedora"; IMG_FMT="oci"; IMG_LABEL="45 最新版"; IMG_PRETTY="Fedora Linux 45"
+			IMG_FILE="Fedora-Container-Base-Generic-Minimal-45-1.4.$LBX_TAG.oci.tar.xz"
+			IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/fedora/releases/45/Container/$LBX_TAG/images https://download.fedoraproject.org/pub/fedora/linux/releases/45/Container/$LBX_TAG/images"
 			case "$LBX_TAG" in
-				x86_64) IMG_SHA="2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5"; IMG_SIZE=3647469 ;;
-				aarch64) IMG_SHA="36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4"; IMG_SIZE=3971704 ;;
-				armv7) IMG_SHA="a641f002abf617db94379110ffa798e0ed9903dbcec2bb1caa79df1fc7af8e8c"; IMG_SIZE=3130793 ;;
-				armhf) IMG_SHA="1eba584655d74b4705ad2b3260aea0265644b1cc1acee10a0cba1b5d7aa8196b"; IMG_SIZE=3378398 ;;
-				x86) IMG_SHA="8e30123124a53fde96125d4c45818f1c20adfcc32c7de7bfb0e3bc7c1b4d8f6e"; IMG_SIZE=3482553 ;;
+				x86_64) IMG_SHA="6cb5046c15bb3cada2a5ed76f86d8ee273b42bc99dbcd74d88c837788788a95d"; IMG_SIZE=57833936 ;;
+				aarch64) IMG_SHA="d0f15f18bd42d94f50a5fcde3bf3acbae70e872453df3c391b28ae6bfbbfef75"; IMG_SIZE=54198196 ;;
+				*) return 1 ;;
 			esac
-			IMG_INSTALLED_MB=30
+			IMG_INSTALLED_MB=230
 			;;
-		alpine:3.20.9)
-			IMG_FAMILY="alpine"; IMG_BRANCH="3.20"; IMG_LABEL="3.20 长期支持"; IMG_PRETTY="Alpine Linux 3.20.9"
-			IMG_FILE="alpine-minirootfs-3.20.9-$LBX_TAG.tar.gz"
-			IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.20/releases/$LBX_TAG https://mirrors.aliyun.com/alpine/v3.20/releases/$LBX_TAG https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/$LBX_TAG"
+		rocky:10)
+			[ "$LBX_BIG_ARCH" = 1 ] || return 1
+			IMG_FAMILY="rocky"; IMG_FMT="oci"; IMG_LABEL="10 长期支持"; IMG_PRETTY="Rocky Linux 10"
+			IMG_FILE="Rocky-10-Container-Minimal-10.3-20261112.0.$LBX_TAG.oci.tar.xz"
+			IMG_MIRRORS="https://mirrors.aliyun.com/rockylinux/10/images/$LBX_TAG https://dl.rockylinux.org/pub/rocky/10/images/$LBX_TAG"
 			case "$LBX_TAG" in
-				x86_64) IMG_SHA="ad094d86f5ae5189d4236524e8ebe042c42b3d4d8555825664cea34e103886ff"; IMG_SIZE=3492459 ;;
-				aarch64) IMG_SHA="7e8b4adbf33b1363b90b50e614bbe7bf3d2c8863f9f1718cbc65a883b27c2f43"; IMG_SIZE=3949657 ;;
-				armv7) IMG_SHA="717bb0fab85b7db95e0b856bd3582db2e7acfef963843c1d5d623153e265a122"; IMG_SIZE=3017760 ;;
-				armhf) IMG_SHA="a1c8d9ee2da3c3fd38b5ed640f8f29907c77cef310487309b77a5726a19fd4a6"; IMG_SIZE=3258224 ;;
-				x86) IMG_SHA="80f170036c4c546fd7e69482e526fd929033480f182f97f87a1f03405bb85f99"; IMG_SIZE=3351041 ;;
+				x86_64) IMG_SHA="37a9b6c32364d9c1311f219f848d5da3c45e55c47806ef256ed4a29abe672e84"; IMG_SIZE=43958928 ;;
+				aarch64) IMG_SHA="b2a53d4ed6f92c70f74c3021d6b3b95d85d57231774ec56aad037ab9652c476d"; IMG_SIZE=42167860 ;;
+				*) return 1 ;;
 			esac
-			IMG_INSTALLED_MB=28
+			IMG_INSTALLED_MB=230
 			;;
 		*) return 1 ;;
 	esac
@@ -111,30 +187,55 @@ lbx_infer_installed() {
 		fi
 	fi
 	if [ -f "$_r/etc/os-release" ]; then
-		[ -n "$_os" ] || {
-			if grep -qs '^ID=alpine' "$_r/etc/os-release"; then _os="alpine"; else _os="ubuntu"; fi
-		}
-		[ -n "$_ver" ] && : || _ver=$(sed -n 's/^VERSION_ID=//p' "$_r/etc/os-release" | tr -d '"' | head -1)
+		if [ -z "$_os" ]; then
+			_id=$(sed -n 's/^ID=//p' "$_r/etc/os-release" | tr -d '"' | head -1)
+			case "$_id" in
+				alpine|ubuntu|debian|fedora) _os="$_id" ;;
+				rocky|rockylinux) _os="rocky" ;;
+				*) _os="ubuntu" ;;
+			esac
+		fi
+		if [ -z "$_ver" ]; then
+			_ver=$(sed -n 's/^VERSION_ID=//p' "$_r/etc/os-release" | tr -d '"' | head -1)
+			# Rocky 目录按大版本管理（10.x -> 10）
+			[ "$_os" = "rocky" ] && _ver=$(printf '%s' "$_ver" | cut -d. -f1)
+		fi
 	fi
 	[ -n "$_os" ] && [ -n "$_ver" ] || return 1
 	INF_OS="$_os"; INF_VER="$_ver"
 	return 0
 }
 
-# 输出目录 JSON（给 LuCI 页面与 CLI 使用）
+# 列表追加（不使用子 shell，避免变量丢失）
+_cur_vers=""
+_ver_add() {
+	if [ -z "$_cur_vers" ]; then _cur_vers="$1"; else _cur_vers="$_cur_vers,
+$1"; fi
+}
+_cur_systems=""
+_sys_add() {
+	if [ -z "$_cur_systems" ]; then _cur_systems="$1"; else _cur_systems="$_cur_systems,
+$1"; fi
+}
+
+_ver_json() {
+	# ver label codename size_mb installed_mb lts recommended note
+	printf '{ "ver": "%s", "label": "%s", "codename": "%s", "size_mb": "%s", "installed_mb": "%s", "lts": %s, "recommended": %s, "note": "%s" }' \
+		"$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8"
+}
+
 # 输出目录 JSON（给 LuCI 页面与 CLI 使用）
 catalog_json() {
 	lbx_arch || { printf '%s\n' '{"ok":false,"error":"unsupported arch"}'; return 1; }
-	local u24_mb="" u24_inst="" u22_mb="" u22_inst=""
-	local a322_mb="" a322_inst="" a320_mb="" a320_inst=""
-	local j_ubu="" j_alp="" systems="" def_os="alpine" def_ver="3.22.8"
+	_cur_systems=""; _cur_vers=""; _j=""; _def_os=""; _def_ver=""
 
-	if img_lookup ubuntu 24.04.5; then
-		u24_mb="$IMG_SIZE_MB"; u24_inst="$IMG_INSTALLED_MB"
-		if img_lookup ubuntu 22.04.5; then
-			u22_mb="$IMG_SIZE_MB"; u22_inst="$IMG_INSTALLED_MB"
-		fi
-		j_ubu=$(cat <<EOF
+	# Ubuntu
+	_cur_vers=""
+	if img_lookup ubuntu 26.04.1; then _ver_add "$(_ver_json "26.04.1" "26.04 LTS" "Resolute Raccoon" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true true "最新 LTS")"; fi
+	if img_lookup ubuntu 24.04.5; then _ver_add "$(_ver_json "24.04.5" "24.04 LTS" "Noble Numbat" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true false "成熟稳定")"; fi
+	if img_lookup ubuntu 22.04.5; then _ver_add "$(_ver_json "22.04.5" "22.04 LTS" "Jammy Jellyfish" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true false "更省资源")"; fi
+	if [ -n "$_cur_vers" ]; then
+		_j=$(cat <<EOF
     {
       "id": "ubuntu",
       "name": "Ubuntu",
@@ -145,20 +246,45 @@ catalog_json() {
       "family": "ubuntu",
       "tags": ["apt", "glibc", "LTS"],
       "versions": [
-        { "ver": "24.04.5", "label": "24.04 LTS", "codename": "Noble Numbat", "size_mb": "$u24_mb", "installed_mb": "$u24_inst", "lts": true, "recommended": true, "note": "最新 LTS" },
-        { "ver": "22.04.5", "label": "22.04 LTS", "codename": "Jammy Jellyfish", "size_mb": "$u22_mb", "installed_mb": "$u22_inst", "lts": true, "recommended": false, "note": "更省资源" }
+$_cur_vers
       ]
     }
 EOF
 )
+		_sys_add "$_j"
+		if img_lookup ubuntu 26.04.1; then _def_os=ubuntu; _def_ver=26.04.1; fi
 	fi
 
-	if img_lookup alpine 3.22.8; then
-		a322_mb="$IMG_SIZE_MB"; a322_inst="$IMG_INSTALLED_MB"
-		if img_lookup alpine 3.20.9; then
-			a320_mb="$IMG_SIZE_MB"; a320_inst="$IMG_INSTALLED_MB"
-		fi
-		j_alp=$(cat <<EOF
+	# Debian
+	_cur_vers=""
+	if img_lookup debian 13; then _ver_add "$(_ver_json "13" "13 稳定版" "Trixie" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true true "稳定版")"; fi
+	if img_lookup debian 12; then _ver_add "$(_ver_json "12" "12 长期支持" "Bookworm" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true false "LTS 至 2028")"; fi
+	if [ -n "$_cur_vers" ]; then
+		_j=$(cat <<EOF
+    {
+      "id": "debian",
+      "name": "Debian",
+      "tagline": "稳定可靠 · apt 生态",
+      "desc": "社区维护的经典发行版，软件包丰富且版本稳定，适合长期运行的服务与学习 Linux 的系统环境。",
+      "color": "#A80030",
+      "color2": "#D70A53",
+      "family": "debian",
+      "tags": ["apt", "deb", "超稳定"],
+      "versions": [
+$_cur_vers
+      ]
+    }
+EOF
+)
+		_sys_add "$_j"
+	fi
+
+	# Alpine
+	_cur_vers=""
+	if img_lookup alpine 3.22.8; then _ver_add "$(_ver_json "3.22.8" "3.22 稳定版" "latest stable" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false true "约 30 秒装完")"; fi
+	if img_lookup alpine 3.20.9; then _ver_add "$(_ver_json "3.20.9" "3.20 长期支持" "LTS" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true false "LTS")"; fi
+	if [ -n "$_cur_vers" ]; then
+		_j=$(cat <<EOF
     {
       "id": "alpine",
       "name": "Alpine",
@@ -169,23 +295,62 @@ EOF
       "family": "alpine",
       "tags": ["apk", "musl", "极速安装"],
       "versions": [
-        { "ver": "3.22.8", "label": "3.22 稳定版", "codename": "latest stable", "size_mb": "$a322_mb", "installed_mb": "$a322_inst", "lts": false, "recommended": true, "note": "约 30 秒装完" },
-        { "ver": "3.20.9", "label": "3.20 长期支持", "codename": "LTS", "size_mb": "$a320_mb", "installed_mb": "$a320_inst", "lts": true, "recommended": false, "note": "LTS" }
+$_cur_vers
       ]
     }
 EOF
 )
+		_sys_add "$_j"
+		[ -z "$_def_os" ] && { _def_os=alpine; _def_ver=3.22.8; }
 	fi
 
-	[ -n "$j_alp" ] || { printf '%s\n' '{"ok":false,"error":"no image for arch"}'; return 1; }
-	if [ -n "$j_ubu" ]; then
-		def_os="ubuntu"; def_ver="24.04.5"
-		systems="$j_ubu,
-$j_alp"
-	else
-		def_os="alpine"; def_ver="3.22.8"
-		systems="$j_alp"
+	# Fedora
+	_cur_vers=""
+	if img_lookup fedora 45; then _ver_add "$(_ver_json "45" "45 最新版" "Fedora Linux 45" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false true "最新软件")"; fi
+	if [ -n "$_cur_vers" ]; then
+		_j=$(cat <<EOF
+    {
+      "id": "fedora",
+      "name": "Fedora",
+      "tagline": "最新技术 · dnf 生态",
+      "desc": "红帽上游社区发行版，内核与软件版本最新，适合体验新特性、容器与开发工具链。",
+      "color": "#294172",
+      "color2": "#3C6EB4",
+      "family": "fedora",
+      "tags": ["dnf", "rpm", "最新内核"],
+      "versions": [
+$_cur_vers
+      ]
+    }
+EOF
+)
+		_sys_add "$_j"
 	fi
+
+	# Rocky Linux
+	_cur_vers=""
+	if img_lookup rocky 10; then _ver_add "$(_ver_json "10" "10 长期支持" "Red Quartz" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true true "支持至 2035")"; fi
+	if [ -n "$_cur_vers" ]; then
+		_j=$(cat <<EOF
+    {
+      "id": "rocky",
+      "name": "Rocky Linux",
+      "tagline": "RHEL 兼容 · dnf 生态",
+      "desc": "与 Red Hat Enterprise Linux 完全兼容的企业级发行版，提供长达 10 年的安全更新，适合生产服务。",
+      "color": "#10B981",
+      "color2": "#34D399",
+      "family": "rocky",
+      "tags": ["dnf", "rpm", "企业级"],
+      "versions": [
+$_cur_vers
+      ]
+    }
+EOF
+)
+		_sys_add "$_j"
+	fi
+
+	[ -n "$_cur_systems" ] || { printf '%s\n' '{"ok":false,"error":"no image for arch"}'; return 1; }
 
 	cat <<EOF
 {
@@ -194,9 +359,9 @@ $j_alp"
   "arch_label": "$LBX_LABEL",
   "arch_raw": "$(uname -m)",
   "ubuntu_supported": $LBX_UBUNTU_SUPPORTED,
-  "default": { "os": "$def_os", "ver": "$def_ver" },
+  "default": { "os": "$_def_os", "ver": "$_def_ver" },
   "systems": [
-$systems
+$_cur_systems
   ]
 }
 EOF

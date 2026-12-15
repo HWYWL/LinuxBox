@@ -4,7 +4,7 @@
 
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
-> 安装包：`dist/linuxbox-0.2.2.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+> 安装包：`dist/linuxbox-0.2.3.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
 
 ## 支持的宿主环境
 
@@ -15,22 +15,34 @@
 
 | 宿主架构（`uname -m`） | 可选子系统 |
 |---|---|
-| `x86_64` / `amd64` | Ubuntu 24.04 / 22.04（amd64）、Alpine 3.22 / 3.20（x86_64） |
-| `aarch64` / `arm64` | Ubuntu 24.04 / 22.04（arm64）、Alpine 3.22 / 3.20（aarch64） |
-| `armv7l` / `armv7` | Ubuntu 24.04 / 22.04（armhf）、Alpine 3.22 / 3.20（armv7） |
-| `armv6l` / `armv6` | Alpine 3.22 / 3.20（armhf）——Ubuntu Base 无该架构镜像 |
-| `i686` / `i386` | Alpine 3.22 / 3.20（x86）——Ubuntu Base 无 32 位 x86 镜像 |
+| `x86_64` / `amd64` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22 / 3.20、Fedora 45、Rocky Linux 10 |
+| `aarch64` / `arm64` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22 / 3.20、Fedora 45、Rocky Linux 10 |
+| `armv7l` / `armv7` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22（armv7） |
+| `armv6l` / `armv6` | Alpine 3.22 / 3.20（armhf）——Ubuntu / Debian 的 armhf 镜像要求 ARMv7 指令集，Fedora / Rocky 无 32 位镜像 |
+| `i686` / `i386` | Alpine 3.22 / 3.20（x86）——Ubuntu / Debian / Fedora / Rocky 无 32 位镜像 |
+
+> 说明：Debian / Ubuntu 需要镜像站提供 `armhf` 架构（页面按目录存在性判定）；Fedora / Rocky 仅提供 64 位（x86_64 / aarch64）容器基础镜像，ARMv7 设备只显示 Ubuntu / Debian / Alpine。
 
 ## 支持的系统
 
 | 系统 | 版本 | 包管理 | 架构 | 体积（下载 / 安装后） |
 |---|---|---|---|---|
+| Ubuntu 26.04 LTS | 26.04.1 | apt | amd64 / arm64 / armhf | ~34 MB / ~430 MB |
 | Ubuntu 24.04 LTS | 24.04.5 | apt | amd64 / arm64 / armhf | ~27–29 MB / ~430 MB |
 | Ubuntu 22.04 LTS | 22.04.5 | apt | amd64 / arm64 / armhf | ~26–28 MB / ~360 MB |
+| Debian GNU/Linux | 13 (trixie) | apt | amd64 / arm64 / armhf | ~89–91 MB / ~470 MB |
+| Debian GNU/Linux | 12 (bookworm) | apt | amd64 / arm64 / armhf | ~79–99 MB / ~470 MB |
 | Alpine Linux | 3.22.8 | apk | x86_64 / aarch64 / armv7 / armhf / x86 | ~3.0–3.8 MB / ~30 MB |
 | Alpine Linux | 3.20.9 (LTS) | apk | x86_64 / aarch64 / armv7 / armhf / x86 | ~2.9–3.8 MB / ~28 MB |
+| Fedora Linux | 45 | dnf | x86_64 / aarch64 | ~54–58 MB / ~230–360 MB |
+| Rocky Linux | 10 (Red Quartz) | dnf / microdnf | x86_64 / aarch64 | ~42–44 MB / ~160–230 MB |
 
-所有镜像下载后均校验内置 SHA256；下载源失败自动切换备用镜像（清华 / 阿里云 / 官方）。不在支持列表的架构（如 `riscv64`）会直接提示不支持，不会下载错误镜像。
+镜像类型与校验：
+- **Ubuntu / Alpine**：`tar.gz`（Ubuntu Base 官方镜像 / Alpine minirootfs），SHA256 内置于 `catalog.sh`。
+- **Debian**：LXC 镜像站（清华 / 北外）的最新时间戳目录 `rootfs.tar.xz`，安装时解析目录取最新构建并读取同目录 `SHA256SUMS` 校验。
+- **Fedora / Rocky**：官方容器最小镜像（OCI 布局 `.oci.tar.xz`），解压 OCI 层、按魔数识别 rootfs 压缩格式后解包；SHA256 内置。
+- 下载源失败自动切换备用镜像（清华 / 阿里云 / 官方）；不在支持列表的架构（如 `riscv64`）会直接提示不支持，不会下载错误镜像。
+- Debian / Fedora / Rocky 镜像为 xz 压缩，宿主缺少 `xz` 时安装器会自动 `opkg/apk` 安装 `xz-utils`/`xz`。
 
 ## 特性
 
@@ -50,18 +62,18 @@
 
 ```sh
 # 安装 / 升级（在 OpenWrt 上以 root 运行）
-sh linuxbox-0.2.2.run
+sh linuxbox-0.2.3.run
 
 # 安装或切换到指定系统（命令行）
-sh linuxbox-0.2.2.run --os alpine --ver 3.22.8
-sh linuxbox-0.2.2.run --os ubuntu --ver 22.04.5 --reinstall
+sh linuxbox-0.2.3.run --os alpine --ver 3.22.8
+sh linuxbox-0.2.3.run --os ubuntu --ver 22.04.5 --reinstall
 
 # 查看自动识别到的硬盘（JSON，含容量/可用空间/是否已挂载/是否当前使用）
 linuxbox disks
 
 # 安装到指定硬盘（硬盘 ID 来自 linuxbox disks，也可以是页面下拉选择）
 linuxbox install alpine 3.22.8 '' 1 'dev:/dev/sdb'
-sh linuxbox-0.2.2.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
+sh linuxbox-0.2.3.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
 
 # 查看状态与 IP
 linuxbox status
@@ -88,7 +100,7 @@ linuxbox start
 linuxbox restart
 
 # 卸载并清理虚拟网络与数据目录
-sh linuxbox-0.2.2.run --uninstall
+sh linuxbox-0.2.3.run --uninstall
 # 或
 linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 ```
@@ -117,7 +129,12 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 - 一对 veth 虚拟网线：宿主端 `lb-host` 加入 `br-lan`，对端 `lb-linux` 放入 netns。
 - netns 内运行 `udhcpc`（使用项目自带的 `udhcpc.script`），从 OpenWrt 的 dnsmasq 获取局域网 IP、网关和 DNS，并写入子系统 `/etc/resolv.conf`。
 - chroot 运行 rootfs。**每次启动都先清理再强制重建挂载**：`/proc`、`/sys` 为 proc/sysfs；`/dev` 为独立 `tmpfs` 并 `mknod` 出完整设备节点（`null/zero/full/random/urandom/tty/console` 及 `fd/std*` 软链），不 bind 宿主精简 `/dev`；`/dev/pts` 为独立 `devpts`（`ptmxmode=0666`）。挂载后会自检设备节点与 `/proc` 是否真实可见，否则回滚报错。
-- 子系统内安装 `openssh-server`、`iproute2`、`curl` 等基础包并启动 `sshd`；Ubuntu 用清华 apt 源，Alpine 用阿里云 HTTPS 源（路径必须带 `v` 前缀，如 `alpine/v3.22/main`）。
+- 子系统内安装 `openssh-server`、`iproute2`、`curl` 等基础包并启动 `sshd`：
+  - Ubuntu / Debian：清华 apt 源（`ubuntu` / `debian`、`debian-security` 路径自动替换）；
+  - Alpine：阿里云 HTTPS 源（路径必须带 `v` 前缀，如 `alpine/v3.22/main`）；
+  - Fedora：清华 `fedora/releases/<ver>/Everything` + `updates` 仓库，gpgkey 指向镜像内自带 key；
+  - Rocky：阿里云 `rockylinux/<ver>/BaseOS|AppStream` 仓库；Rocky 10 容器镜像只带 `microdnf`，安装器自动识别（`dnf` → `dnf5` → `microdnf`）。
+- 刚获取 DHCP 租约时 DNS 可能尚未就绪：包管理阶段失败自动重试（最多 3 次）；`resolv.conf` 由 udhcpc 回调以 `644` 权限写入（apt 的 `_apt` 沙箱用户需要可读，否则会出现 `Temporary failure resolving`），安装器与 `linuxbox` 统一 `umask 022` 避免从 LuCI 启动时继承受限 umask。
 - root 密码：安装时从 OpenWrt `/etc/shadow` 同步哈希；之后由 `linuxbox passwd` 或页面通过子系统内 `chpasswd` 单独设置。
 
 ### 安装硬盘（自动识别与选择）
@@ -164,6 +181,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 | 停止 / 启动 | 停止后 netns、veth、全部挂载点清理干净；启动后拿到同一 IP，SSH 恢复 |
 | 卸载后全新安装 | `linuxbox uninstall` 删除文件、配置、页面、netns、veth；重新安装成功，无网络冲突 |
 | 端口隔离 | OpenWrt `.1:22` 为 Dropbear，子系统 `.200:22` 为 OpenSSH；子系统内 nginx:80 不影响宿主 LuCI |
+| 多系统实测（v0.2.3） | 见下表：Ubuntu 26.04.1 / Debian 13 / Debian 12 / Fedora 45 / Rocky Linux 10 均通过 CLI 与页面完成安装、SSH 登录与软件包安装验证 |
 | 整机重启 | 开机约 20s 后 `S99linuxbox` 自动启动并拉起 sshd，SSH 恢复 |
 | 硬盘自动识别 | 挂载 2GB 测试盘：未格式化时列出并置灰提示“未格式化”；`mkfs.ext4` 后自动识别为 ext4、显示容量与 UUID，页面下拉框、`linuxbox disks` 与 `info.disks` 一致 |
 | 选择外置盘安装 | 页面下拉选择 `dev:/dev/sdb`（未挂载）→ 确认弹窗显示安装位置 → 自动挂载到 `/mnt/lbx-sdb` 并完成 Alpine 3.22.8 安装，SSH 正常；安装过程中选中项不跳回内置盘 |
@@ -171,6 +189,20 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 | 已挂载外置盘重装 | 对当前 `mnt:/mnt/lbx-sdb` 再次重装 Alpine 3.22.8 成功，挂载归属标记保持正确 |
 | 开机自动挂载 / 盘符漂移 | 停止并卸载数据盘，把配置中的 `disk_dev` 改为不存在的 `/dev/sdz` 后 `linuxbox start`：按 UUID 找回到 `/dev/sdb`、自动挂载 `/mnt/lbx-sdb` 并启动成功，同时回写 `disk_dev=/dev/sdb` |
 | 卸载外置盘 | `linuxbox uninstall` 删除 `/mnt/lbx-sdb/linuxbox`、卸载并移除 `/mnt/lbx-sdb`，netns/veth/配置/页面全部清理 |
+
+#### 多发行版实测（v0.2.3，同一台 OpenWrt 24.10.8 x86_64 测试机）
+
+| 系统 | 安装方式 | 结果 |
+|---|---|---|
+| Ubuntu 26.04.1 LTS | 页面选择安装 / CLI | 下载 34.1 MB 校验通过，`apt-get update` + 安装 openssh-server/iproute2/curl 成功；`/etc/os-release` 为 `Ubuntu 26.04.1 LTS`，apt 3.2.0，rootfs 427 MB，SSH 登录正常，`info.family=apt` |
+| Debian 13 (trixie) | 页面选择安装 / CLI | LXC 目录解析最新时间戳 + `SHA256SUMS` 校验通过，下载 ~91 MB，解压 `rootfs.tar.xz` 成功，apt 3.0.4，rootfs 519 MB，SSH 登录正常，`info.family=apt` |
+| Debian 12 (bookworm) | CLI | 安装成功，rootfs 516 MB，SSH 正常 |
+| Fedora 45 | 页面选择安装 / CLI | OCI 镜像（Minimal 45-1.4）下载 55.2 MB 校验通过，解压取 rootfs 层成功；清华仓库 `dnf makecache` + `dnf install` 53 个包成功，rootfs 363 MB，`dnf install jq` 可用，SSH 登录正常，`info.family=dnf` |
+| Rocky Linux 10 | 页面选择安装 / CLI | OCI 镜像下载 42.9 MB 校验通过，自动识别 `microdnf` 并完成 `makecache` / 安装 26 个包，rootfs 159 MB，`microdnf install jq` 可用，SSH 登录正常，`info.family=dnf` |
+| 页面切换顺序 | Fedora 45 → Debian 13 → Rocky Linux 10 → Fedora 45 → Ubuntu 26.04.1 | 每次切换均成功，IP 保持 `192.168.101.200`，旧系统清理干净，页面卡片/版本卡/图标与浅色深色模式正常，卡片间距 16px、无渐变 |
+| 回归 | 卸载重装、密码同步、`info` / `catalog` / `disks` | 均正常；`catalog` 输出 5 个系统（Ubuntu / Debian / Alpine / Fedora / Rocky）及各自版本与大小 |
+
+> 排查记录：页面安装 Debian 13 时曾稳定出现 apt `Temporary failure resolving`，而同时间 `curl` / `getent` 正常、SSH 命令行安装正常。定位为从 LuCI(rpcd) 启动的安装器继承了 `umask 077`，udhcpc 回调写出的 `/etc/resolv.conf` 为 `600`，apt 的 `_apt` 沙箱用户无法读取；修复为 `resolv.conf` 显式 `chmod 644`，并在 `linuxbox` / `install.sh` 统一 `umask 022`，同时安装阶段失败自动重试。修复后页面安装 Debian 13 一次通过。
 
 > 说明：在 Hyper-V 测试环境中，需要为虚拟机接入 `OWRT-LAN` 的网卡开启 **MAC 地址欺骗**，否则 Hyper-V 交换机会丢弃子系统独立 MAC 的帧。物理 OpenWrt 设备无此限制。
 
@@ -195,11 +227,11 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 ## 系统要求
 
 - OpenWrt 24.x（opkg）或 25.x（apk）/ iStoreOS；需要 `br-lan` 网桥和 dnsmasq DHCP 服务器
-- 架构：`x86_64` / `aarch64` / `armv7`（Ubuntu + Alpine）、`armv6` / 32 位 `x86`（仅 Alpine）
+- 架构：`x86_64` / `aarch64`（Ubuntu / Debian / Alpine / Fedora / Rocky）、`armv7`（Ubuntu / Debian / Alpine）、`armv6` / 32 位 `x86`（仅 Alpine）
 - 内核：支持 network namespace 与 veth（`kmod-veth` 可由安装器自动安装）
-- 存储：数据目录默认 `/opt/linuxbox`（内置存储），也可在页面/CLI 选择已插入的外置硬盘；所选盘建议 ≥ 700MB 可用（Alpine 约 250MB、Ubuntu 约 600MB），需要的数据盘文件系统为 `ext4` / `f2fs` / `xfs` / `btrfs`
+- 存储：数据目录默认 `/opt/linuxbox`（内置存储），也可在页面/CLI 选择已插入的外置硬盘；所选盘建议 ≥ 700MB 可用（Alpine 约 250MB、Ubuntu / Debian 约 600MB、Fedora / Rocky 约 450MB），需要的数据盘文件系统为 `ext4` / `f2fs` / `xfs` / `btrfs`
 - 内存：建议 ≥ 1GB
-- 镜像源：Ubuntu（清华 / 官方）、Alpine（清华 / 阿里云 / 官方），自动回退
+- 镜像源：Ubuntu（清华 / 官方）、Debian（清华 / 北外 LXC）、Alpine（清华 / 阿里云 / 官方）、Fedora（清华）、Rocky（阿里云），自动回退
 
 ## 构建
 
@@ -258,8 +290,9 @@ dist/                                # 构建产物
 - 共享 OpenWrt 内核：不能在子系统内加载内核模块或换内核；`uname -r` 显示 OpenWrt 内核版本；UTS 主机名暂与宿主共享。
 - 仅自动启动 `sshd`；其他服务可通过 `linuxbox exec` 手动启动（后续可加 supervisor / rc 脚本机制）。
 - 仅 IPv4 DHCP 状态展示。
-- 尚未在 ARM 实体路由器上整机实测（镜像校验、架构映射与目录/逻辑已验证）。
-- 规划中：Debian / Arch 支持（页面已预留占位卡）、iStore 上架、opkg/apk 包构建、ARM 实体机实测。
+- 尚未在 ARM 实体路由器上整机实测（镜像校验、架构映射与目录/逻辑已验证）；v0.2.3 新增系统的 OpenWrt 25（apk）路径未单独复测（沿用 0.2.2 已验证的 apk 宿主逻辑与通用安装流程）。
+- 已支持 Ubuntu / Debian / Alpine / Fedora / Rocky；规划中：openSUSE / Arch / Void 等（页面保留“更多系统”占位卡，欢迎反馈）、iStore 上架、opkg/apk 包构建、ARM 实体机实测。
+- Fedora / Rocky 为容器最小镜像，默认不含 systemd 运行环境与部分常用工具；子系统内需要时可用 `dnf` / `microdnf` 自行安装（`ps`、`hostname`、`iputils`、`procps-ng` 已随安装器装入）。
 
 ## License
 
