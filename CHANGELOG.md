@@ -18,6 +18,7 @@ LuCI 可视化管理页面 + 多系统安装。
 - 修复 Alpine 软件源地址缺少 `v` 前缀导致镜像 404（apk 将 404 报为 `No such file or directory`）的问题；Alpine 源改用阿里云 HTTPS
 - 修复下载进度在文件尚未创建时的 `wc -c` 报错
 - LuCI 页面挂在 `admin/services/linuxbox`，解包安装后自动清理 LuCI 缓存并重载 rpcd
+- LuCI 页面配色统一为 Maofan 主题色板：强调色 `#18a3ba` 青色、主色 `#2c2f34` 深灰、橙/绿/红状态色，卡片与文字沿用 `--mf-*` 变量并适配主题深色模式
 
 ## v0.1.0 (2026-12-15)
 
