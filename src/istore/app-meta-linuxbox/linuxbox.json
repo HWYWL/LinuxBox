@@ -1,0 +1,22 @@
+{
+  "name": "linuxbox",
+  "title": "LinuxBox 子系统",
+  "title_en": "LinuxBox",
+  "entry": "/cgi-bin/luci/admin/services/linuxbox",
+  "author": "HWYWL",
+  "website": "https://github.com/HWYWL/openwrt-linuxbox",
+  "version": "0.2.8",
+  "release": 1,
+  "arch": [
+    "all"
+  ],
+  "description": "在 OpenWrt 上运行带独立 IP 的完整 Linux 子系统：支持 Ubuntu、Debian、Alpine、Fedora、Rocky Linux、openEuler、Anolis OS、openSUSE、Arch Linux 共 9 个发行版 21 个版本，网页选择硬盘安装与切换，独立 DHCP IP、端口隔离、SSH 登录。",
+  "description_en": "Run a full Linux subsystem with its own DHCP IP address on OpenWrt. Supports 9 distributions and 21 versions (Ubuntu, Debian, Alpine, Fedora, Rocky Linux, openEuler, Anolis OS, openSUSE, Arch Linux), web-based install/switch with disk selection, isolated network and SSH access.",
+  "tags": [
+    "tool",
+    "net"
+  ],
+  "depends": [
+    "luci-app-linuxbox"
+  ]
+}

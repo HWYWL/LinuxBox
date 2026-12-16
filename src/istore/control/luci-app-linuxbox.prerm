@@ -1,0 +1,5 @@
+#!/bin/sh
+[ -n "${IPKG_INSTROOT}" ] && exit 0
+[ -x /usr/sbin/linuxbox ] && /usr/sbin/linuxbox stop >/dev/null 2>&1 || true
+[ -x /etc/init.d/linuxbox ] && /etc/init.d/linuxbox disable >/dev/null 2>&1 || true
+exit 0

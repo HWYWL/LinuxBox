@@ -12,6 +12,11 @@
   - 页面从 Alpine 3.22.8 切换到 openEuler 26.09 端到端安装成功，无页面报错
   - 页面巡检：9 个系统卡片 + 21 个版本卡，openEuler 显示 24.03 / 22.03 / 26.09 / 25.09，浅色 / 深色、16px 间距、无渐变正常
   - aarch64 镜像仅校验官方 SHA256 与大小、确认结构同构，未在 ARM 实机安装
+- 新增 iStore 软件商店安装包（`dist/istore/`，版本仍为 0.2.8）：
+  - `build-istore.sh`：生成 iStore 规范的一组包——主包 `luci-app-linuxbox_0.2.8-1_all.ipk`（LuCI 页面、CLI、配置与维护脚本）与元数据包 `app-meta-linuxbox_0.2.8-1_all.ipk`（`/usr/lib/opkg/meta/linuxbox.json` 应用清单 + 256×256 应用图标），每个 ipk 为 gzip tar 外层封装 `debian-binary` / `control.tar.gz` / `data.tar.gz`；同时输出 `SHA256SUMS`
+  - `build-apk.sh`：借助 Alpine minirootfs 的 apk-tools 3.x（`apk mkpkg`）生成 OpenWrt 25.12+ 的 ADB 容器包 `luci-app-linuxbox-0.2.8-r1.apk` / `app-meta-linuxbox-0.2.8-r1.apk`（未签名），包含 `/lib/apk/packages/*.list` / `.conffiles` / `.conffiles_static` 与 OpenWrt 约定的 `post-install` / `post-upgrade` / `pre-deinstall` / `post-deinstall` 脚本，元数据 JSON 位于 `/lib/apk/meta/linuxbox.json`（与 apk 版 iStore 的 `META_DIR=/lib/apk` 一致）
+  - `linuxbox uninstall` 新增 apk 宿主识别（存在 `/lib/apk/packages/luci-app-linuxbox.list` 时调用 `apk del` 移除元数据包与主包），opkg 宿主行为不变；两种宿主下页面卸载均保持包数据库一致
+  - 实测：OpenWrt 24.10.8（opkg）纯 `opkg install` 两个 ipk 后 `linuxbox version` 为 0.2.8、`linuxbox uninstall` 清理干净无残留（此前已验证页面端到端安装 Alpine、meta JSON 内容正确、`linuxbox` 页面加载无报错）；生成的 apk 包在 Alpine 3.23 chroot 的 apk-tools 3.0.9 中用 `apk add --allow-untrusted` 安装、`apk info -R` 校验依赖、`apk del -r` 与 `linuxbox uninstall` 卸载均正常；apk 包未在 OpenWrt 25.12 实机（无可用设备）直接安装验证
 
 ## v0.2.7 (2026-12-16)
 

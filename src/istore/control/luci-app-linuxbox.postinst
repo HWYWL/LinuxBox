@@ -1,0 +1,11 @@
+#!/bin/sh
+[ -n "${IPKG_INSTROOT}" ] && exit 0
+chmod 755 /usr/sbin/linuxbox /etc/init.d/linuxbox /usr/libexec/linuxbox/*.sh /usr/libexec/linuxbox/udhcpc.script 2>/dev/null || true
+chmod 644 /etc/config/linuxbox /usr/libexec/linuxbox/config.default /usr/share/luci/menu.d/luci-app-linuxbox.json /usr/share/rpcd/acl.d/luci-app-linuxbox.json 2>/dev/null || true
+[ -f /etc/config/linuxbox ] || { [ -f /usr/libexec/linuxbox/config.default ] && cp /usr/libexec/linuxbox/config.default /etc/config/linuxbox; }
+[ -x /etc/init.d/linuxbox ] && /etc/init.d/linuxbox enable >/dev/null 2>&1 || true
+rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache /tmp/luci-theme-cache 2>/dev/null || true
+if [ -x /etc/init.d/rpcd ]; then
+	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+fi
+exit 0

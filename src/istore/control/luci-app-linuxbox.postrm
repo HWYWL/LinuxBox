@@ -1,0 +1,8 @@
+#!/bin/sh
+[ -n "${IPKG_INSTROOT}" ] && exit 0
+rm -rf /tmp/run/linuxbox /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
+rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true
+if [ -x /etc/init.d/rpcd ]; then
+	/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+fi
+exit 0

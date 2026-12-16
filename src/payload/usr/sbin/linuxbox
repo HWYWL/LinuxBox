@@ -737,20 +737,19 @@ cmd_uninstall() {
 	done
 	old_disk_mnt=$(cfg disk_mnt "")
 	old_disk_managed=$(cfg disk_managed 0)
+	pkg_managed=0
+	pkg_pm=""
+	if [ -f /usr/lib/opkg/info/luci-app-linuxbox.control ]; then
+		pkg_managed=1; pkg_pm="opkg"
+	elif [ -f /lib/apk/packages/luci-app-linuxbox.list ] && [ -s /etc/apk/arch ] && command -v apk >/dev/null 2>&1; then
+		pkg_managed=1; pkg_pm="apk"
+	fi
 
 	job_running && cmd_install_stop >/dev/null 2>&1 || true
 	cmd_stop >/dev/null 2>&1 || true
 
 	[ -x /etc/init.d/linuxbox ] && /etc/init.d/linuxbox disable >/dev/null 2>&1 || true
 	rm -f /etc/rc.d/S*linuxbox /etc/rc.d/K*linuxbox
-	rm -f /usr/sbin/linuxbox /etc/init.d/linuxbox /etc/config/linuxbox
-	rm -f /usr/share/luci/menu.d/luci-app-linuxbox.json
-	rm -f /usr/share/rpcd/acl.d/luci-app-linuxbox.json
-	rm -rf /www/luci-static/resources/view/linuxbox
-	rm -f /www/luci-static/resources/app-icons/linuxbox.svg
-	rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null
-	[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
-	rm -rf /usr/libexec/linuxbox "$STATE_DIR"
 
 	if [ "$keep" = 1 ]; then
 		info "已卸载 LinuxBox（保留数据目录 $DATA_DIR）"
@@ -763,7 +762,39 @@ cmd_uninstall() {
 			rmdir "$old_disk_mnt" 2>/dev/null || true
 		fi
 	fi
-	info "网络清理完成：netns=$NS、veth=$HOST_IF 均已删除，LuCI 页面已移除"
+
+	if [ "$pkg_managed" = 1 ]; then
+		# 通过 ipk/apk/iStore 安装：交给宿主包管理器移除软件包文件，保持包数据库一致
+		rm -f /etc/config/linuxbox
+		if [ "$pkg_pm" = "apk" ]; then
+			if [ -f /lib/apk/packages/app-meta-linuxbox.list ]; then
+				apk del app-meta-linuxbox >/dev/null 2>&1 || true
+			fi
+			apk del luci-app-linuxbox >/dev/null 2>&1 || true
+		else
+			if [ -f /usr/lib/opkg/info/app-meta-linuxbox.control ] && command -v opkg >/dev/null 2>&1; then
+				opkg remove app-meta-linuxbox >/dev/null 2>&1 || true
+			fi
+			if command -v opkg >/dev/null 2>&1; then
+				opkg remove luci-app-linuxbox >/dev/null 2>&1 || true
+			fi
+		fi
+		rm -rf "$STATE_DIR" /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null
+		rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true
+		[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
+		info "网络清理完成：netns=$NS、veth=$HOST_IF 均已删除，LuCI 页面与软件包已移除"
+		return 0
+	fi
+
+	rm -f /usr/sbin/linuxbox /etc/init.d/linuxbox /etc/config/linuxbox
+	rm -f /usr/share/luci/menu.d/luci-app-linuxbox.json
+	rm -f /usr/share/rpcd/acl.d/luci-app-linuxbox.json
+	rm -rf /www/luci-static/resources/view/linuxbox
+	rm -f /www/luci-static/resources/app-icons/linuxbox.svg
+	rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null
+	[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
+	rm -rf /usr/libexec/linuxbox "$STATE_DIR"
+	info "网络清理完成：netns=$NS、veth=$HOST_IF 均已删除，LuCI 页面与文件已移除"
 }
 
 usage() {

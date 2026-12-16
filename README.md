@@ -130,6 +130,35 @@ linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 
 LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/services/linuxbox`）。安装/升级后首次访问需重新登录 LuCI 以刷新菜单与 ACL。
 
+## iStore 软件商店安装包
+
+除 `.run` 自解压包外，仓库同时提供 iStore 应用包（`dist/istore/`）：
+
+| 文件 | 适用宿主 | 安装方式 |
+|---|---|---|
+| `luci-app-linuxbox_0.2.8-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.2.8-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
+| `luci-app-linuxbox_0.2.8-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.2.8-r1.apk` | 同上 | 元数据包 |
+
+`SHA256SUMS` 包含以上 4 个文件的校验值。
+
+**iStore 本地手动安装**（iStore → 手动安装 / 上传安装包，一次一个文件，按顺序上传）：
+
+1. 先上传主包 `luci-app-linuxbox_...ipk`（apk 宿主为 `...apk`），由 iStore 调用 `opkg install` / `apk add --allow-untrusted` 安装；
+2. 再上传元数据包 `app-meta-linuxbox_...ipk`（或 `.apk`），安装后 LinuxBox 会出现在 iStore 的已安装应用列表中，支持从 iStore 一键卸载（会连同主包与数据目录一起清理）；
+3. 也可以直接上传 `.run` 自解压包（iStore 会执行它），但不会生成 iStore 应用卡片，卸载请用页面按钮或 `linuxbox uninstall`。
+
+> 说明：
+> - 主包仅依赖 `luci-base`（OpenWrt 25 下 `apk` 将 `luci-base` 视为已安装的虚拟/世界包），其余运行依赖（`ip-full`、`kmod-veth`、`curl`、`xz-utils` 等）仍由安装器在首次安装子系统时自动补齐。
+> - `.apk` 为未签名包，适用于 iStore 手动安装（iStore 使用 `apk add --allow-untrusted`）或手动 `apk add --allow-untrusted`；正式上架需由 iStore 仓库统一签名。
+> - `.run`、`.ipk`、`.apk` 三种安装方式在页面上卸载时都会识别宿主包管理器（`opkg` / `apk`）并调用对应命令移除软件包，保持包数据库一致；iStore 卸载则由 `app-meta-linuxbox` 的依赖列表驱动。
+
+**上架到 iStore 官方商店**（需向两个仓库提交 PR，可复用本仓库文件）：
+
+- `istoreos/istore-repo`：提交 `luci-app-linuxbox` 的包配方（opkg 用本仓库 `build-istore.sh` 的打包逻辑，apk 用 `build-apk.sh`）；
+- `linkease/openwrt-app-meta`：在 `applications/app-meta-linuxbox/` 放入 `Makefile` 与 `logo.png`（本仓库已提供，见 `src/istore/app-meta-linuxbox/`，`Makefile` 需按平台 `include ../../meta.mk` 调整相对路径与 `PKG_VERSION`）。应用清单内容见 `src/istore/app-meta-linuxbox/linuxbox.json`。
+
 ## 工作原理
 
 ```
@@ -328,9 +357,17 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 ```sh
 sh build.sh
 # 产物：dist/linuxbox-<VER>.run 与对应 .sha256
+
+sh build-istore.sh
+# 产物（opkg / iStoreOS）：dist/istore/luci-app-linuxbox_<VER>-1_all.ipk、app-meta-linuxbox_<VER>-1_all.ipk
+
+sh build-apk.sh
+# 产物（OpenWrt 25.12+ apk）：dist/istore/luci-app-linuxbox_<VER>-r1.apk、app-meta-linuxbox_<VER>-r1.apk
+# 需在 Linux（WSL 也可）以 root 运行，脚本自带 Alpine minirootfs 提供 apk-tools 3.x 的 apk mkpkg；
+# 若本机已有 apk 3.x 可设 APK_ROOT 跳过下载。生成的是未签名包（iStore 手动安装 / apk add --allow-untrusted 可用）。
 ```
 
-版本号在 `src/header.sh` 的 `VER=`，构建时自动同步到组件的 `VERSION=`。
+版本号在 `src/header.sh` 的 `VER=`，构建时自动同步到组件的 `VERSION=` 与 iStore 元数据版本号；每次构建会刷新 `dist/istore/SHA256SUMS`（同时包含 ipk 与 apk）。
 
 ## 项目结构
 
@@ -350,8 +387,15 @@ src/
     usr/share/rpcd/acl.d/luci-app-linuxbox.json      # ACL 授权
     www/luci-static/resources/view/linuxbox/main.js  # LuCI 页面
     www/luci-static/resources/app-icons/linuxbox.svg # 图标
-build.sh
+  istore/
+    app-meta-linuxbox/               # iStore 元数据包内容：linuxbox.json、logo.png、Makefile（上架 openwrt-app-meta 用）
+    control/                         # ipk 包维护脚本（postinst / prerm / postrm）
+build.sh                             # 构建 .run 自解压包
+build-istore.sh                      # 构建 ipk 包（主包 + 元数据包）并刷新 SHA256SUMS
+build-apk.sh                         # 构建 apk 包（OpenWrt 25.12+，未签名）
 dist/                                # 构建产物
+  linuxbox-<VER>.run / .sha256
+  istore/                            # iStore 安装包（ipk ×2、apk ×2、SHA256SUMS）
 ```
 
 ## 配置项（`/etc/config/linuxbox`）
@@ -381,7 +425,7 @@ dist/                                # 构建产物
 - 仅自动启动 `sshd`；其他服务可通过 `linuxbox exec` 手动启动（后续可加 supervisor / rc 脚本机制）。
 - 仅 IPv4 DHCP 状态展示。
 - 尚未在 ARM 实体路由器上整机实测（镜像校验、架构映射与目录/逻辑已验证）；v0.2.3 - v0.2.8 新增系统的 OpenWrt 25（apk）路径未单独复测（沿用 0.2.2 已验证的 apk 宿主逻辑与通用安装流程）；openEuler / Anolis / Rocky 的 ARM64 镜像仅校验了 SHA256（Rocky 来自官方 CHECKSUM，Anolis 8.10 ARM64 实算，openEuler 26.09 aarch64 来自官方 sha256sum）与文件结构，openSUSE arm64 与 Arch Linux ARM（arm64）仅核对目录结构、`os-release` 与仓库可用性，均未在 ARM 实机安装。
-- 已支持 Ubuntu / Debian / Alpine / Fedora / Rocky / openEuler / Anolis OS / openSUSE / Arch Linux（9 个系统、21 个版本，页面 3×3 卡片）；后续可选：Void / Gentoo / NixOS、iStore 上架、opkg/apk 包构建、ARM 实体机实测。
+- 已支持 Ubuntu / Debian / Alpine / Fedora / Rocky / openEuler / Anolis OS / openSUSE / Arch Linux（9 个系统、21 个版本，页面 3×3 卡片）；后续可选：Void / Gentoo / NixOS、向 iStore 官方商店提交上架 PR、ARM 实体机实测（ipk / apk 安装包已提供本地构建与安装）。
 - Fedora / Rocky / openEuler / Anolis 为容器基础镜像，默认不含 systemd 运行环境与部分常用工具；子系统内需要时可用 `dnf` / `microdnf` 自行安装（`ps`、`hostname`、`iputils`、`procps-ng` 已随安装器装入）。
 - Anolis OS 镜像为完整基础 rootfs，下载体积较大（8.10 约 211 MB / ARM64 约 237 MB；23.5 约 317 MB / ARM64 约 407 MB），建议在带宽充足时安装；页面与 CLI 会按“下载体积”显示大小。
 - Fedora 官方采用约 13 个月滚动支持，不提供 LTS 版本，因此 Fedora 仅提供 45；需要长期支持时可选 Rocky Linux、openEuler、openSUSE Leap 或 Debian / Ubuntu LTS。
