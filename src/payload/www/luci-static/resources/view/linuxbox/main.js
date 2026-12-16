@@ -6,6 +6,7 @@
 
 var SVGNS = 'http://www.w3.org/2000/svg';
 var RING_C = 301.59;
+var SRC_URL = 'https://github.com/HWYWL/LinuxBox';
 
 function fmtKB(kb) {
 	kb = Number(kb) || 0;
@@ -254,7 +255,10 @@ return view.extend({
 						E('div', { 'class': 'lbx-brand-sub' }, 'OpenWrt 上的完整 Linux 子系统')
 					])
 				]),
-				E('div', { 'class': 'lbx-hero-badges' }, [ el.badgeState, el.badgeOs ])
+				E('div', { 'class': 'lbx-hero-badges' }, [
+					el.badgeState, el.badgeOs,
+					E('a', { 'class': 'lbx-badge lbx-badge-src', href: SRC_URL, target: '_blank', rel: 'noopener noreferrer', title: SRC_URL }, '开源地址 ↗')
+				])
 			]),
 			el.heroInstalled,
 			el.heroEmpty,
@@ -476,7 +480,10 @@ return view.extend({
 			E('div', { 'class': 'lbx-bottom-grid' }, [ pwCard, ctlCard ]),
 			E('div', { 'class': 'lbx-foot' }, [
 				E('span', {}, 'LinuxBox v' + (info.version || '') + ((info.arch_label || (info.host && info.host.arch_label)) ? ' · ' + (info.arch_label || info.host.arch_label) : '') + ' · 数据目录 ' + ((info.host && info.host.data_dir) || '/opt/linuxbox')),
-				E('span', {}, '独立 netns + veth，端口与 OpenWrt 完全隔离')
+				E('span', {}, [
+					'独立 netns + veth，端口与 OpenWrt 完全隔离 · ',
+					E('a', { 'class': 'lbx-src-link', href: SRC_URL, target: '_blank', rel: 'noopener noreferrer' }, '开源地址')
+				])
 			]),
 			el.toast,
 			el.modal
@@ -1466,6 +1473,10 @@ return view.extend({
 #lbx-root .lbx-badge.lbx-warnbadge { background: var(--lbx-warn-bg); border-color: rgba(180, 116, 0, .28); color: var(--lbx-warn); }
 #lbx-root .lbx-badge.lbx-off { background: var(--lbx-subtle); border-color: var(--lbx-border); color: var(--lbx-muted); }
 #lbx-root .lbx-badge-plain { font-weight: 600; color: var(--lbx-muted); }
+#lbx-root .lbx-badge-src { text-decoration: none; color: var(--lbx-accent); border-color: rgba(24, 163, 186, .35); cursor: pointer; transition: background .18s, border-color .18s; }
+#lbx-root .lbx-badge-src:hover { background: rgba(24, 163, 186, .12); border-color: rgba(24, 163, 186, .55); }
+#lbx-root .lbx-src-link { color: var(--lbx-accent); text-decoration: none; font-weight: 600; }
+#lbx-root .lbx-src-link:hover { text-decoration: underline; }
 @keyframes lbxPulseSoft { 0%,100% { box-shadow: 0 0 0 0 rgba(82,220,139,.0); } 50% { box-shadow: 0 0 0 5px rgba(82,220,139,.08); } }
 
 #lbx-root .lbx-hero-installed { padding-top: 20px; }
@@ -1740,6 +1751,9 @@ html[data-darkmode="true"] #lbx-root .lbx-badge.lbx-ok { background: rgba(82, 22
 html[data-darkmode="true"] #lbx-root .lbx-badge.lbx-warnbadge { background: rgba(245, 205, 100, .16); border-color: rgba(245, 205, 100, .45); color: #f5d98a; }
 html[data-darkmode="true"] #lbx-root .lbx-badge.lbx-off { background: rgba(152, 162, 179, .16); border-color: rgba(152, 162, 179, .4); color: #c5ced4; }
 html[data-darkmode="true"] #lbx-root .lbx-badge-plain { color: #d6edf2; }
+html[data-darkmode="true"] #lbx-root .lbx-badge-src { color: #7fe0f0; border-color: rgba(127, 224, 240, .4); }
+html[data-darkmode="true"] #lbx-root .lbx-badge-src:hover { background: rgba(127, 224, 240, .14); }
+html[data-darkmode="true"] #lbx-root .lbx-src-link { color: #7fe0f0; }
 html[data-darkmode="true"] #lbx-root .lbx-hero-ip-label { color: rgba(212, 242, 247, .82); }
 html[data-darkmode="true"] #lbx-root .lbx-pulse-dot { background: #52dc8b; }
 html[data-darkmode="true"] #lbx-root .lbx-ip { color: #ffffff; }

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.12 (2026-12-16)
+
+- LuCI 页面新增「开源地址 ↗」入口（顶部状态徽章区与页脚各一处），点击新窗口打开项目仓库 `https://github.com/HWYWL/LinuxBox`，浅色/深色主题均已适配
+- iStore 应用清单的 `website` 字段指向 `https://github.com/HWYWL/LinuxBox`（iStore 卡片「官网」按钮跳转开源仓库）；ipk / apk / .run 安装包同步重建
+- 发布 GitHub Releases：附带 `linuxbox-<ver>.run`、校验和与全部 iStore 安装包（ipk / apk 压缩包）
+
 ## v0.2.11 (2026-12-16)
 
 修复 `.run` 安装后在 iStore 卡片点击「卸载」失败的问题（`is-opkg remove` 报 `No such package`）：
