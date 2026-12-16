@@ -8,7 +8,7 @@
 #   Alpine 3.22.8 / 3.20.9              (minirootfs, apk)       x86_64 / aarch64 / armv7 / armhf / x86
 #   Fedora 45                           (Container Minimal, dnf) x86_64 / aarch64
 #   Rocky Linux 10 / 9 / 8              (Container Minimal/Base, dnf) x86_64 / aarch64
-#   openEuler 24.03 LTS SP4 / 22.03 LTS SP4 / 25.09 (docker_img, dnf) x86_64 / aarch64
+#   openEuler 24.03 LTS SP4 / 22.03 LTS SP4 / 26.09 / 25.09 (docker_img, dnf) x86_64 / aarch64
 #   Anolis OS 23.5 (rootfs tar) / 8.10 (docker save) (dnf)  amd64 / arm64 / x86_64 / aarch64
 #   openSUSE Leap 16.0 / 16.1 / Tumbleweed (LXC rootfs, zypper)  amd64 / arm64
 #   Arch Linux rolling                  (LXC rootfs, pacman)      amd64 / arm64
@@ -40,7 +40,7 @@ img_lookup() {
 	lbx_arch || return 1
 	IMG_OS="$_os"; IMG_VER="$_ver"; IMG_FAMILY=""; IMG_BRANCH=""
 	IMG_LABEL=""; IMG_PRETTY=""; IMG_FILE=""; IMG_MIRRORS=""
-	IMG_SHA=""; IMG_SIZE=0; IMG_INSTALLED_MB=0
+	IMG_SHA=""; IMG_SIZE=0; IMG_INSTALLED_MB=0; IMG_REPO="https://mirrors.aliyun.com/openeuler"
 	IMG_FMT="tar.gz"; IMG_LXC=0
 	case "${_os}:${_ver}" in
 		ubuntu:*)
@@ -189,7 +189,7 @@ img_lookup() {
 				*) return 1 ;;
 			esac
 			;;
-		openeuler:24.03|openeuler:22.03|openeuler:25.09)
+		openeuler:24.03|openeuler:22.03|openeuler:26.09|openeuler:25.09)
 			[ "$LBX_BIG_ARCH" = 1 ] || return 1
 			IMG_FAMILY="openeuler"; IMG_FMT="docker"
 			IMG_FILE="openEuler-docker.$LBX_TAG.tar.xz"
@@ -212,8 +212,18 @@ img_lookup() {
 						*) return 1 ;;
 					esac
 					;;
+				26.09)
+					IMG_BRANCH="openEuler-26.09"; IMG_LABEL="26.09 创新版"; IMG_PRETTY="openEuler 26.09"
+					IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/openeuler/$IMG_BRANCH/docker_img/$LBX_TAG https://repo.huaweicloud.com/openeuler/$IMG_BRANCH/docker_img/$LBX_TAG https://mirrors.nju.edu.cn/openeuler/$IMG_BRANCH/docker_img/$LBX_TAG"
+					IMG_REPO="https://mirrors.tuna.tsinghua.edu.cn/openeuler"
+					case "$LBX_TAG" in
+						x86_64) IMG_SHA="875c691f749c2a7d6f08b0b90285196212bd8fe0694a7f0f401249945ee7d0ea"; IMG_SIZE=48326032 ;;
+						aarch64) IMG_SHA="818f51218e547f88e884b1cd4a6a90a378c427e15f202655470a6230928852c6"; IMG_SIZE=45310480 ;;
+						*) return 1 ;;
+					esac
+					;;
 				25.09)
-					IMG_BRANCH="openEuler-25.09"; IMG_LABEL="25.09 最新版"; IMG_PRETTY="openEuler 25.09"
+					IMG_BRANCH="openEuler-25.09"; IMG_LABEL="25.09 创新版"; IMG_PRETTY="openEuler 25.09"
 					IMG_MIRRORS="https://mirrors.aliyun.com/openeuler/$IMG_BRANCH/docker_img/$LBX_TAG https://mirrors.tuna.tsinghua.edu.cn/openeuler/$IMG_BRANCH/docker_img/$LBX_TAG"
 					case "$LBX_TAG" in
 						x86_64) IMG_SHA="859de95b79f6d59a2652623066923d4d9d08d49714251f0480372b190e24bbe5"; IMG_SIZE=50273544 ;;
@@ -508,7 +518,8 @@ EOF
 	_cur_vers=""
 	if img_lookup openeuler 24.03; then _ver_add "$(_ver_json "24.03" "24.03 LTS SP4" "LTS-SP4" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true true "国产 · 长期支持")"; fi
 	if img_lookup openeuler 22.03; then _ver_add "$(_ver_json "22.03" "22.03 LTS SP4" "LTS-SP4" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true false "经典 LTS · 国产")"; fi
-	if img_lookup openeuler 25.09; then _ver_add "$(_ver_json "25.09" "25.09 最新版" "25.09" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false false "国产 · 创新版")"; fi
+	if img_lookup openeuler 26.09; then _ver_add "$(_ver_json "26.09" "26.09 创新版" "26.09" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false false "国产 · 创新版")"; fi
+	if img_lookup openeuler 25.09; then _ver_add "$(_ver_json "25.09" "25.09 创新版" "25.09" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false false "国产 · 创新版")"; fi
 	if [ -n "$_cur_vers" ]; then
 		_j=$(cat <<EOF
     {

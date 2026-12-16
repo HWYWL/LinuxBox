@@ -9,7 +9,7 @@
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.2.7
+VERSION=0.2.8
 # 从 LuCI(rpcd) 启动时可能继承 umask 077，统一为 022，避免 rootfs 内文件（resolv.conf 等）只有 root 可读
 umask 022
 PKG_DIR=/usr/libexec/linuxbox
@@ -666,7 +666,9 @@ EOF
 			fi
 			;;
 		openeuler)
-			# 官方镜像仓库指向 repo.openeuler.org 且带 metalink，改写为阿里云镜像（gpgkey 用镜像内自带 key）
+			# 官方镜像仓库指向 repo.openeuler.org 且带 metalink，改写为国内镜像（gpgkey 用镜像内自带 key）
+			# 仓库根由 catalog.sh 的 IMG_REPO 指定（24.03/22.03/25.09 为阿里云；26.09 阿里云尚未同步，为清华）
+			_oebase="${IMG_REPO:-https://mirrors.aliyun.com/openeuler}"
 			mkdir -p "$ROOTFS/etc/yum.repos.d"
 			rm -f "$ROOTFS"/etc/yum.repos.d/*.repo
 			_gpg="gpgcheck=0"
@@ -677,13 +679,13 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-openEuler"
 			cat > "$ROOTFS/etc/yum.repos.d/linuxbox-openeuler.repo" <<EOF
 [os]
 name=openEuler ${IMG_VER} - OS
-baseurl=https://mirrors.aliyun.com/openeuler/${IMG_BRANCH}/OS/\$basearch/
+baseurl=${_oebase}/${IMG_BRANCH}/OS/\$basearch/
 enabled=1
 $_gpg
 
 [everything]
 name=openEuler ${IMG_VER} - Everything
-baseurl=https://mirrors.aliyun.com/openeuler/${IMG_BRANCH}/everything/\$basearch/
+baseurl=${_oebase}/${IMG_BRANCH}/everything/\$basearch/
 enabled=1
 $_gpg
 EOF
