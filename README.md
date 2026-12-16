@@ -5,6 +5,8 @@
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
 > 安装包：`dist/linuxbox-0.2.12.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+>
+> 开源地址：<https://github.com/HWYWL/LinuxBox> · 下载发布页：<https://github.com/HWYWL/LinuxBox/releases>
 
 ## 支持的宿主环境
 
