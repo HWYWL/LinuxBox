@@ -7,6 +7,9 @@
 var SVGNS = 'http://www.w3.org/2000/svg';
 var RING_C = 301.59;
 var SRC_URL = 'https://github.com/HWYWL/LinuxBox';
+var DRAFT_KEY = 'lbx:draft:v1';
+var SNAP_KEY = 'lbx:snap:v1';
+var OS_LIMIT = 6;
 
 function fmtKB(kb) {
 	kb = Number(kb) || 0;
@@ -30,17 +33,47 @@ function escHtml(s) {
 	return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+function setText(node, txt) {
+	if (node && node.textContent !== txt) node.textContent = txt;
+}
+
+function setHTML(node, html) {
+	if (node && node.__lbxHtml !== html) { node.__lbxHtml = html; node.innerHTML = html; }
+}
+
+function setWidth(node, pct) {
+	if (!node) return;
+	var w = clampNum(pct, 0, 100).toFixed(1) + '%';
+	if (node.__lbxW !== w) { node.__lbxW = w; node.style.width = w; }
+}
+
+function prefersReduced() {
+	try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
+}
+
+function withTimeout(p, ms) {
+	return new Promise(function(resolve, reject) {
+		var done = false;
+		var t = setTimeout(function() { if (!done) { done = true; reject(new Error('timeout')); } }, ms);
+		Promise.resolve(p).then(function(v) {
+			if (!done) { done = true; clearTimeout(t); resolve(v); }
+		}, function(e) {
+			if (!done) { done = true; clearTimeout(t); reject(e); }
+		});
+	});
+}
+
 function osLogoSVG(id, size) {
 	var s = size || 54;
 	if (id === 'debian') {
-		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo" aria-hidden="true">' +
 			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#A80030"/>' +
 			'<circle cx="32" cy="32" r="19" fill="none" stroke="#ffffff" stroke-width="4.6" stroke-linecap="round" stroke-dasharray="94 28" transform="rotate(-42 32 32)"/>' +
 			'<circle cx="45" cy="21" r="4" fill="#ffffff"/>' +
 			'<circle cx="25" cy="45" r="2.6" fill="#D70A53"/></svg>';
 	}
 	if (id === 'fedora') {
-		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo" aria-hidden="true">' +
 			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#294172"/>' +
 			'<path d="M41 15c-7-2-13 2-13 9v17c0 4-3 6-7 6" fill="none" stroke="#ffffff" stroke-width="5.4" stroke-linecap="round"/>' +
 			'<path d="M26 31h15" fill="none" stroke="#ffffff" stroke-width="5.4" stroke-linecap="round"/>' +
@@ -48,14 +81,14 @@ function osLogoSVG(id, size) {
 			'<circle cx="24" cy="48" r="3.4" fill="#3C6EB4"/></svg>';
 	}
 	if (id === 'rocky') {
-		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo" aria-hidden="true">' +
 			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#10B981"/>' +
 			'<path d="M8 49 L22 23 L32 39 L40 28 L56 49 Z" fill="#ffffff"/>' +
 			'<path d="M22 23 L27 33 L23 34 L19 30 Z" fill="#D1FAE5"/>' +
 			'<path d="M40 28 L45 36 L41 35 L37 37 Z" fill="#D1FAE5"/></svg>';
 	}
 	if (id === 'openeuler') {
-		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo" aria-hidden="true">' +
 			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#0047AB"/>' +
 			'<path d="M32 10 L50 21 V42 L32 52 L14 42 V21 Z" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linejoin="round"/>' +
 			'<path d="M25 25 L31 33 L38 23 M31 33 L42 36 M31 33 L24 40" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>' +
@@ -66,7 +99,7 @@ function osLogoSVG(id, size) {
 			'<circle cx="24" cy="40" r="2.8" fill="#2E7CF6"/></svg>';
 	}
 	if (id === 'anolis') {
-		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo" aria-hidden="true">' +
 			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#7CC142"/>' +
 			'<circle cx="32" cy="32" r="21" fill="#ffffff"/>' +
 			'<path d="M19 38c4-10 12-15 21-14 5 .6 8 3 8 6 0 2-2 3.4-4.4 3.4 2.2 1.2 3.2 3.2 2.2 5.2-2 3.4-7.4 4.6-12.4 4.6-5.6 0-11.2-1.2-14.4-5.2z" fill="#7CC142"/>' +
@@ -74,7 +107,7 @@ function osLogoSVG(id, size) {
 			'<path d="M23 41c4 3 10 4 16 3" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/></svg>';
 	}
 	if (id === 'opensuse') {
-		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo" aria-hidden="true">' +
 			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#73BA25"/>' +
 			'<ellipse cx="28" cy="32" rx="16" ry="11" fill="#ffffff"/>' +
 			'<circle cx="42" cy="23.5" r="9" fill="#ffffff"/>' +
@@ -82,20 +115,20 @@ function osLogoSVG(id, size) {
 			'<path d="M13 35c-4 4-5 9-1 13 4 4 11 2 12-3 1-3-1-6-4-6" fill="none" stroke="#ffffff" stroke-width="4.2" stroke-linecap="round"/></svg>';
 	}
 	if (id === 'arch') {
-		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo" aria-hidden="true">' +
 			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#1793D1"/>' +
 			'<path d="M32 9 L55 54 H43.6 L39.3 44.5 H24.7 L20.4 54 H9 Z" fill="#ffffff"/>' +
 			'<path d="M32 25.5 L27.4 36 H36.6 Z" fill="#1793D1"/></svg>';
 	}
 	if (id === 'alpine') {
-		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo" aria-hidden="true">' +
 			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#0D597F"/>' +
 			'<path d="M8 50 L25 18 L37 38 L44 27 L57 50 Z" fill="#ffffff"/>' +
 			'<path d="M25 18 L31 29 L26 30 L22 27 Z" fill="#BFEFFF"/>' +
 			'<path d="M44 27 L48 34 L44 33 L41 35 Z" fill="#BFEFFF"/></svg>';
 	}
 	/* ubuntu */
-	return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+	return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo" aria-hidden="true">' +
 		'<circle cx="32" cy="32" r="30" fill="#E95420"/>' +
 		'<circle cx="32" cy="32" r="15.5" fill="none" stroke="#ffffff" stroke-width="4.2" opacity="0.96"/>' +
 		'<circle cx="46.5" cy="14.5" r="5.4" fill="#ffffff"/>' +
@@ -109,7 +142,7 @@ function osLogoSVG(id, size) {
 
 function brandLogoSVG(size) {
 	var s = size || 46;
-	return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-brand-svg">' +
+	return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-brand-svg" aria-hidden="true">' +
 		'<rect x="3" y="3" width="58" height="58" rx="17" fill="#18A3BA"/>' +
 		'<rect x="3" y="3" width="58" height="58" rx="17" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="1.5"/>' +
 		'<path d="M17 22 L27 32 L17 42" fill="none" stroke="#ffffff" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>' +
@@ -123,14 +156,47 @@ function iconSVG(name) {
 		cpu: '<path d="M4 15l4-6 3.5 4L15 6l5 9"/><path d="M3 19h18"/>',
 		box: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/>'
 	}[name] || '';
-	return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>';
+	return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
 }
 
-function ringSVG(id, c1, c2) {
+function ringSVG(id, c1) {
 	return '<svg class="lbx-ring" viewBox="0 0 120 120" aria-hidden="true">' +
 		'<circle class="lbx-ring-bg" cx="60" cy="60" r="48"/>' +
 		'<circle class="lbx-ring-fg" id="lbx-ring-' + id + '" cx="60" cy="60" r="48" stroke="' + c1 + '" transform="rotate(-90 60 60)"/>' +
 		'</svg>';
+}
+
+function eyeSVG(open) {
+	if (open) {
+		return '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+			'<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3.2"/></svg>';
+	}
+	return '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+		'<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3.2"/><path d="M4 4l16 16"/></svg>';
+}
+
+function copySVG() {
+	return '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+		'<rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M5 15h-.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></svg>';
+}
+
+function closeSVG() {
+	return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+}
+
+function noteIconSVG(warn) {
+	if (warn) {
+		return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+			'<path d="M12 3.5L22 20H2z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.2" r=".6" fill="currentColor"/></svg>';
+	}
+	return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+		'<circle cx="12" cy="12" r="9.2"/><path d="M12 11v5.5"/><circle cx="12" cy="7.6" r=".7" fill="currentColor"/></svg>';
+}
+
+function waveSVG(size) {
+	var s = size || 42;
+	return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+		'<path d="M14 44c4-8 4-14 0-20M26 48c6-9 6-17 0-27M38 48c6-9 6-17 0-27M50 44c4-8 4-14 0-20"/></svg>';
 }
 
 return view.extend({
@@ -158,6 +224,18 @@ return view.extend({
 	},
 
 	load: function() {
+		/* 同标签页刷新时优先用最近 15 秒的快照立即渲染，随后立刻拉取实时状态 */
+		var cached = null;
+		try {
+			cached = JSON.parse(sessionStorage.getItem(SNAP_KEY) || 'null');
+			if (cached && cached.info && cached.info.ok && cached.catalog && cached.catalog.ok &&
+				typeof cached.t === 'number' && (Date.now() - cached.t) < 15000) {
+				this._fromCache = true;
+				this._cacheAt = cached.t;
+				return Promise.resolve([cached.catalog, cached.info]);
+			}
+		} catch (e) { /* ignore */ }
+		this._fromCache = false;
 		return Promise.all([
 			this.execJSON(['catalog']),
 			this.execJSON(['info'])
@@ -168,16 +246,21 @@ return view.extend({
 		var cat = data[0] || {}, info = data[1] || {};
 		if (!cat.ok || !info.ok) {
 			var msg = (info.error || cat.error || '无法读取 LinuxBox 状态');
-			var root0 = E('div', { 'class': 'lbx-root', id: 'lbx-root' }, [
+			var rootErr = E('div', { 'class': 'lbx-root', id: 'lbx-root' }, [
 				E('style', {}, this.css()),
 				E('div', { 'class': 'lbx-card', style: 'padding:28px' }, [
 					E('div', { 'class': 'lbx-h2' }, 'LinuxBox 状态读取失败'),
 					E('div', { 'class': 'lbx-muted', style: 'margin-top:8px' }, String(msg)),
 					E('div', { 'class': 'lbx-muted', style: 'margin-top:8px' },
-						'请确认已通过安装包安装 LinuxBox（linuxbox info 是否可用），或查看 /tmp/run/linuxbox/job.log。')
+						'请确认已通过安装包安装 LinuxBox（linuxbox info 是否可用），或查看 /tmp/run/linuxbox/job.log。'),
+					E('div', { style: 'margin-top:14px' }, [
+						E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button', id: 'lbx-reload' }, '重新加载页面')
+					])
 				])
 			]);
-			return root0;
+			var rb0 = rootErr.querySelector('#lbx-reload');
+			if (rb0) rb0.addEventListener('click', function() { location.reload(); });
+			return rootErr;
 		}
 
 		this.state = {
@@ -190,25 +273,58 @@ return view.extend({
 			cpuNow: null,
 			jobPrevRunning: false,
 			jobLogText: '',
+			jobLogStick: true,
+			focusJobOnShow: false,
 			uiKey: '',
 			modal: null,
 			toastTimer: null,
-			pollCount: 0
+			pollCount: 0,
+			busy: null,
+			busyToken: 0,
+			refreshSeq: 0,
+			appliedSeq: 0,
+			inflight: null,
+			refreshing: false,
+			failCount: 0,
+			lastOkAt: (this._fromCache && this._cacheAt) ? this._cacheAt : Date.now(),
+			staleShown: false,
+			ageTimer: null,
+			osExpanded: false,
+			draftActive: false,
+			lastSnapAt: 0,
+			lastAnnounce: '',
+			lastAnnounceAt: 0,
+			lastFocus: null
 		};
+		var st = this.state;
 
 		/* 默认选中：已安装系统（若目录内有），否则目录默认 */
 		var installed = info.installed;
 		var isys = installed ? this.findSystem(info.os.id) : null;
 		var iver = isys ? this.findVersion(isys, info.os.ver) : null;
 		if (isys && iver) {
-			this.state.sel.os = info.os.id;
-			this.state.sel.ver = info.os.ver;
+			st.sel.os = info.os.id;
+			st.sel.ver = info.os.ver;
 		} else if (isys) {
-			this.state.sel.os = info.os.id;
-			this.state.sel.ver = this.defVer(isys).ver;
+			st.sel.os = info.os.id;
+			st.sel.ver = this.defVer(isys).ver;
 		} else {
-			this.state.sel.os = cat.default.os;
-			this.state.sel.ver = cat.default.ver;
+			st.sel.os = cat.default.os;
+			st.sel.ver = cat.default.ver;
+		}
+
+		/* 恢复未提交的草稿选择（同标签页刷新后保留） */
+		var draft = this._draftRead();
+		if (draft && draft.os) {
+			var ds = this.findSystem(draft.os);
+			if (ds) {
+				var dv = this.findVersion(ds, draft.ver) || this.defVer(ds);
+				st.sel.os = ds.id;
+				st.sel.ver = dv.ver;
+				if (draft.diskDir) st.sel.diskDir = draft.diskDir;
+				if (draft.disk) st.sel.disk = draft.disk;
+				st.draftActive = true;
+			}
 		}
 
 		var self = this;
@@ -220,13 +336,14 @@ return view.extend({
 		el.badgeOs = E('span', { 'class': 'lbx-badge lbx-badge-plain', id: 'lbx-badge-os' }, '');
 		el.heroIp = E('div', { 'class': 'lbx-ip' }, '—');
 		el.heroSub = E('div', { 'class': 'lbx-ip-sub' }, '');
-		el.copySsh = E('button', { 'class': 'lbx-copy', type: 'button', id: 'lbx-copy-ssh' }, [
-			E('span', { 'class': 'lbx-copy-ico' }, ''),
-			E('span', { id: 'lbx-copy-ssh-txt' }, '复制 SSH 命令')
+		el.copyIco = E('span', { 'class': 'lbx-copy-ico', 'aria-hidden': 'true' });
+		el.copyTxt = E('span', { id: 'lbx-copy-ssh-txt' }, '复制 SSH 命令');
+		el.copySsh = E('button', { 'class': 'lbx-copy', type: 'button', id: 'lbx-copy-ssh', 'aria-label': '复制 SSH 登录命令' }, [
+			el.copyIco, el.copyTxt
 		]);
 		el.heroInstalled = E('div', { 'class': 'lbx-hero-installed' }, [
 			E('div', { 'class': 'lbx-hero-ip-label' }, [
-				E('span', { 'class': 'lbx-pulse-dot' }),
+				E('span', { 'class': 'lbx-pulse-dot', 'aria-hidden': 'true' }),
 				' 子系统独立 IP'
 			]),
 			el.heroIp,
@@ -239,6 +356,9 @@ return view.extend({
 			E('div', { 'class': 'lbx-hero-chips' }, [
 				E('span', {}, '独立网络命名空间'), E('span', {}, '不占用 OpenWrt 端口'),
 				E('span', {}, 'apt / apk 生态'), E('span', {}, '约 30 秒～1 分钟装完')
+			]),
+			E('div', { 'class': 'lbx-hero-actions' }, [
+				E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button', id: 'lbx-goto-install' }, '选择系统 ↓')
 			])
 		]);
 		el.stripOs = E('b', {}, '—');
@@ -257,7 +377,7 @@ return view.extend({
 				]),
 				E('div', { 'class': 'lbx-hero-badges' }, [
 					el.badgeState, el.badgeOs,
-					E('a', { 'class': 'lbx-badge lbx-badge-src', href: SRC_URL, target: '_blank', rel: 'noopener noreferrer', title: SRC_URL }, '开源地址 ↗')
+					E('a', { 'class': 'lbx-badge lbx-badge-src', href: SRC_URL, target: '_blank', rel: 'noopener noreferrer', 'aria-label': '打开 LinuxBox 开源代码仓库（新窗口）' }, '开源地址 ↗')
 				])
 			]),
 			el.heroInstalled,
@@ -270,10 +390,18 @@ return view.extend({
 			])
 		]);
 
+		/* ---------- 状态过期提示条 ---------- */
+		el.staleText = E('span', { id: 'lbx-stale-text' }, '');
+		el.stale = E('div', { 'class': 'lbx-stale', id: 'lbx-stale', role: 'status', 'aria-live': 'polite' }, [
+			E('span', { 'class': 'lbx-stale-ico', 'aria-hidden': 'true' }, noteIconSVG(true)),
+			el.staleText
+		]);
+		el.stale.hidden = true;
+
 		/* ---------- 图表卡片 ---------- */
 		function makeTile(id, title, ico, bodyHTML, footerHTML) {
 			var head = E('div', { 'class': 'lbx-tile-head' });
-			var icoEl = E('span', { 'class': 'lbx-tile-ico' });
+			var icoEl = E('span', { 'class': 'lbx-tile-ico', 'aria-hidden': 'true' });
 			icoEl.innerHTML = iconSVG(ico);
 			head.appendChild(icoEl);
 			head.appendChild(E('span', { 'class': 'lbx-tile-title' }, title));
@@ -286,7 +414,7 @@ return view.extend({
 
 		var diskBody =
 			'<div class="lbx-ringbox">' +
-				'<div class="lbx-ringwrap">' + ringSVG('disk', '#3ccae0', '#18a3ba') + '</div>' +
+				'<div class="lbx-ringwrap">' + ringSVG('disk', '#3ccae0') + '</div>' +
 				'<div class="lbx-ringcenter"><b id="lbx-v-disk">--</b><small>已用</small></div>' +
 			'</div>' +
 			'<div class="lbx-tile-info">' +
@@ -297,7 +425,7 @@ return view.extend({
 
 		var memBody =
 			'<div class="lbx-ringbox">' +
-				'<div class="lbx-ringwrap">' + ringSVG('mem', '#5a6570', '#2c2f34') + '</div>' +
+				'<div class="lbx-ringwrap">' + ringSVG('mem', '#5a6570') + '</div>' +
 				'<div class="lbx-ringcenter"><b id="lbx-v-mem">--</b><small>占用</small></div>' +
 			'</div>' +
 			'<div class="lbx-tile-info">' +
@@ -310,17 +438,17 @@ return view.extend({
 			'<div class="lbx-cpu-wrap">' +
 				'<div class="lbx-cpu-num"><b id="lbx-v-cpu">--</b><small>%</small></div>' +
 				'<div class="lbx-spark" id="lbx-spark">' +
-					'<svg viewBox="0 0 260 78" preserveAspectRatio="none">' +
+					'<svg viewBox="0 0 260 78" preserveAspectRatio="none" aria-hidden="true">' +
 						'<path d="M0 20 H260 M0 40 H260 M0 60 H260" stroke="currentColor" stroke-opacity="0.08" stroke-width="1"/>' +
 						'<path id="lbx-spark-area" fill="#18a3ba" fill-opacity="0.12" d=""/>' +
-						'<path id="lbx-spark-line" fill="none" stroke="#18a3ba" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d=""/>' +
+						'<path id="lbx-spark-line" fill="none" stroke="#5ecfe0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d=""/>' +
 					'</svg>' +
 				'</div>' +
 			'</div>';
 
 		var rootBody =
 			'<div class="lbx-ringbox">' +
-				'<div class="lbx-ringwrap">' + ringSVG('root', '#e67e22', '#b07400') + '</div>' +
+				'<div class="lbx-ringwrap">' + ringSVG('root', '#e67e22') + '</div>' +
 				'<div class="lbx-ringcenter"><b id="lbx-v-root">--</b><small id="lbx-v-root-unit">MB</small></div>' +
 			'</div>' +
 			'<div class="lbx-tile-info">' +
@@ -338,58 +466,76 @@ return view.extend({
 
 		/* ---------- 安装 / 切换系统 ---------- */
 		el.osGrid = E('div', { 'class': 'lbx-os-grid', id: 'lbx-os-grid' });
+		el.osMore = E('button', { 'class': 'lbx-os-more', id: 'lbx-os-more', type: 'button', 'aria-expanded': 'false' }, '');
+		el.osMore.hidden = true;
 		el.archNote = E('div', { 'class': 'lbx-hint', id: 'lbx-arch-note', style: 'display:none;margin-top:8px' });
 		el.verRow = E('div', { 'class': 'lbx-ver-row', id: 'lbx-ver-row' });
 		el.summary = E('div', { 'class': 'lbx-sel-summary', id: 'lbx-sel-summary' });
 		el.note = E('div', { 'class': 'lbx-install-note', id: 'lbx-install-note' });
+		el.draftClear = E('button', { 'class': 'lbx-linkbtn', id: 'lbx-draft-clear', type: 'button' }, '清除草稿选择');
+		el.draftClear.hidden = true;
 		el.pwOpt = E('input', {
 			'class': 'lbx-input', id: 'lbx-pw-opt', type: 'password',
-			placeholder: '可选：留空则默认与 OpenWrt root 密码相同', autocomplete: 'new-password', maxlength: '64'
+			placeholder: '可选：留空则默认与 OpenWrt root 密码相同', autocomplete: 'new-password', maxlength: '64',
+			'aria-label': '安装时使用的 root 密码（可选）'
 		});
-		el.pwOptEye = E('button', { 'class': 'lbx-eye', type: 'button', title: '显示 / 隐藏' }, '👁');
+		el.pwOptEye = E('button', {
+			'class': 'lbx-eye', type: 'button', 'aria-label': '显示密码', 'aria-pressed': 'false', 'data-tip': '显示密码'
+		}, eyeSVG(false));
 		/* 安装硬盘（自动识别已存在硬盘，可下拉选择） */
 		el.diskSelect = E('select', { 'class': 'lbx-select', id: 'lbx-disk-select', 'aria-label': '安装硬盘' });
 		el.diskInfo = E('div', { 'class': 'lbx-disk-info', id: 'lbx-disk-info' });
 		el.diskBox = E('div', { 'class': 'lbx-disk-box', id: 'lbx-disk-box' }, [
 			E('div', { 'class': 'lbx-label' }, '安装硬盘（自动识别已存在硬盘）'),
-			E('div', { 'class': 'lbx-select-wrap' }, [ el.diskSelect, E('span', { 'class': 'lbx-select-arrow' }, '▾') ]),
+			E('div', { 'class': 'lbx-select-wrap' }, [ el.diskSelect, E('span', { 'class': 'lbx-select-arrow', 'aria-hidden': 'true' }, '▾') ]),
 			el.diskInfo
 		]);
+		el.dockInfo = E('div', { 'class': 'lbx-dock-info', id: 'lbx-dock-info' });
 		el.btnInstall = E('button', { 'class': 'lbx-btn lbx-btn-primary lbx-btn-lg', type: 'button', id: 'lbx-btn-install' }, '开始安装');
 		el.btnCancel = E('button', { 'class': 'lbx-btn lbx-btn-ghost lbx-btn-lg', type: 'button', id: 'lbx-btn-cancel', style: 'display:none' }, '取消任务');
-		el.installCard = E('div', { 'class': 'lbx-card lbx-install-card' }, [
+		el.installCard = E('div', { 'class': 'lbx-card lbx-install-card', id: 'lbx-install-card' }, [
 			E('div', { 'class': 'lbx-sec-head' }, [
 				E('div', {}, [
 					E('div', { 'class': 'lbx-h2' }, [
-						E('span', { 'class': 'lbx-h2-bar' }),
+						E('span', { 'class': 'lbx-h2-bar', 'aria-hidden': 'true' }),
 						' 安装 / 切换系统'
 					]),
 					E('div', { 'class': 'lbx-muted' }, '任选发行版与版本：未安装时全新部署；已安装时切换系统或重装会清空并替换当前 rootfs，独立 IP 保持不变。')
-				])
+				]),
+				el.draftClear
 			]),
 			E('div', { 'class': 'lbx-label' }, '选择发行版'),
 			el.osGrid,
+			el.osMore,
 			el.archNote,
 			E('div', { 'class': 'lbx-label', style: 'margin-top:16px' }, '选择版本'),
 			el.verRow,
 			el.diskBox,
 			el.summary,
 			el.note,
-			E('div', { 'class': 'lbx-install-row' }, [
-				E('div', { 'class': 'lbx-field lbx-field-pw' }, [
-					E('div', { 'class': 'lbx-label' }, 'root 密码（可选）'),
-					E('div', { 'class': 'lbx-pw-wrap' }, [ el.pwOpt, el.pwOptEye ]),
-					E('div', { 'class': 'lbx-hint' }, '安装时设置自定义密码；留空则同步 OpenWrt root 密码，安装后也可在下方修改。')
-				]),
-				E('div', { 'class': 'lbx-install-btns' }, [ el.btnInstall, el.btnCancel ])
+			E('div', { 'class': 'lbx-install-pw' }, [
+				E('div', { 'class': 'lbx-label' }, 'root 密码（可选）'),
+				E('div', { 'class': 'lbx-pw-wrap' }, [ el.pwOpt, el.pwOptEye ]),
+				E('div', { 'class': 'lbx-hint' }, '安装时设置自定义密码；留空则同步 OpenWrt root 密码，安装后也可在下方修改。')
+			]),
+			E('div', { 'class': 'lbx-install-dock', id: 'lbx-install-dock' }, [
+				el.dockInfo,
+				E('div', { 'class': 'lbx-install-btns' }, [ el.btnCancel, el.btnInstall ])
 			])
 		]);
 
 		/* ---------- 任务进度面板 ---------- */
-		el.jobPanel = E('div', { 'class': 'lbx-job', id: 'lbx-job', style: 'display:none' }, [
+		el.jobBar = E('div', { 'class': 'lbx-job-bar', id: 'lbx-job-bar', role: 'progressbar', 'aria-label': '安装进度', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, [
+			E('i', { id: 'lbx-job-fill' })
+		]);
+		el.logEl = E('pre', { 'class': 'lbx-term-log', id: 'lbx-job-log', tabindex: '0', 'aria-label': '安装任务日志' }, '');
+		el.logJump = E('button', { 'class': 'lbx-log-jump', id: 'lbx-log-jump', type: 'button' }, '↓ 回到底部');
+		el.logJump.hidden = true;
+		el.announce = E('span', { 'class': 'lbx-sr', id: 'lbx-job-announce', 'aria-live': 'polite', 'aria-atomic': 'true' }, '');
+		el.jobPanel = E('div', { 'class': 'lbx-job', id: 'lbx-job', role: 'region', 'aria-label': '安装任务进度', style: 'display:none' }, [
 			E('div', { 'class': 'lbx-job-head' }, [
 				E('div', { 'class': 'lbx-job-titlewrap' }, [
-					E('span', { 'class': 'lbx-spinner', id: 'lbx-job-spin' }),
+					E('span', { 'class': 'lbx-spinner', id: 'lbx-job-spin', 'aria-hidden': 'true' }),
 					E('div', {}, [
 						E('div', { 'class': 'lbx-job-title', id: 'lbx-job-title' }, '安装任务'),
 						E('div', { 'class': 'lbx-job-msg', id: 'lbx-job-msg' }, '')
@@ -397,7 +543,7 @@ return view.extend({
 				]),
 				E('div', { 'class': 'lbx-job-pct' }, [ E('b', { id: 'lbx-job-pct' }, '0'), E('small', {}, '%') ])
 			]),
-			E('div', { 'class': 'lbx-job-bar' }, [ E('i', { id: 'lbx-job-fill' }) ]),
+			el.jobBar,
 			E('div', { 'class': 'lbx-steps', id: 'lbx-job-steps' }, [
 				E('div', { 'class': 'lbx-step', 'data-min': '0', 'data-max': '60' }, [ E('i'), '准备与下载' ]),
 				E('div', { 'class': 'lbx-step', 'data-min': '60', 'data-max': '68' }, [ E('i'), '解压 rootfs' ]),
@@ -407,24 +553,28 @@ return view.extend({
 			]),
 			E('div', { 'class': 'lbx-term' }, [
 				E('div', { 'class': 'lbx-term-bar' }, [
-					E('i', { 'class': 'r' }), E('i', { 'class': 'y' }), E('i', { 'class': 'g' }),
+					E('i', { 'class': 'r', 'aria-hidden': 'true' }), E('i', { 'class': 'y', 'aria-hidden': 'true' }), E('i', { 'class': 'g', 'aria-hidden': 'true' }),
 					E('span', {}, '/tmp/run/linuxbox/job.log')
 				]),
-				E('pre', { 'class': 'lbx-term-log', id: 'lbx-job-log' }, '')
+				E('div', { 'class': 'lbx-term-body' }, [ el.logEl, el.logJump ])
 			]),
 			E('div', { 'class': 'lbx-job-actions' }, [
 				E('button', { 'class': 'lbx-btn lbx-btn-danger-ghost', type: 'button', id: 'lbx-job-cancel' }, '取消安装'),
 				E('span', { 'class': 'lbx-hint', id: 'lbx-job-hint' }, '')
-			])
+			]),
+			el.announce
 		]);
 
 		/* ---------- root 密码卡 ---------- */
 		el.pwInput = E('input', {
 			'class': 'lbx-input', id: 'lbx-pw-new', type: 'password',
-			placeholder: '输入新的 root 密码（4–64 位）', autocomplete: 'new-password', maxlength: '64'
+			placeholder: '输入新的 root 密码（4–64 位）', autocomplete: 'new-password', maxlength: '64',
+			'aria-label': '新的 root 密码'
 		});
-		el.pwEye = E('button', { 'class': 'lbx-eye', type: 'button', title: '显示 / 隐藏' }, '👁');
-		el.pwStrength = E('div', { 'class': 'lbx-strength', id: 'lbx-strength' }, [
+		el.pwEye = E('button', {
+			'class': 'lbx-eye', type: 'button', 'aria-label': '显示密码', 'aria-pressed': 'false', 'data-tip': '显示密码'
+		}, eyeSVG(false));
+		el.pwStrength = E('div', { 'class': 'lbx-strength', id: 'lbx-strength', 'aria-hidden': 'true' }, [
 			E('i'), E('i'), E('i'), E('i')
 		]);
 		el.pwStrengthTxt = E('span', { 'class': 'lbx-hint', id: 'lbx-strength-txt' }, '');
@@ -433,7 +583,7 @@ return view.extend({
 
 		var pwCard = E('div', { 'class': 'lbx-card' }, [
 			E('div', { 'class': 'lbx-sec-head' }, [
-				E('div', { 'class': 'lbx-h2' }, [ E('span', { 'class': 'lbx-h2-bar' }), ' root 密码' ]),
+				E('div', { 'class': 'lbx-h2' }, [ E('span', { 'class': 'lbx-h2-bar', 'aria-hidden': 'true' }), ' root 密码' ]),
 				el.pwBadge
 			]),
 			E('div', { 'class': 'lbx-pw-wrap' }, [ el.pwInput, el.pwEye ]),
@@ -443,17 +593,17 @@ return view.extend({
 		]);
 
 		/* ---------- 控制卡 ---------- */
-		el.btnStart = E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button' }, '启动');
-		el.btnStop = E('button', { 'class': 'lbx-btn', type: 'button' }, '停止');
-		el.btnRestart = E('button', { 'class': 'lbx-btn', type: 'button' }, '重启');
-		el.btnRefresh = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button' }, '刷新');
-		el.btnUninstall = E('button', { 'class': 'lbx-btn lbx-btn-danger-ghost', type: 'button' }, '卸载 LinuxBox');
+		el.btnStart = E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button', id: 'lbx-btn-start' }, '启动');
+		el.btnStop = E('button', { 'class': 'lbx-btn', type: 'button', id: 'lbx-btn-stop' }, '停止');
+		el.btnRestart = E('button', { 'class': 'lbx-btn', type: 'button', id: 'lbx-btn-restart' }, '重启');
+		el.btnRefresh = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-btn-refresh' }, '刷新');
+		el.btnUninstall = E('button', { 'class': 'lbx-btn lbx-btn-danger-ghost', type: 'button', id: 'lbx-btn-uninstall' }, '卸载 LinuxBox');
 		el.cmdIp = E('b', {}, '—');
 		el.cmdIp2 = E('b', {}, '—');
 
 		var ctlCard = E('div', { 'class': 'lbx-card' }, [
 			E('div', { 'class': 'lbx-sec-head' }, [
-				E('div', { 'class': 'lbx-h2' }, [ E('span', { 'class': 'lbx-h2-bar' }), ' 电源与网络' ])
+				E('div', { 'class': 'lbx-h2' }, [ E('span', { 'class': 'lbx-h2-bar', 'aria-hidden': 'true' }), ' 电源与网络' ])
 			]),
 			E('div', { 'class': 'lbx-ctl-btns' }, [ el.btnStart, el.btnStop, el.btnRestart, el.btnRefresh ]),
 			E('div', { 'class': 'lbx-kv' }, [
@@ -467,19 +617,24 @@ return view.extend({
 			])
 		]);
 
-		el.toast = E('div', { 'class': 'lbx-toast', id: 'lbx-toast' }, '');
-		el.modal = E('div', { 'class': 'lbx-modal', id: 'lbx-modal', style: 'display:none' });
+		el.updated = E('span', { 'class': 'lbx-updated', id: 'lbx-updated' }, '');
+		el.toast = E('div', { 'class': 'lbx-toast', id: 'lbx-toast', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' }, '');
+		el.modal = E('div', { 'class': 'lbx-modal', id: 'lbx-modal', style: 'display:none', 'aria-hidden': 'true' });
 
 		var root = E('div', { 'class': 'lbx-root', id: 'lbx-root' }, [
 			E('style', {}, this.css()),
 			hero,
+			el.stale,
 			E('div', { 'class': 'lbx-section-title' }, [ '实时仪表盘 ', E('small', {}, 'HOST & SUBSYSTEM TELEMETRY') ]),
 			tiles,
 			el.installCard,
 			el.jobPanel,
 			E('div', { 'class': 'lbx-bottom-grid' }, [ pwCard, ctlCard ]),
 			E('div', { 'class': 'lbx-foot' }, [
-				E('span', {}, 'LinuxBox v' + (info.version || '') + ((info.arch_label || (info.host && info.host.arch_label)) ? ' · ' + (info.arch_label || info.host.arch_label) : '') + ' · 数据目录 ' + ((info.host && info.host.data_dir) || '/opt/linuxbox')),
+				E('span', {}, [
+					'LinuxBox v' + (info.version || '') + ((info.arch_label || (info.host && info.host.arch_label)) ? ' · ' + (info.arch_label || info.host.arch_label) : '') + ' · 数据目录 ' + ((info.host && info.host.data_dir) || '/opt/linuxbox'),
+					E('span', { 'class': 'lbx-foot-sep' }, ' · '), el.updated
+				]),
 				E('span', {}, [
 					'独立 netns + veth，端口与 OpenWrt 完全隔离 · ',
 					E('a', { 'class': 'lbx-src-link', href: SRC_URL, target: '_blank', rel: 'noopener noreferrer' }, '开源地址')
@@ -493,6 +648,24 @@ return view.extend({
 
 		/* 图标（用 innerHTML 注入 SVG） */
 		root.querySelector('.lbx-brand-icon').innerHTML = brandLogoSVG(46);
+		el.copyIco.innerHTML = copySVG();
+
+		/* 页面可见性 / 离开时：暂停轮询并保存快照 */
+		if (document.__lbxVisHandler) document.removeEventListener('visibilitychange', document.__lbxVisHandler);
+		this._vis = function() {
+			if (!document.getElementById('lbx-root')) return;
+			if (document.hidden) {
+				if (self.timer) { clearTimeout(self.timer); self.timer = null; }
+				self._saveSnap(true);
+			} else {
+				self.refresh(false);
+			}
+		};
+		document.__lbxVisHandler = this._vis;
+		document.addEventListener('visibilitychange', this._vis);
+		if (window.__lbxPageHide) window.removeEventListener('pagehide', window.__lbxPageHide);
+		window.__lbxPageHide = function() { self._saveSnap(true); };
+		window.addEventListener('pagehide', window.__lbxPageHide);
 
 		/* 绑定事件 */
 		this.bind(root);
@@ -501,37 +674,113 @@ return view.extend({
 		this.renderCatalog(root);
 		this.updateStrength('');
 		this.applyInfo(info);
-		this.startPoll();
+		this._syncDraftBtn();
+		var immediate = !!this._fromCache;
+		this._fromCache = false;
+		this.startPoll(immediate);
+		this.updateStale(true);
 
 		return root;
 	},
 
+	/* ---------- 草稿与快照（sessionStorage） ---------- */
+	_draftRead: function() {
+		try {
+			var s = sessionStorage.getItem(DRAFT_KEY);
+			if (!s) return null;
+			var d = JSON.parse(s);
+			return (d && typeof d === 'object') ? d : null;
+		} catch (e) { return null; }
+	},
+
+	_draftWrite: function() {
+		try {
+			sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+				os: this.state.sel.os, ver: this.state.sel.ver,
+				disk: this.state.sel.disk, diskDir: this.state.sel.diskDir
+			}));
+			this.state.draftActive = true;
+		} catch (e) { /* ignore */ }
+		this._syncDraftBtn();
+	},
+
+	_draftClear: function() {
+		try { sessionStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
+		this.state.draftActive = false;
+		this._syncDraftBtn();
+	},
+
+	_syncDraftBtn: function() {
+		var b = this.el && this.el.draftClear;
+		if (!b) return;
+		b.hidden = !this.state.draftActive || this.isBusy() || this.isJobRunning();
+	},
+
+	_saveSnap: function(force) {
+		if (!this.state) return;
+		var now = Date.now();
+		if (!force && now - (this.state.lastSnapAt || 0) < 4000) return;
+		this.state.lastSnapAt = now;
+		try {
+			var info = this.state.info;
+			if (!info || !this.state.catalog) return;
+			var copy = {};
+			for (var k in info) if (Object.prototype.hasOwnProperty.call(info, k)) copy[k] = info[k];
+			if (copy.job && copy.job.log && copy.job.log.length > 14000) {
+				var j = {};
+				for (var jk in copy.job) if (Object.prototype.hasOwnProperty.call(copy.job, jk)) j[jk] = copy.job[jk];
+				j.log = String(copy.job.log).slice(-12000);
+				copy.job = j;
+			}
+			var snap = { t: now, catalog: this.state.catalog, info: copy };
+			sessionStorage.setItem(SNAP_KEY, JSON.stringify(snap));
+		} catch (e) { /* ignore quota */ }
+	},
+
+	/* ---------- 查找辅助 ---------- */
 	findSystem: function(id) {
 		var cat = this.state.catalog;
+		if (!cat || !cat.systems) return null;
 		for (var i = 0; i < cat.systems.length; i++)
 			if (cat.systems[i].id === id) return cat.systems[i];
 		return null;
 	},
 
 	findVersion: function(sys, ver) {
-		if (!sys) return null;
+		if (!sys || !sys.versions) return null;
 		for (var i = 0; i < sys.versions.length; i++)
 			if (sys.versions[i].ver === ver) return sys.versions[i];
 		return null;
 	},
 
 	defVer: function(sys) {
+		if (!sys || !sys.versions || !sys.versions.length) return { ver: '', label: '' };
 		for (var i = 0; i < sys.versions.length; i++)
 			if (sys.versions[i].recommended) return sys.versions[i];
 		return sys.versions[0];
 	},
 
-	selSys: function() { return this.findSystem(this.state.sel.os) || this.state.catalog.systems[0]; },
+	selSys: function() {
+		if (!this.state || !this.state.catalog || !this.state.catalog.systems) return null;
+		return this.findSystem(this.state.sel.os) || this.state.catalog.systems[0] || null;
+	},
+
 	selVer: function() {
 		var s = this.selSys();
+		if (!s) return null;
 		return this.findVersion(s, this.state.sel.ver) || this.defVer(s);
 	},
 
+	isJobRunning: function() {
+		var info = this.state && this.state.info;
+		return !!(info && info.job && info.job.running);
+	},
+
+	isBusy: function() {
+		return !!(this.state && this.state.busy);
+	},
+
+	/* ---------- 事件绑定 ---------- */
 	bind: function(root) {
 		var self = this;
 		var q = function(sel) { return root.querySelector(sel); };
@@ -539,7 +788,7 @@ return view.extend({
 		/* OS / 版本选择（事件委托） */
 		this.el.osGrid.addEventListener('click', function(ev) {
 			var btn = ev.target.closest ? ev.target.closest('.lbx-os[data-os]') : null;
-			if (!btn || self.isJobRunning()) return;
+			if (!btn || self.isBusy() || self.isJobRunning()) return;
 			var id = btn.getAttribute('data-os');
 			var sys = self.findSystem(id);
 			if (!sys) return;
@@ -549,33 +798,54 @@ return view.extend({
 			var cur = self.findVersion(sys, info.os.ver);
 			if (info.installed && info.os.id === id && cur) self.state.sel.ver = cur.ver;
 			else self.state.sel.ver = self.defVer(sys).ver;
+			self._draftWrite();
+			self.renderCatalog(root);
+			var nb = self.el.osGrid.querySelector('.lbx-os[data-os="' + id + '"]');
+			if (nb && document.activeElement !== nb) nb.focus();
+		});
+		this.el.osMore.addEventListener('click', function() {
+			if (self.isBusy() || self.isJobRunning()) return;
+			self.state.osExpanded = !self.state.osExpanded;
+			self._osBuildKey = '';
 			self.renderCatalog(root);
 			self.updateInstallUI();
+			if (self.el.osMore && !self.el.osMore.hidden) self.el.osMore.focus();
 		});
 		this.el.verRow.addEventListener('click', function(ev) {
 			var btn = ev.target.closest ? ev.target.closest('.lbx-ver[data-ver]') : null;
-			if (!btn || self.isJobRunning()) return;
-			self.state.sel.ver = btn.getAttribute('data-ver');
+			if (!btn || self.isBusy() || self.isJobRunning()) return;
+			var v = btn.getAttribute('data-ver');
+			if (self.state.sel.ver === v) return;
+			self.state.sel.ver = v;
+			self._draftWrite();
 			self.updateInstallUI();
-			/* 仅切换选中样式，不重建节点以避免闪动 */
-			self.el.verRow.querySelectorAll('.lbx-ver').forEach(function(b) {
-				b.classList.toggle('lbx-active', b.getAttribute('data-ver') === self.state.sel.ver);
-			});
 		});
 
 		/* 硬盘下拉选择 */
 		this.el.diskSelect.addEventListener('change', function() {
-			if (self.isJobRunning()) return;
+			if (self.isBusy() || self.isJobRunning()) return;
 			var d = self.findDisk(self.el.diskSelect.value);
 			self.state.sel.disk = self.el.diskSelect.value;
 			self.state.sel.diskDir = d ? d.data_dir : '';
+			self._draftWrite();
 			self.updateInstallUI();
+		});
+
+		if (this.el.draftClear) this.el.draftClear.addEventListener('click', function() { self.clearDraft(); });
+		var goInstall = root.querySelector('#lbx-goto-install');
+		if (goInstall) goInstall.addEventListener('click', function() {
+			if (self.el.installCard && self.el.installCard.scrollIntoView) {
+				try { self.el.installCard.scrollIntoView({ behavior: prefersReduced() ? 'auto' : 'smooth', block: 'start' }); }
+				catch (e) { self.el.installCard.scrollIntoView(); }
+			}
+			var first = self.el.osGrid.querySelector('.lbx-os');
+			if (first) first.focus();
 		});
 
 		/* 复制 SSH 命令 */
 		this.el.copySsh.addEventListener('click', function() {
 			var info = self.state.info;
-			if (!info.running || !info.ip) { self.toast('系统未运行，暂无 IP'); return; }
+			if (!info.running || !info.ip) { self.toast('系统未运行，暂无 IP', 'warn'); return; }
 			var txt = 'ssh root@' + info.ip;
 			self.copyText(txt).then(function(ok) {
 				self.toast(ok ? '已复制：' + txt : '复制失败，请手动复制', ok ? 'ok' : 'warn');
@@ -584,8 +854,7 @@ return view.extend({
 
 		/* 可选密码显示切换 */
 		this.el.pwOptEye.addEventListener('click', function() {
-			var inp = self.el.pwOpt;
-			inp.type = inp.type === 'password' ? 'text' : 'password';
+			self.togglePwField(self.el.pwOpt, self.el.pwOptEye);
 		});
 		this.el.pwOpt.addEventListener('keydown', function(ev) {
 			if (ev.key === 'Enter') self.confirmInstall();
@@ -595,12 +864,23 @@ return view.extend({
 		this.el.btnInstall.addEventListener('click', function() { self.confirmInstall(); });
 		this.el.btnCancel.addEventListener('click', function() { self.cancelJob(); });
 		var jobCancelBtn = root.querySelector('#lbx-job-cancel');
-		jobCancelBtn.addEventListener('click', function() { self.cancelJob(); });
+		if (jobCancelBtn) jobCancelBtn.addEventListener('click', function() { self.cancelJob(); });
+
+		/* 任务日志：滚动位置跟踪 + 回到底部 */
+		if (this.el.logEl) {
+			this.el.logEl.addEventListener('scroll', function() {
+				var atBottom = (self.el.logEl.scrollHeight - self.el.logEl.scrollTop - self.el.logEl.clientHeight) <= 24;
+				if (self.state.jobLogStick !== atBottom) {
+					self.state.jobLogStick = atBottom;
+					self.updateLogJump();
+				}
+			});
+		}
+		if (this.el.logJump) this.el.logJump.addEventListener('click', function() { self.jumpLog(); });
 
 		/* root 密码 */
 		this.el.pwEye.addEventListener('click', function() {
-			var inp = self.el.pwInput;
-			inp.type = inp.type === 'password' ? 'text' : 'password';
+			self.togglePwField(self.el.pwInput, self.el.pwEye);
 		});
 		this.el.pwInput.addEventListener('input', function() { self.updateStrength(self.el.pwInput.value); });
 		this.el.pwInput.addEventListener('keydown', function(ev) {
@@ -609,32 +889,46 @@ return view.extend({
 		this.el.btnPasswd.addEventListener('click', function() { self.setPassword(); });
 
 		/* 控制按钮 */
-		this.el.btnStart.addEventListener('click', function() { self.ctl('start', '正在启动…'); });
+		this.el.btnStart.addEventListener('click', function() { self.ctl('start'); });
 		this.el.btnStop.addEventListener('click', function() {
-			if (!self.state.info.running) return;
+			if (self.isBusy() || self.isJobRunning() || !self.state.info.running) return;
 			self.modalConfirm('停止子系统', '停止后将清理虚拟网卡与挂载点，rootfs 会保留，可随时重新启动。', '停止', 'warn', function() {
-				self.ctl('stop', '正在停止…');
-			});
+				self.ctl('stop');
+			}, '取消');
 		});
-		this.el.btnRestart.addEventListener('click', function() { self.ctl('restart', '正在重启…'); });
-		this.el.btnRefresh.addEventListener('click', function() { self.refresh(true); });
-		this.el.modal.addEventListener('click', function(ev) {
-			if (ev.target === self.el.modal && self.state && self.state.modal) self.state.modal.close();
-		});
+		this.el.btnRestart.addEventListener('click', function() { self.ctl('restart'); });
+		this.el.btnRefresh.addEventListener('click', function() { self.manualRefresh(); });
 		this.el.btnUninstall.addEventListener('click', function() {
+			if (self.isBusy() || self.isJobRunning()) return;
 			self.modalConfirm('卸载 LinuxBox', '将删除子系统 rootfs、数据目录、独立网络与 LuCI 页面，此操作不可恢复。', '确认卸载', 'danger', function() {
 				self.uninstall();
-			});
+			}, '取消');
+		});
+
+		/* 弹窗：Esc / Tab 焦点陷阱 / 遮罩 pointerdown+click 双重判定 */
+		this.el.modal.addEventListener('keydown', function(ev) { self.onModalKey(ev); });
+		this.el.modal.addEventListener('pointerdown', function(ev) { self._modalDown = (ev.target === self.el.modal); });
+		this.el.modal.addEventListener('pointerup', function(ev) { self._modalUp = (ev.target === self.el.modal); });
+		this.el.modal.addEventListener('click', function(ev) {
+			if (ev.target === self.el.modal && self._modalDown && self._modalUp) self.closeModal();
+			self._modalDown = false;
+			self._modalUp = false;
 		});
 	},
 
-	isJobRunning: function() {
-		var info = this.state && this.state.info;
-		return !!(info && info.job && info.job.running);
+	togglePwField: function(input, btn) {
+		if (!input || !btn || input.disabled) return;
+		var show = input.type === 'password';
+		input.type = show ? 'text' : 'password';
+		btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+		btn.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+		btn.setAttribute('data-tip', show ? '隐藏密码' : '显示密码');
+		btn.innerHTML = eyeSVG(show);
 	},
 
+	/* ---------- 磁盘 ---------- */
 	findDisk: function(id) {
-		var disks = (this.state.info && this.state.info.disks) || [];
+		var disks = (this.state && this.state.info && this.state.info.disks) || [];
 		for (var i = 0; i < disks.length; i++)
 			if (disks[i].id === id) return disks[i];
 		return null;
@@ -649,9 +943,16 @@ return view.extend({
 		return base;
 	},
 
+	diskShortName: function(d) {
+		if (!d) return '未检测到硬盘';
+		if (d.kind === 'internal') return '内置存储';
+		if (d.kind === 'custom') return '当前数据目录';
+		return d.model || d.dev || (d.kind === 'unmounted' ? '外置硬盘' : '外置存储');
+	},
+
 	diskNeedKB: function() {
 		var ver = this.selVer();
-		return (Number(ver.installed_mb) + 100) * 1024;
+		return (Number(ver && ver.installed_mb) + 100) * 1024;
 	},
 
 	diskUsable: function(d) {
@@ -733,7 +1034,7 @@ return view.extend({
 			el.diskSelect.innerHTML = html;
 		}
 		el.diskSelect.value = sel;
-		el.diskSelect.disabled = this.isJobRunning();
+		el.diskSelect.disabled = this.isJobRunning() || !!this.state.busy;
 
 		var d = this.findDisk(sel) || disks[0];
 		var box = '';
@@ -752,50 +1053,146 @@ return view.extend({
 				box += '<span class="lbx-disk-warn">切换硬盘：成功后清理原位置 ' + escHtml(curDir) + '</span>';
 			}
 		}
-		el.diskInfo.innerHTML = box;
+		setHTML(el.diskInfo, box);
 	},
 
+	/* ---------- 系统卡片 ---------- */
 	renderCatalog: function(root) {
 		var self = this;
 		var cat = this.state.catalog;
 		var sel = this.state.sel;
 		var info = this.state.info;
-		var html = '';
-		cat.systems.forEach(function(s) {
-			var active = s.id === sel.os;
-			var curVer = (info.installed && info.os.id === s.id) ? info.os.ver : '';
-			html += '<button type="button" class="lbx-os' + (active ? ' lbx-active' : '') + '" data-os="' + s.id + '">' +
-				'<span class="lbx-os-top">' +
-					'<span class="lbx-os-icon">' + osLogoSVG(s.id, 58) + '</span>' +
-					'<span class="lbx-os-name"><b>' + s.name + '</b><small>' + s.tagline + '</small></span>' +
-					'<span class="lbx-os-check">' + (active ? '✓' : '') + '</span>' +
-				'</span>' +
-				'<span class="lbx-os-desc">' + s.desc + '</span>' +
-				'<span class="lbx-os-tags">' + s.tags.map(function(t) { return '<i>' + t + '</i>'; }).join('') + '</span>' +
-				'<span class="lbx-os-foot">' +
-					'<span>' + s.versions.length + ' 个版本可选' + (curVer ? ' · 已安装 ' + curVer : '') + '</span>' +
-					'<span class="lbx-os-arrow">' + (active ? '已选择' : '点击选择 →') + '</span>' +
-				'</span>' +
-			'</button>';
-		});
-		this.el.osGrid.innerHTML = html;
-		if (this.el.archNote) {
+		var el = this.el;
+
+		if (!cat.systems || !cat.systems.length) {
+			el.osGrid.innerHTML = '<div class="lbx-empty">未读取到可用系统目录，请检查 LinuxBox 安装是否完整，或查看 /tmp/run/linuxbox/job.log。</div>';
+			el.osMore.hidden = true;
+			if (el.archNote) el.archNote.style.display = 'none';
+			this.updateInstallButton();
+			return;
+		}
+
+		var selIdx = 0;
+		cat.systems.forEach(function(s, i) { if (s.id === sel.os) selIdx = i; });
+		var expanded = this.state.osExpanded || selIdx >= OS_LIMIT;
+		var shown = expanded ? cat.systems : cat.systems.slice(0, OS_LIMIT);
+
+		var buildKey = [
+			expanded ? 'x' : 'c',
+			cat.systems.map(function(s) { return s.id; }).join(','),
+			info.installed ? info.os.id + '@' + info.os.ver : 'none'
+		].join('|');
+
+		if (this._osBuildKey !== buildKey) {
+			this._osBuildKey = buildKey;
+			var html = '';
+			shown.forEach(function(s) {
+				var active = s.id === sel.os;
+				var curVer = (info.installed && info.os.id === s.id) ? info.os.ver : '';
+				html += '<button type="button" class="lbx-os' + (active ? ' lbx-active' : '') + '" data-os="' + escHtml(s.id) + '" aria-pressed="' + (active ? 'true' : 'false') + '">' +
+					'<span class="lbx-os-top">' +
+						'<span class="lbx-os-icon" aria-hidden="true">' + osLogoSVG(s.id, 50) + '</span>' +
+						'<span class="lbx-os-name"><b>' + escHtml(s.name) + '</b><small>' + escHtml(s.tagline) + '</small></span>' +
+						'<span class="lbx-os-check" aria-hidden="true">' + (active ? '✓' : '') + '</span>' +
+					'</span>' +
+					(curVer ? '<span class="lbx-os-installed">已安装 <b>' + escHtml(curVer) + '</b></span>' : '') +
+					'<span class="lbx-os-desc">' + escHtml(s.desc) + '</span>' +
+					'<span class="lbx-os-tags">' + (s.tags || []).map(function(t) { return '<i>' + escHtml(t) + '</i>'; }).join('') + '</span>' +
+					'<span class="lbx-os-foot">' +
+						'<span>' + s.versions.length + ' 个版本可选' + (curVer ? ' · 已安装 ' + escHtml(curVer) : '') + '</span>' +
+						'<span class="lbx-os-arrow">' + (active ? '已选择' : '点击选择 →') + '</span>' +
+					'</span>' +
+				'</button>';
+			});
+			el.osGrid.innerHTML = html;
+		}
+
+		/* 展开 / 收起按钮 */
+		if (el.osMore) {
+			var total = cat.systems.length;
+			if (total <= OS_LIMIT || selIdx >= OS_LIMIT) {
+				el.osMore.hidden = true;
+			} else {
+				el.osMore.hidden = false;
+				el.osMore.textContent = this.state.osExpanded ? '收起，仅显示常用系统' : '展开全部 ' + total + ' 个系统';
+				el.osMore.setAttribute('aria-expanded', this.state.osExpanded ? 'true' : 'false');
+			}
+		}
+
+		if (el.archNote) {
 			var onlyAlpine = cat.systems.length === 1 && cat.systems[0].id === 'alpine';
 			if (onlyAlpine) {
-				this.el.archNote.textContent = '当前宿主架构为 ' + (cat.arch_label || cat.arch) + '：该架构仅提供 Alpine Linux 镜像（Ubuntu / Debian / Fedora / Rocky / openEuler / Anolis / openSUSE / Arch 官方未提供该架构），因此仅可选 Alpine（3.22 / 3.20 均可用）。';
-				this.el.archNote.style.display = '';
+				el.archNote.textContent = '当前宿主架构为 ' + (cat.arch_label || cat.arch) + '：该架构仅提供 Alpine Linux 镜像（Ubuntu / Debian / Fedora / Rocky / openEuler / Anolis / openSUSE / Arch 官方未提供该架构），因此仅可选 Alpine（3.22 / 3.20 均可用）。';
+				el.archNote.style.display = '';
 			} else {
-				this.el.archNote.style.display = 'none';
+				el.archNote.style.display = 'none';
 			}
 		}
 		this.updateInstallUI();
 	},
 
+	/* ---------- 安装区状态 ---------- */
+	_diskChanged: function() {
+		var info = this.state.info;
+		if (!info || !info.installed) return false;
+		var disk = this.findDisk(this.state.sel.disk);
+		if (!disk) return false;
+		var cur = (info.host && info.host.data_dir) || '';
+		return !!(disk.data_dir && cur && disk.data_dir !== cur);
+	},
+
+	_sameSel: function() {
+		var info = this.state.info, sys = this.selSys(), ver = this.selVer();
+		if (!info || !info.installed || !sys || !ver) return false;
+		return info.os.id === sys.id && info.os.ver === ver.ver && !this._diskChanged();
+	},
+
+	installReady: function() {
+		var info = this.state.info;
+		if (!info) return { ok: false, why: '状态尚未就绪' };
+		if (this.state.busy) return { ok: false, why: '有操作正在进行，请稍候' };
+		if (this.isJobRunning()) return { ok: false, why: '安装任务正在进行' };
+		if (this.state.failCount >= 2) return { ok: false, why: '状态可能过期，请先刷新' };
+		var sys = this.selSys(), ver = this.selVer();
+		if (!sys || !ver) return { ok: false, why: '请选择系统与版本' };
+		var disk = this.findDisk(this.state.sel.disk);
+		if (!disk) return { ok: false, why: '未检测到可用硬盘' };
+		var du = this.diskUsable(disk);
+		if (!du.ok) return { ok: false, why: du.why };
+		return { ok: true, why: '' };
+	},
+
+	_installBtnText: function() {
+		var info = this.state.info;
+		if (this.state.busy === 'install-start') return '正在启动安装…';
+		if (this.isJobRunning()) return '安装进行中…';
+		if (!info.installed) return '确认安装 · 开始部署';
+		if (this._diskChanged()) return '确认切换硬盘并安装';
+		if (this._sameSel()) return '确认重新安装';
+		return '确认切换并安装';
+	},
+
+	updateInstallButton: function() {
+		var el = this.el;
+		if (!el || !el.btnInstall) return;
+		var r = this.installReady();
+		el.btnInstall.disabled = !r.ok;
+		el.btnInstall.setAttribute('aria-disabled', r.ok ? 'false' : 'true');
+		setText(el.btnInstall, this._installBtnText());
+		if (el.btnCancel) el.btnCancel.style.display = 'none';
+	},
+
 	updateInstallUI: function() {
 		var self = this;
+		var el = this.el;
 		var info = this.state.info;
-		var sys = this.selSys();
-		var ver = this.selVer();
+		if (!el || !info || !el.osGrid) return;
+		var sys = this.selSys(), ver = this.selVer();
+		if (!sys || !ver) {
+			this.updateInstallButton();
+			this.updateActionStates();
+			return;
+		}
 		if (this.state.sel.ver !== ver.ver) this.state.sel.ver = ver.ver;
 
 		this.renderDisks();
@@ -803,75 +1200,207 @@ return view.extend({
 		var curDataDir = (info.host && info.host.data_dir) || '';
 		var diskDir = disk ? disk.data_dir : curDataDir;
 		var diskChanged = !!(info.installed && disk && diskDir && diskDir !== curDataDir);
-
-		var running = !!(info.job && info.job.running);
+		var running = this.isJobRunning();
+		var busy = !!this.state.busy;
+		var lockPick = running || busy;
 		var sameOS = info.installed && info.os.id === sys.id && info.os.ver === ver.ver;
 		var same = sameOS && !diskChanged;
-		var key = [sys.id, ver.ver, info.installed ? info.os.id + '@' + info.os.ver : 'none', running ? 'run' : 'idle', this.state.sel.os, this.state.sel.ver].join('|');
 
-		/* 版本 pills：仅在选中系统/版本/安装状态变化时重建 */
-		if (this._verKey !== key) {
-			/* 但选中版本变化本身也要更新版本 pill 高亮：拆分为两个 key 更简单，这里统一重建后恢复 */
-			var vKey = [sys.id, this.state.sel.ver, info.installed ? info.os.id + '@' + info.os.ver : 'none', running ? 'r' : 'i'].join('|');
-			if (this._verKey !== vKey) {
-				this._verKey = vKey;
-				var html = '';
-				sys.versions.forEach(function(v) {
-					var isCur = info.installed && info.os.id === sys.id && info.os.ver === v.ver;
-					var active = v.ver === self.state.sel.ver;
-					html += '<button type="button" class="lbx-ver' + (active ? ' lbx-active' : '') + (isCur ? ' lbx-cur' : '') + '" data-ver="' + v.ver + '">' +
-						'<span class="lbx-ver-main"><b>' + v.label + '</b><small>' + v.ver + (v.codename ? ' · ' + v.codename : '') + '</small></span>' +
-						'<span class="lbx-ver-meta">' +
-							(v.note ? '<i>' + v.note + '</i>' : '') +
-							(isCur ? '<em>当前系统</em>' : '') +
-							'<span>↓ ' + v.size_mb + ' MB · 占用约 ' + v.installed_mb + ' MB</span>' +
-						'</span>' +
-					'</button>';
-				});
-				this.el.verRow.innerHTML = html;
-				/* 更新 OS 卡片的已安装标记与选中态 */
-				this.el.osGrid.querySelectorAll('.lbx-os').forEach(function(b) {
-					if (!b.getAttribute('data-os')) return;
-					b.classList.toggle('lbx-active', b.getAttribute('data-os') === sys.id);
-					var ck = b.querySelector('.lbx-os-check');
-					if (ck) ck.textContent = (b.getAttribute('data-os') === sys.id) ? '✓' : '';
-				});
-			}
+		/* 版本 pills：仅在系统/安装状态/轮询任务态变化时重建，选中切换只更新类名（不丢焦点、不闪动） */
+		var vKey = [
+			sys.id,
+			sys.versions.map(function(v) { return v.ver; }).join(','),
+			info.installed ? info.os.id + '@' + info.os.ver : 'none'
+		].join('|');
+		if (this._verKey !== vKey) {
+			this._verKey = vKey;
+			var html = '';
+			sys.versions.forEach(function(v) {
+				var isCur = info.installed && info.os.id === sys.id && info.os.ver === v.ver;
+				html += '<button type="button" class="lbx-ver" data-ver="' + escHtml(v.ver) + '" aria-pressed="false">' +
+					'<span class="lbx-ver-main"><b>' + escHtml(v.label) + '</b><small>' + escHtml(v.ver) + (v.codename ? ' · ' + escHtml(v.codename) : '') + '</small></span>' +
+					'<span class="lbx-ver-meta">' +
+						(v.note ? '<i>' + escHtml(v.note) + '</i>' : '') +
+						(isCur ? '<em>当前系统</em>' : '') +
+						'<span>↓ ' + v.size_mb + ' MB · 占用约 ' + v.installed_mb + ' MB</span>' +
+					'</span>' +
+				'</button>';
+			});
+			el.verRow.innerHTML = html;
 		}
+		el.verRow.querySelectorAll('.lbx-ver').forEach(function(b) {
+			var on = b.getAttribute('data-ver') === ver.ver;
+			b.classList.toggle('lbx-active', on);
+			b.setAttribute('aria-pressed', on ? 'true' : 'false');
+			b.disabled = lockPick;
+		});
 
-		this.el.summary.innerHTML = '<span class="lbx-sum-sys">' + sys.name + ' ' + ver.label + '</span>' +
-			'<span>版本 ' + ver.ver + '</span><span>下载 ' + ver.size_mb + ' MB</span><span>预计占用 ' + ver.installed_mb + ' MB</span>';
-		if (ver.codename) this.el.summary.innerHTML += '<span>' + ver.codename + '</span>';
+		/* OS 卡片：同步选中态 / 禁用 */
+		el.osGrid.querySelectorAll('.lbx-os[data-os]').forEach(function(b) {
+			var on = b.getAttribute('data-os') === sys.id;
+			b.classList.toggle('lbx-active', on);
+			b.setAttribute('aria-pressed', on ? 'true' : 'false');
+			b.disabled = lockPick;
+			var ck = b.querySelector('.lbx-os-check');
+			if (ck) ck.textContent = on ? '✓' : '';
+			var ar = b.querySelector('.lbx-os-arrow');
+			if (ar) ar.textContent = on ? '已选择' : '点击选择 →';
+		});
+		if (el.osMore) el.osMore.disabled = lockPick;
 
-		var noteCls = 'lbx-install-note', noteTxt = '', noteIco = 'ℹ';
-		if (running) {
+		/* 选择摘要 */
+		var sumHtml = '<span class="lbx-sum-sys">' + escHtml(sys.name + ' ' + ver.label) + '</span>' +
+			'<span>版本 ' + escHtml(ver.ver) + '</span><span>下载 ' + ver.size_mb + ' MB</span><span>预计占用 ' + ver.installed_mb + ' MB</span>' +
+			(ver.codename ? '<span>' + escHtml(ver.codename) + '</span>' : '');
+		setHTML(el.summary, sumHtml);
+
+		/* 说明条 */
+		var noteCls = 'lbx-install-note', noteTxt = '', noteWarn = false;
+		if (busy && this.state.busy === 'install-start') {
+			noteTxt = '正在启动安装任务，请稍候…';
+		} else if (running) {
 			noteTxt = '正在执行安装任务，完成后系统将自动切换为新系统并显示新的 IP。';
+		} else if (this.state.failCount >= 2) {
+			noteWarn = true;
+			noteTxt = '暂时无法获取最新状态（状态可能已过期），安装操作已暂停；请先点击「刷新」重试。';
+		} else if (busy) {
+			noteTxt = '有操作正在进行，完成后可继续选择与安装。';
 		} else if (!info.installed) {
 			noteTxt = '当前未安装系统。确认后开始下载并部署 ' + sys.name + ' ' + ver.label + '，安装位置 ' + (diskDir || '/opt/linuxbox') + '，全过程自动完成。';
 		} else if (diskChanged) {
-			noteCls += ' lbx-warn'; noteIco = '⚠';
+			noteWarn = true;
 			noteTxt = '将把 ' + sys.name + ' ' + ver.label + ' 全新安装到所选硬盘（' + diskDir + '/rootfs）；安装成功后原位置 ' + curDataDir + ' 的 LinuxBox 系统与数据会被清理，独立 IP 与 MAC 保持不变。';
 		} else if (same) {
-			noteCls += ' lbx-warn'; noteIco = '⚠';
+			noteWarn = true;
 			noteTxt = '将重新安装当前系统：现有 rootfs 会被清空并重新下载解压，系统内的软件与数据会丢失；独立 IP 与网络配置保持不变。';
 		} else {
-			noteCls += ' lbx-warn'; noteIco = '⚠';
-			noteTxt = '将替换当前系统 ' + (info.os.name || info.os.id + ' ' + info.os.ver) + '：rootfs 目录会被清空并重新安装为 ' +
+			noteWarn = true;
+			noteTxt = '将替换当前系统 ' + (info.os.name || (info.os.id + ' ' + info.os.ver)) + '：rootfs 目录会被清空并重新安装为 ' +
 				sys.name + ' ' + ver.label + '；独立 IP 与 MAC 保持不变' + (info.custom_password ? '，新系统的 root 密码将重置为 OpenWrt root 密码或你在此填写的新密码。' : '。');
 		}
-		this.el.note.className = noteCls;
-		this.el.note.innerHTML = '<span class="lbx-note-ico">' + noteIco + '</span><span>' + noteTxt + '</span>';
+		if (noteWarn) noteCls += ' lbx-warn';
+		if (el.note.className !== noteCls) el.note.className = noteCls;
+		var noteHtml = '<span class="lbx-note-ico" aria-hidden="true">' + noteIconSVG(noteWarn) + '</span><span>' + escHtml(noteTxt) + '</span>';
+		setHTML(el.note, noteHtml);
 
-		var btnTxt = running ? '安装进行中…' : (!info.installed ? '确认安装 · 开始部署' : (diskChanged ? '确认切换硬盘并安装' : (same ? '确认重新安装' : '确认切换并安装')));
-		this.el.btnInstall.textContent = btnTxt;
-		this.el.btnInstall.disabled = running;
-		this.el.installCard.classList.toggle('lbx-busy', running);
-		this.el.btnCancel.style.display = running ? 'none' : 'none'; /* 取消按钮放在进度面板内 */
-		this.el.osGrid.querySelectorAll('.lbx-os[data-os]').forEach(function(b) { b.disabled = running; });
-		this.el.verRow.querySelectorAll('.lbx-ver').forEach(function(b) { b.disabled = running; });
-		if (this.el.diskSelect) this.el.diskSelect.disabled = running;
+		/* 底部粘性栏摘要 */
+		var diskShort = this.diskShortName(disk);
+		setHTML(el.dockInfo,
+			'<b>' + escHtml(sys.name + ' ' + ver.label) + '</b>' +
+			'<small>' + escHtml(ver.ver + ' · ' + diskShort + (info.installed && same ? ' · 重装当前系统' : '')) + '</small>');
+
+		el.installCard.classList.toggle('lbx-busy', lockPick);
+		if (el.pwOpt) el.pwOpt.disabled = running || busy;
+		if (el.pwOptEye) el.pwOptEye.disabled = running || busy;
+
+		this._syncDraftBtn();
+		this.updateInstallButton();
+		this.updateActionStates();
 	},
 
+	clearDraft: function() {
+		if (!this.state || this.isBusy() || this.isJobRunning()) return;
+		this._draftClear();
+		var info = this.state.info, sel = this.state.sel;
+		sel.disk = '';
+		sel.diskDir = '';
+		this.state.osExpanded = false;
+		var isys = info.installed ? this.findSystem(info.os.id) : null;
+		var iver = isys ? this.findVersion(isys, info.os.ver) : null;
+		if (isys) {
+			sel.os = isys.id;
+			sel.ver = (iver || this.defVer(isys)).ver;
+		} else if (this.state.catalog.systems && this.state.catalog.systems.length) {
+			sel.os = this.state.catalog.default.os;
+			sel.ver = this.state.catalog.default.ver;
+		}
+		this._osBuildKey = '';
+		this._verKey = '';
+		this.renderCatalog(document.getElementById('lbx-root'));
+		this.updateInstallUI();
+		this.toast('已清除草稿选择', 'info', 1800);
+		if (this.el.btnInstall && !this.el.btnInstall.disabled) this.el.btnInstall.focus();
+	},
+
+	/* ---------- 动作按钮状态 ---------- */
+	updateActionStates: function() {
+		var el = this.el, info = this.state && this.state.info;
+		if (!el || !info) return;
+		var busy = !!this.state.busy;
+		var job = this.isJobRunning();
+		var stale = this.state.staleShown || this.state.failCount >= 2;
+		var lock = busy || stale;
+		var installed = !!info.installed, running = !!info.running;
+
+		el.btnStart.disabled = lock || job || !installed || running;
+		el.btnStop.disabled = lock || job || !installed || !running;
+		el.btnRestart.disabled = lock || job || !installed || !running;
+		/* 卸载不依赖是否装有子系统：未装系统时也应能卸载程序本身 */
+		el.btnUninstall.disabled = lock || job;
+		el.btnPasswd.disabled = lock || job || !installed || this.state.busy === 'passwd';
+		setText(el.btnPasswd, this.state.busy === 'passwd' ? '正在修改…' : '修改 root 密码');
+		el.pwInput.disabled = !installed || this.state.busy === 'passwd' || stale;
+		el.pwEye.disabled = !installed || this.state.busy === 'passwd' || stale;
+		el.btnRefresh.disabled = false;
+		setText(el.btnRefresh, this.state.refreshing ? '刷新中…' : '刷新');
+		el.copySsh.disabled = !running || !info.ip;
+
+		var cancelBtn = this.rootQ('#lbx-job-cancel');
+		if (cancelBtn) {
+			cancelBtn.disabled = lock || !job;
+			setText(cancelBtn, this.state.busy === 'cancel' ? '正在取消…' : '取消安装');
+		}
+
+		/* 乐观反馈：密码 / 电源操作进行中 */
+		if (this.state.busy === 'passwd') {
+			setText(el.pwBadge, '正在修改…');
+			if (el.pwBadge.className !== 'lbx-pill') el.pwBadge.className = 'lbx-pill';
+		}
+		if (this.state.busy === 'start' || this.state.busy === 'stop' || this.state.busy === 'restart') {
+			el.badgeState.className = 'lbx-badge lbx-warnbadge lbx-pending';
+			setText(el.badgeState, this.state.busy === 'start' ? '正在启动…' : (this.state.busy === 'stop' ? '正在停止…' : '正在重启…'));
+		}
+
+		this.updateInstallButton();
+		this._syncDraftBtn();
+	},
+
+	/* ---------- 状态过期提示 ---------- */
+	_updateStaleText: function() {
+		if (!this.state || !this.state.staleShown || !this.el || !this.el.staleText) return;
+		var age = this.state.lastOkAt ? Math.max(0, Math.floor((Date.now() - this.state.lastOkAt) / 1000)) : -1;
+		var ageTxt = age < 0 ? '尚无有效状态' : (age >= 60 ? Math.floor(age / 60) + ' 分钟前' : age + ' 秒前');
+		setText(this.el.staleText, '状态可能过期 · 上次更新于 ' + ageTxt + '，危险操作已暂停，点击「刷新」重试。');
+	},
+
+	updateStale: function(initial) {
+		if (!this.el || !this.el.stale) return;
+		var show = this.state.failCount >= 2;
+		if (initial && !this.state.staleShown && !show) { this.el.stale.hidden = true; this._syncUpdatedText(); return; }
+		if (this.state.staleShown === show) { this._updateStaleText(); return; }
+		this.state.staleShown = show;
+		this.el.stale.hidden = !show;
+		if (show) {
+			var self = this;
+			if (!this.state.ageTimer) this.state.ageTimer = setInterval(function() { self._updateStaleText(); }, 1000);
+		} else if (this.state.ageTimer) {
+			clearInterval(this.state.ageTimer);
+			this.state.ageTimer = null;
+		}
+		this._updateStaleText();
+		this.updateActionStates();
+		this.updateInstallUI();
+		this._syncUpdatedText();
+	},
+
+	_syncUpdatedText: function() {
+		if (!this.el || !this.el.updated) return;
+		var t = this.state.lastOkAt ? new Date(this.state.lastOkAt) : null;
+		var hh = function(n) { return (n < 10 ? '0' : '') + n; };
+		setText(this.el.updated, t ? ('状态更新于 ' + hh(t.getHours()) + ':' + hh(t.getMinutes()) + ':' + hh(t.getSeconds())) : '尚无有效状态');
+	},
+
+	/* ---------- 信息渲染 ---------- */
 	applyInfo: function(info) {
 		this.state.info = info;
 		var el = this.el;
@@ -883,16 +1412,26 @@ return view.extend({
 		this.state.jobPrevRunning = !!job.running;
 		if (wasRunning && !job.running) {
 			if (job.ok) {
+				this._draftClear();
 				if (job.os && job.ver) {
 					var sys = this.findSystem(job.os);
-					if (sys) { this.state.sel.os = job.os; this.state.sel.ver = job.ver; this._verKey = ''; }
+					if (sys) {
+						this.state.sel.os = job.os;
+						this.state.sel.ver = (this.findVersion(sys, job.ver) || this.defVer(sys)).ver;
+						this._verKey = '';
+						this._osBuildKey = '';
+						this.state.osExpanded = false;
+					}
 				}
 				this.toast('系统安装完成' + (info.ip ? ' · IP ' + info.ip : ''), 'ok', 5000);
 				this.renderCatalog(el.root || document.getElementById('lbx-root'));
+				this.announce('系统安装完成', true);
 			} else if (job.phase === 'cancelled') {
 				this.toast('已取消安装任务', 'warn', 3500);
+				this.announce('安装已取消', true);
 			} else {
 				this.toast('安装未完成：' + (job.message || '未知错误'), 'err', 6000);
+				this.announce('安装失败，请查看任务日志', true);
 			}
 		}
 
@@ -902,51 +1441,52 @@ return view.extend({
 		else if (info.running) { stateTxt = '● 运行中'; stateCls = 'lbx-badge lbx-ok'; }
 		else { stateTxt = '○ 已停止'; stateCls = 'lbx-badge lbx-warnbadge'; }
 		el.badgeState.className = stateCls;
-		el.badgeState.textContent = stateTxt;
-		el.badgeOs.textContent = info.installed ? (info.os.name || (info.os.id + ' ' + info.os.ver)) : '等待部署';
+		setText(el.badgeState, stateTxt);
+		setText(el.badgeOs, info.installed ? (info.os.name || (info.os.id + ' ' + info.os.ver)) : '等待部署');
 
 		el.heroInstalled.style.display = info.installed ? '' : 'none';
 		el.heroEmpty.style.display = info.installed ? 'none' : '';
 		if (info.installed) {
-			el.heroIp.textContent = info.running && info.ip ? info.ip : '—';
+			setText(el.heroIp, info.running && info.ip ? info.ip : '—');
+			var subHtml;
 			if (info.running) {
 				var gw = info.gateway ? ('网关 ' + info.gateway) : '';
-				el.heroSub.innerHTML = '<b>ssh root@' + (info.ip || '') + '</b>' +
+				subHtml = '<b>ssh root@' + escHtml(info.ip || '') + '</b>' +
 					(info.sshd ? '<span class="lbx-ssh-ok">SSH 已就绪</span>' : '<span class="lbx-ssh-bad">SSH 未就绪</span>') +
-					(gw ? '<span>' + gw + '</span>' : '') +
-					'<span>' + (info.os.name || '') + '</span>';
+					(gw ? '<span>' + escHtml(gw) + '</span>' : '') +
+					'<span>' + escHtml(info.os.name || '') + '</span>';
 			} else {
-				el.heroSub.innerHTML = '<span>系统已停止，点击下方「启动」恢复网络与 SSH</span>';
+				subHtml = '<span>系统已停止，点击下方「启动」恢复网络与 SSH</span>';
 			}
+			setHTML(el.heroSub, subHtml);
 			el.copySsh.style.display = (info.running && info.ip) ? '' : 'none';
-			el.copySsh.querySelector('#lbx-copy-ssh-txt').textContent = info.sudo ? '复制 SSH 命令' : '复制 SSH 命令';
 		}
 
-		el.stripOs.textContent = info.installed ? (info.os.name || (info.os.id + ' ' + info.os.ver)) : '未安装';
-		el.stripUp.textContent = info.installed ? (info.running ? fmtDur(info.uptime) : '已停止') : '—';
-		el.stripSize.textContent = info.installed ? fmtKB(info.rootfs_kb) : '—';
-		el.stripSsh.textContent = info.installed ? (info.sshd ? '运行中' : '未运行') : '—';
+		setText(el.stripOs, info.installed ? (info.os.name || (info.os.id + ' ' + info.os.ver)) : '未安装');
+		setText(el.stripUp, info.installed ? (info.running ? fmtDur(info.uptime) : '已停止') : '—');
+		setText(el.stripSize, info.installed ? fmtKB(info.rootfs_kb) : '—');
+		setText(el.stripSsh, info.installed ? (info.sshd ? '运行中' : '未运行') : '—');
 
 		/* ---------- 图表 ---------- */
 		var total = Number(host.disk_total_kb) || 0, free = Number(host.disk_free_kb) || 0;
 		var used = Math.max(0, total - free);
 		var usedPct = total > 0 ? clampNum(used / total * 100, 0, 100) : 0;
 		this.setRing('disk', usedPct);
-		var vDisk = this.rootQ('#lbx-v-disk'); if (vDisk) vDisk.textContent = Math.round(usedPct) + '%';
-		var dFree = this.rootQ('#lbx-disk-free'); if (dFree) dFree.textContent = fmtKB(free);
-		var dBar = this.rootQ('#lbx-disk-bar'); if (dBar) dBar.style.width = usedPct.toFixed(1) + '%';
+		var vDisk = this.rootQ('#lbx-v-disk'); if (vDisk) setText(vDisk, Math.round(usedPct) + '%');
+		var dFree = this.rootQ('#lbx-disk-free'); if (dFree) setText(dFree, fmtKB(free));
+		var dBar = this.rootQ('#lbx-disk-bar'); setWidth(dBar, usedPct);
 		var dSub = this.rootQ('#lbx-disk-sub');
-		if (dSub) dSub.textContent = '已用 ' + fmtKB(used) + ' / 共 ' + fmtKB(total) + ' · ' + ((host.data_dir) || '/opt/linuxbox');
+		if (dSub) setText(dSub, '已用 ' + fmtKB(used) + ' / 共 ' + fmtKB(total) + ' · ' + ((host.data_dir) || '/opt/linuxbox'));
 
 		var memT = Number(host.mem_total_kb) || 0, memA = Number(host.mem_avail_kb) || 0;
 		var memU = Math.max(0, memT - memA);
 		var memPct = memT > 0 ? clampNum(memU / memT * 100, 0, 100) : 0;
 		this.setRing('mem', memPct);
-		var vMem = this.rootQ('#lbx-v-mem'); if (vMem) vMem.textContent = Math.round(memPct) + '%';
-		var mAvail = this.rootQ('#lbx-mem-avail'); if (mAvail) mAvail.textContent = fmtKB(memA);
-		var mBar = this.rootQ('#lbx-mem-bar'); if (mBar) mBar.style.width = memPct.toFixed(1) + '%';
+		var vMem = this.rootQ('#lbx-v-mem'); if (vMem) setText(vMem, Math.round(memPct) + '%');
+		var mAvail = this.rootQ('#lbx-mem-avail'); if (mAvail) setText(mAvail, fmtKB(memA));
+		var mBar = this.rootQ('#lbx-mem-bar'); setWidth(mBar, memPct);
 		var mSub = this.rootQ('#lbx-mem-sub');
-		if (mSub) mSub.textContent = '已用 ' + fmtKB(memU) + ' / 共 ' + fmtKB(memT) + ' · 与 OpenWrt 共享';
+		if (mSub) setText(mSub, '已用 ' + fmtKB(memU) + ' / 共 ' + fmtKB(memT) + ' · 与 OpenWrt 共享');
 
 		/* CPU 使用率：两次采样差值 */
 		if (host.cpu_total) {
@@ -968,10 +1508,10 @@ return view.extend({
 			this.state.prevCpu = { total: Number(host.cpu_total), idle: Number(host.cpu_idle) };
 		}
 		var cpuNow = this.state.cpuNow == null ? 0 : this.state.cpuNow;
-		var vCpu = this.rootQ('#lbx-v-cpu'); if (vCpu) vCpu.textContent = Math.round(cpuNow);
+		var vCpu = this.rootQ('#lbx-v-cpu'); if (vCpu) setText(vCpu, String(Math.round(cpuNow)));
 		this.drawSpark();
 		var cSub = this.rootQ('#lbx-cpu-sub');
-		if (cSub) cSub.textContent = (host.cores || 0) + ' 核 · 负载 ' + (host.load1 != null ? host.load1 : '—') + ' · ' + (host.kernel || 'Linux');
+		if (cSub) setText(cSub, (host.cores || 0) + ' 核 · 负载 ' + (host.load1 != null ? host.load1 : '—') + ' · ' + (host.kernel || 'Linux'));
 
 		/* rootfs 占用 */
 		var rkb = Number(info.rootfs_kb) || 0;
@@ -979,40 +1519,32 @@ return view.extend({
 		this.setRing('root', rPct);
 		var vRoot = this.rootQ('#lbx-v-root');
 		if (vRoot) {
-			if (rkb >= 1024) { vRoot.textContent = (rkb / 1024).toFixed(0); var ru = this.rootQ('#lbx-v-root-unit'); if (ru) ru.textContent = 'MB'; }
-			else { vRoot.textContent = rkb; var ru2 = this.rootQ('#lbx-v-root-unit'); if (ru2) ru2.textContent = 'MB'; }
+			if (rkb >= 1024) { setText(vRoot, (rkb / 1024).toFixed(0)); var ru = this.rootQ('#lbx-v-root-unit'); if (ru) setText(ru, 'MB'); }
+			else { setText(vRoot, String(rkb)); var ru2 = this.rootQ('#lbx-v-root-unit'); if (ru2) setText(ru2, 'MB'); }
 		}
-		var rOs = this.rootQ('#lbx-root-os'); if (rOs) rOs.textContent = info.installed ? (info.os.name || '已安装') : '未安装';
-		var rCap = this.rootQ('#lbx-root-cap'); if (rCap) rCap.textContent = info.installed ? ('rootfs 占用 · ' + (info.os.ver || '')) : '等待安装系统';
-		var rBar = this.rootQ('#lbx-root-bar'); if (rBar) rBar.style.width = Math.max(rPct, info.installed ? 4 : 0).toFixed(1) + '%';
+		var rOs = this.rootQ('#lbx-root-os'); if (rOs) setText(rOs, info.installed ? (info.os.name || '已安装') : '未安装');
+		var rCap = this.rootQ('#lbx-root-cap'); if (rCap) setText(rCap, info.installed ? ('rootfs 占用 · ' + (info.os.ver || '')) : '等待安装系统');
+		var rBar = this.rootQ('#lbx-root-bar'); setWidth(rBar, Math.max(rPct, info.installed ? 4 : 0));
 		var rSub = this.rootQ('#lbx-root-sub');
-		if (rSub) rSub.textContent = info.installed ? ('系统盘剩余 ' + fmtKB(free) + ' · 占比 ' + rPct.toFixed(1) + '%') : '尚未部署根文件系统';
+		if (rSub) setText(rSub, info.installed ? ('系统盘剩余 ' + fmtKB(free) + ' · 占比 ' + rPct.toFixed(1) + '%') : '尚未部署根文件系统');
 
-		/* ---------- 安装说明 / 按钮 ---------- */
-		this.updateInstallUI();
-
-		/* ---------- 任务进度面板 ---------- */
-		this.updateJobPanel(job);
-
-		/* ---------- root 密码 ---------- */
+		/* ---------- root 密码状态 ---------- */
 		var pwBadge = el.pwBadge;
-		if (!info.installed) { pwBadge.textContent = '未安装'; pwBadge.className = 'lbx-pill lbx-pill-off'; }
-		else if (info.custom_password) { pwBadge.textContent = '已自定义密码'; pwBadge.className = 'lbx-pill lbx-pill-ok'; }
-		else { pwBadge.textContent = '默认：同 OpenWrt root'; pwBadge.className = 'lbx-pill'; }
-		el.pwInput.disabled = !info.installed;
-		el.pwEye.disabled = !info.installed;
-		el.btnPasswd.disabled = !info.installed || !!job.running;
-		el.pwOpt.disabled = !!job.running;
+		if (!info.installed) { setText(pwBadge, '未安装'); pwBadge.className = 'lbx-pill lbx-pill-off'; }
+		else if (info.custom_password) { setText(pwBadge, '已自定义密码'); pwBadge.className = 'lbx-pill lbx-pill-ok'; }
+		else { setText(pwBadge, '默认：同 OpenWrt root'); pwBadge.className = 'lbx-pill'; }
 
-		/* ---------- 控制 ---------- */
-		el.btnStart.disabled = !info.installed || info.running || !!job.running;
-		el.btnStop.disabled = !info.running || !!job.running;
-		el.btnRestart.disabled = !info.installed || !info.running || !!job.running;
-		el.btnRefresh.disabled = false;
-		el.btnUninstall.disabled = !info.installed || !!job.running;
+		/* ---------- 控制信息 ---------- */
 		var ipTxt = info.running && info.ip ? info.ip : '—';
-		el.cmdIp.textContent = ipTxt;
-		el.cmdIp2.textContent = info.running && info.ip ? info.ip : '—';
+		setText(el.cmdIp, ipTxt);
+		setText(el.cmdIp2, ipTxt);
+
+		/* ---------- 安装说明 / 按钮 / 任务面板 ---------- */
+		this.updateInstallUI();
+		this.updateJobPanel(job);
+		this.updateActionStates();
+		this._syncUpdatedText();
+		this._saveSnap(false);
 	},
 
 	rootQ: function(sel) {
@@ -1024,7 +1556,11 @@ return view.extend({
 		var r = this.rootQ('#lbx-ring-' + id);
 		if (!r) return;
 		pct = clampNum(pct, 0, 100);
-		r.style.strokeDashoffset = String(RING_C * (1 - pct / 100));
+		var rounded = Math.round(pct * 10) / 10;
+		if (!this._ringCache) this._ringCache = {};
+		if (this._ringCache[id] === rounded) return;
+		this._ringCache[id] = rounded;
+		r.style.strokeDashoffset = String(RING_C * (1 - rounded / 100));
 	},
 
 	drawSpark: function() {
@@ -1050,27 +1586,106 @@ return view.extend({
 		if (ar) ar.setAttribute('d', area);
 	},
 
+	/* ---------- 任务进度面板 ---------- */
+	updateLogJump: function() {
+		var logEl = this.rootQ('#lbx-job-log');
+		var jump = this.rootQ('#lbx-log-jump');
+		if (!logEl || !jump) return;
+		var canScroll = logEl.scrollHeight > logEl.clientHeight + 4;
+		jump.hidden = !!this.state.jobLogStick || !canScroll;
+	},
+
+	jumpLog: function() {
+		var logEl = this.rootQ('#lbx-job-log');
+		if (!logEl) return;
+		this.state.jobLogStick = true;
+		logEl.scrollTop = logEl.scrollHeight;
+		this.updateLogJump();
+		try { logEl.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+	},
+
+	scrollToJob: function() {
+		var p = this.el && this.el.jobPanel;
+		if (!p || !p.scrollIntoView) return;
+		try { p.scrollIntoView({ behavior: prefersReduced() ? 'auto' : 'smooth', block: 'start' }); }
+		catch (e) { try { p.scrollIntoView(); } catch (e2) { /* ignore */ } }
+	},
+
+	announce: function(text, immediate) {
+		var el = this.el && this.el.announce;
+		if (!el || !text) return;
+		var now = Date.now();
+		if (!immediate && now - (this.state.lastAnnounceAt || 0) < 1000) return;
+		if (text === this.state.lastAnnounce) return;
+		this.state.lastAnnounce = text;
+		this.state.lastAnnounceAt = now;
+		el.textContent = text;
+	},
+
 	updateJobPanel: function(job) {
 		var el = this.el;
-		if (!job || !job.present) {
-			el.jobPanel.style.display = 'none';
+		if (!el || !el.jobPanel) return;
+
+		var busyInstall = this.state.busy === 'install-start';
+		var hasJob = !!(job && job.present);
+
+		/* 启动安装的瞬间即展示占位面板（乐观更新） */
+		if (busyInstall) {
+			var wasHiddenP = el.jobPanel.style.display === 'none';
+			el.jobPanel.style.display = '';
+			if (wasHiddenP && this.state.focusJobOnShow) {
+				this.state.focusJobOnShow = false;
+				this.scrollToJob();
+			}
+			el.jobPanel.classList.remove('lbx-job-ok', 'lbx-job-fail');
+			el.jobPanel.classList.add('lbx-job-running');
+			var t0 = this.rootQ('#lbx-job-title'); if (t0) setText(t0, '正在启动安装任务…');
+			var m0 = this.rootQ('#lbx-job-msg'); if (m0) setText(m0, '正在准备任务环境，请稍候');
+			var p0 = this.rootQ('#lbx-job-pct'); if (p0) setText(p0, '0');
+			var f0 = this.rootQ('#lbx-job-fill');
+			if (f0) { f0.style.width = '0%'; f0.__lbxW = '0%'; f0.className = ''; }
+			if (el.jobBar) {
+				el.jobBar.setAttribute('aria-valuenow', '0');
+				el.jobBar.setAttribute('aria-valuetext', '0%，正在启动安装任务');
+			}
+			var s0 = this.rootQ('#lbx-job-spin'); if (s0) s0.style.display = '';
+			var c0 = this.rootQ('#lbx-job-cancel'); if (c0) c0.style.display = 'none';
+			var h0 = this.rootQ('#lbx-job-hint'); if (h0) setText(h0, '正在创建安装任务，随后会自动开始下载。');
+			var st0 = this.rootQ('#lbx-job-steps');
+			if (st0) st0.querySelectorAll('.lbx-step').forEach(function(st) { st.classList.remove('lbx-step-active', 'lbx-step-done'); });
+			return;
+		}
+
+		if (!hasJob) {
+			if (el.jobPanel.style.display !== 'none') el.jobPanel.style.display = 'none';
 			return;
 		}
 		var nowSrv = Number(this.state.info && this.state.info.now) || 0;
 		if (!job.running && job.done && nowSrv > 0 && job.updated_at > 0 && (nowSrv - job.updated_at) > 900) {
-			el.jobPanel.style.display = 'none';
+			if (el.jobPanel.style.display !== 'none') el.jobPanel.style.display = 'none';
 			return;
 		}
+
+		var wasHidden = el.jobPanel.style.display === 'none';
 		el.jobPanel.style.display = '';
+		if (wasHidden && this.state.focusJobOnShow) {
+			this.state.focusJobOnShow = false;
+			this.scrollToJob();
+		}
 		var running = !!job.running, done = !!job.done, ok = !!job.ok;
 		var pct = clampNum(job.percent || 0, 0, 100);
 
 		var pctEl = this.rootQ('#lbx-job-pct');
-		if (pctEl) pctEl.textContent = String(Math.round(pct));
+		if (pctEl) setText(pctEl, String(Math.round(pct)));
 		var fill = this.rootQ('#lbx-job-fill');
 		if (fill) {
-			fill.style.width = pct + '%';
-			fill.className = ok && done ? 'lbx-fill-ok' : (done && !ok ? 'lbx-fill-fail' : '');
+			setWidth(fill, pct);
+			var fcls = ok && done ? 'lbx-fill-ok' : (done && !ok ? 'lbx-fill-fail' : '');
+			if (fill.className !== fcls) fill.className = fcls;
+		}
+		if (el.jobBar) {
+			el.jobBar.setAttribute('aria-valuenow', String(Math.round(pct)));
+			el.jobBar.setAttribute('aria-valuetext', Math.round(pct) + '%' + (job.message ? '，' + job.message : ''));
 		}
 
 		var title = this.rootQ('#lbx-job-title');
@@ -1090,27 +1705,31 @@ return view.extend({
 		} else if (job.os) sysName = job.os + ' ' + job.ver;
 
 		if (running) {
-			if (title) title.textContent = '正在安装 ' + sysName;
+			if (title) setText(title, '正在安装 ' + sysName);
 			if (spin) spin.style.display = '';
 			if (cancelBtn) cancelBtn.style.display = '';
-			if (hint) hint.textContent = '页面会自动刷新进度，安装过程中请勿断电或刷新 OpenWrt。';
+			if (hint) setText(hint, '进度会自动更新；安装过程中请勿断电或刷新 OpenWrt。');
+			this.announce('安装进度 ' + Math.round(pct) + '%' + (job.message ? '，' + job.message : ''));
 		} else if (done && ok) {
-			if (title) title.textContent = '安装完成 · ' + sysName;
+			if (title) setText(title, '安装完成 · ' + sysName);
 			if (spin) spin.style.display = 'none';
 			if (cancelBtn) cancelBtn.style.display = 'none';
-			if (hint) hint.textContent = '已自动切换为新系统，可 SSH 登录或继续在页面管理。';
+			if (hint) setText(hint, '已自动切换为新系统，可 SSH 登录或继续在页面管理。');
+			if (this.state.lastAnnounce !== '安装完成') this.announce('安装完成', true);
 		} else if (job.phase === 'cancelled') {
-			if (title) title.textContent = '安装已取消';
+			if (title) setText(title, '安装已取消');
 			if (spin) spin.style.display = 'none';
 			if (cancelBtn) cancelBtn.style.display = 'none';
-			if (hint) hint.textContent = '可重新选择系统/版本后再次点击安装。';
+			if (hint) setText(hint, '可重新选择系统/版本后再次点击安装。');
+			if (this.state.lastAnnounce !== '安装已取消') this.announce('安装已取消', true);
 		} else {
-			if (title) title.textContent = '安装失败';
+			if (title) setText(title, '安装失败');
 			if (spin) spin.style.display = 'none';
 			if (cancelBtn) cancelBtn.style.display = 'none';
-			if (hint) hint.textContent = '请查看下方日志排查（常见原因：网络源不可达、磁盘空间不足）。';
+			if (hint) setText(hint, '请查看下方日志排查（常见原因：网络源不可达、磁盘空间不足）。');
+			if (this.state.lastAnnounce !== '安装失败') this.announce('安装失败', true);
 		}
-		if (msg) msg.textContent = job.message || '';
+		if (msg) setText(msg, job.message || '');
 
 		/* 步骤状态：data-min / data-max 区间 */
 		var steps = this.rootQ('#lbx-job-steps');
@@ -1129,86 +1748,327 @@ return view.extend({
 			});
 		}
 
-		/* 日志 */
+		/* 日志：增量追加；用户上滑后不再强制贴底 */
 		var logEl = this.rootQ('#lbx-job-log');
 		if (logEl) {
 			var txt = job.log || '';
 			if (txt !== this.state.jobLogText) {
-				var stick = (logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight) < 60 || logEl.textContent === '';
-				logEl.textContent = txt || '（暂无日志）';
-				this.state.jobLogText = txt;
-				if (stick) logEl.scrollTop = logEl.scrollHeight;
+				if (!txt) {
+					if (logEl.textContent !== '（暂无日志）') logEl.textContent = '（暂无日志）';
+					logEl.__placeholder = true;
+					this.state.jobLogText = '';
+					this.state.jobLogStick = true;
+				} else if (this.state.jobLogText && txt.indexOf(this.state.jobLogText) === 0) {
+					var add = txt.slice(this.state.jobLogText.length);
+					if (logEl.__placeholder) { logEl.textContent = ''; logEl.__placeholder = false; }
+					if (add) {
+						if (logEl.firstChild && logEl.firstChild.nodeType === 3 && logEl.childNodes.length === 1) {
+							logEl.firstChild.nodeValue += add;
+						} else {
+							logEl.appendChild(document.createTextNode(add));
+						}
+					}
+					this.state.jobLogText = txt;
+					if (this.state.jobLogStick) logEl.scrollTop = logEl.scrollHeight;
+				} else {
+					/* 首次展示 / 任务重置：整段替换 */
+					logEl.textContent = txt;
+					logEl.__placeholder = false;
+					this.state.jobLogText = txt;
+					if (this.state.jobLogStick || wasHidden) {
+						if (wasHidden) this.state.jobLogStick = true;
+						logEl.scrollTop = logEl.scrollHeight;
+					}
+				}
+				this.updateLogJump();
 			}
 		}
 	},
 
-	startPoll: function() {
+	/* ---------- 轮询 ---------- */
+	stopPoll: function() {
+		if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+	},
+
+	_teardown: function() {
+		this.stopPoll();
+		if (this.state && this.state.ageTimer) { clearInterval(this.state.ageTimer); this.state.ageTimer = null; }
+		if (document.__lbxVisHandler) { document.removeEventListener('visibilitychange', document.__lbxVisHandler); document.__lbxVisHandler = null; }
+		if (window.__lbxPageHide) { window.removeEventListener('pagehide', window.__lbxPageHide); window.__lbxPageHide = null; }
+	},
+
+	startPoll: function(immediate) {
 		var self = this;
-		if (this.timer) clearTimeout(this.timer);
-		var delay = this.isJobRunning() ? 900 : 2000;
-		this.timer = setTimeout(function() { self.refresh(); }, delay);
+		this.stopPoll();
+		if (!document.getElementById('lbx-root')) return;
+		if (!this.state || this.state.busy || this.state.inflight) return;
+		if (document.hidden) return;
+		var delay;
+		if (immediate) delay = 0;
+		else if (this.state.failCount > 0) delay = Math.min(30000, 2000 * Math.pow(2, Math.min(this.state.failCount - 1, 4)));
+		else delay = this.isJobRunning() ? 900 : 2000;
+		this.timer = setTimeout(function() {
+			self.timer = null;
+			self.refresh(false);
+		}, delay);
+	},
+
+	_fetchInfo: function() {
+		return fs.exec('/usr/sbin/linuxbox', ['info']).then(function(res) {
+			var out = (res && res.stdout) ? res.stdout.trim() : '';
+			try {
+				var info = JSON.parse(out);
+				return (info && typeof info === 'object') ? info : { ok: false, error: '返回内容不是有效 JSON' };
+			} catch (e) {
+				return { ok: false, error: '返回内容不是有效 JSON' };
+			}
+		}).catch(function(e) {
+			return { ok: false, error: String(e && e.message ? e.message : e) };
+		});
 	},
 
 	refresh: function(manual) {
 		var self = this;
-		if (!document.getElementById('lbx-root')) { if (this.timer) clearTimeout(this.timer); return; }
-		fs.exec('/usr/sbin/linuxbox', ['info']).then(function(res) {
-			var out = (res && res.stdout) ? res.stdout.trim() : '';
-			var info = null;
-			try { info = JSON.parse(out); } catch (e) { info = null; }
+		if (!this.state || !document.getElementById('lbx-root')) {
+			if (this.state) this._teardown();
+			return Promise.resolve();
+		}
+		if (this.state.busy) return Promise.resolve();
+		if (this.state.inflight) return this.state.inflight;
+
+		var reqId = ++this.state.refreshSeq;
+		var p = withTimeout(this._fetchInfo(), 12000).then(function(info) {
+			/* 已被更新的请求或状态变更取代：丢弃迟到响应 */
+			if (reqId !== self.state.refreshSeq) return;
 			if (info && info.ok) {
+				self.state.appliedSeq = reqId;
+				self.state.failCount = 0;
+				self.state.lastOkAt = Date.now();
+				self.updateStale();
 				self.applyInfo(info);
-			} else if (manual) {
-				self.toast('读取状态失败', 'err');
+			} else {
+				self.state.failCount++;
+				self.updateStale();
+				if (manual) self.toast('刷新失败：状态读取失败，将自动重试', 'err', 4000);
 			}
 		}).catch(function() {
-			/* 静默重试 */
+			if (reqId !== self.state.refreshSeq) return;
+			self.state.failCount++;
+			self.updateStale();
+			if (manual) self.toast('刷新失败：状态读取超时，将自动重试', 'err', 4000);
 		}).then(function() {
-			self.startPoll();
+			if (self.state.inflight === p) self.state.inflight = null;
+			if (reqId === self.state.refreshSeq) self.startPoll();
+		});
+		this.state.inflight = p;
+		return p;
+	},
+
+	manualRefresh: function() {
+		var self = this;
+		if (!this.state) return;
+		if (this.state.busy) { this.toast('有操作正在进行，请稍候再刷新', 'warn', 2500); return; }
+		if (this.state.refreshing) return;
+		if (this.state.inflight) { return; }
+		this.state.refreshing = true;
+		this.updateActionStates();
+		this.refresh(true).then(function() {
+			self.state.refreshing = false;
+			self.updateActionStates();
+			if (self.state.failCount === 0) self.toast('状态已刷新', 'ok', 1400);
 		});
 	},
 
-	/* ---------- 操作 ---------- */
-	ctl: function(cmd, msg) {
+	_waitFor: function(predicate, timeoutMs, token) {
 		var self = this;
-		this.toast(msg || '执行中…', 'info', 2000);
+		var t0 = Date.now();
+		return new Promise(function(resolve) {
+			function check() {
+				if (token != null && self.state.busyToken !== token) { resolve(null); return; }
+				withTimeout(self._fetchInfo(), 8000).then(function(info) {
+					if (token != null && self.state.busyToken !== token) { resolve(null); return; }
+					if (info && info.ok && predicate(info)) { resolve(info); return; }
+					if (Date.now() - t0 >= timeoutMs) { resolve(null); return; }
+					setTimeout(check, 500);
+				}).catch(function() {
+					if (Date.now() - t0 >= timeoutMs) { resolve(null); return; }
+					setTimeout(check, 700);
+				});
+			}
+			check();
+		});
+	},
+
+	waitForState: function(wantRunning, timeoutMs, token) {
+		if (wantRunning) {
+			return this._waitFor(function(info) { return !!info.running && !!info.ip; }, timeoutMs, token);
+		}
+		return this._waitFor(function(info) { return !info.running; }, timeoutMs, token);
+	},
+
+	waitForJob: function(timeoutMs, token) {
+		return this._waitFor(function(info) {
+			return !!(info.job && (info.job.running || info.job.done || info.job.present));
+		}, timeoutMs, token);
+	},
+
+	/* ---------- 忙碌状态（操作互斥） ---------- */
+	setBusy: function(op) {
+		if (!this.state) return;
+		this.state.busy = op;
+		this.state.busyToken = (this.state.busyToken || 0) + 1;
+		this.stopPoll();
+		/* 使操作前发出的状态请求失效，避免迟到响应覆盖乐观状态 */
+		if (this.state.inflight) {
+			this.state.refreshSeq++;
+			this.state.inflight = null;
+		}
+		if (this.el && this.el.root) this.el.root.setAttribute('aria-busy', 'true');
+		if (op === 'install-start') {
+			this.state.focusJobOnShow = true;
+			this.updateJobPanel(this.state.info && this.state.info.job);
+		}
+		this.updateActionStates();
+		this.updateInstallUI();
+	},
+
+	clearBusy: function() {
+		if (!this.state) return;
+		var op = this.state.busy;
+		this.state.busy = null;
+		this.state.busyToken = (this.state.busyToken || 0) + 1;
+		if (this.el && this.el.root) this.el.root.setAttribute('aria-busy', this.isJobRunning() ? 'true' : 'false');
+		if (op === 'install-start' && this.el) {
+			this.updateJobPanel(this.state.info && this.state.info.job);
+		}
+		this.updateActionStates();
+		this.updateInstallUI();
+	},
+
+	/* ---------- 操作 ---------- */
+	ctl: function(cmd) {
+		var self = this;
+		if (this.state.busy) { this.toast('有操作正在进行，请稍候', 'warn', 2500); return; }
+		if (this.isJobRunning()) { this.toast('安装任务进行中，暂时无法执行该操作', 'warn', 3000); return; }
+		if (this.state.failCount >= 2) { this.toast('状态可能已过期，请先点击「刷新」', 'warn', 3000); return; }
+
+		var label = cmd === 'start' ? '正在启动…' : (cmd === 'stop' ? '正在停止…' : '正在重启…');
+		this.setBusy(cmd);
+		var token = this.state.busyToken;
+		this.toast(label, 'info', 1800);
+
 		fs.exec('/usr/sbin/linuxbox', [cmd]).then(function(res) {
 			if (res && res.code === 0) {
-				self.toast((cmd === 'start' ? '已启动' : cmd === 'stop' ? '已停止' : '已重启') + (res.stdout ? '' : ''), 'ok');
-			} else {
-				var e = ((res && (res.stderr || res.stdout)) || '').trim().split('\n').pop();
-				self.toast('操作失败：' + (e || '未知错误'), 'err', 5000);
+				return self.waitForState(cmd !== 'stop', 15000, token).then(function(info) {
+					self.clearBusy();
+					if (info) {
+						self.state.appliedSeq++;
+						self.state.failCount = 0;
+						self.state.lastOkAt = Date.now();
+						self.updateStale();
+						self.applyInfo(info);
+						if (cmd !== 'stop' && !info.sshd) {
+							self.toast('已启动，但 SSH 服务尚未就绪，请查看日志', 'warn', 5000);
+						} else {
+							var doneTxt = cmd === 'start' ? ('已启动' + (info.ip ? ' · ' + info.ip : '')) : (cmd === 'stop' ? '已停止' : '已重启');
+							self.toast(doneTxt, 'ok', 3000);
+						}
+					} else {
+						self.toast('命令已执行，但状态确认超时，请点击「刷新」查看', 'warn', 5000);
+					}
+					self.startPoll();
+				});
 			}
-			self.refresh();
-		}).catch(function(e) {
-			self.toast('操作失败：' + String(e && e.message ? e.message : e), 'err');
-			self.refresh();
+			var e = ((res && (res.stderr || res.stdout)) || '').trim().split('\n').pop();
+			self.clearBusy();
+			self.toast('操作失败：' + (e || '未知错误'), 'err', 5000);
+			self.refresh(false);
+		}).catch(function(err) {
+			self.clearBusy();
+			self.toast('操作失败：' + String(err && err.message ? err.message : err), 'err', 5000);
+			self.refresh(false);
 		});
 	},
 
 	uninstall: function() {
 		var self = this;
+		if (this.state.busy) return;
+		this.setBusy('uninstall');
+		var token = this.state.busyToken;
+		var settled = false;
+		this.toast('正在卸载 LinuxBox…', 'info', 2500);
+
+		function finish() {
+			if (settled || token !== self.state.busyToken) return;
+			settled = true;
+			self.clearBusy();
+			self._teardown();
+			self._draftClear();
+			try { sessionStorage.removeItem(SNAP_KEY); } catch (e) { /* ignore */ }
+			var root = document.getElementById('lbx-root');
+			if (!root) return;
+			root.setAttribute('aria-busy', 'false');
+			/* 保留页面内联样式（#lbx-root 作用域），否则欢迎卡会失去样式 */
+			var styleEl = root.querySelector('style');
+			var styleHtml = styleEl ? styleEl.outerHTML : '';
+			root.innerHTML = styleHtml +
+				'<div class="lbx-card lbx-uninstalled">' +
+					'<div class="lbx-uninstalled-ico" aria-hidden="true">' + waveSVG(44) + '</div>' +
+					'<div class="lbx-h2 lbx-uninstalled-title">LinuxBox 已卸载</div>' +
+					'<div class="lbx-muted lbx-uninstalled-sub">rootfs、数据目录、虚拟网络与页面文件均已清理。可重新运行安装包再次安装。</div>' +
+					'<button type="button" class="lbx-btn" id="lbx-reload">返回管理首页</button>' +
+				'</div>';
+			var rb = document.getElementById('lbx-reload');
+			if (rb) rb.addEventListener('click', function() {
+				/* 页面文件已随卸载删除，直接回 LuCI 管理首页而不是刷新已不存在的路由 */
+				var i = location.pathname.indexOf('/cgi-bin/luci');
+				if (i >= 0) location.href = location.pathname.slice(0, i) + '/cgi-bin/luci/';
+				else location.reload();
+			});
+		}
+
+		function fail(msg) {
+			if (settled || token !== self.state.busyToken) return;
+			settled = true;
+			self.clearBusy();
+			self.toast('卸载失败：' + (msg || '未知错误'), 'err', 5000);
+			if (document.getElementById('lbx-root')) self.refresh(false);
+		}
+
+		/* 卸载会移除页面文件并重载 rpcd，fs.exec 的响应可能中途丢失：
+		   以页面文件是否仍可访问作为完成依据，避免界面卡在“正在卸载”。 */
 		fs.exec('/usr/sbin/linuxbox', ['uninstall']).then(function(res) {
-			if (res && res.code === 0) {
-				document.getElementById('lbx-root').innerHTML =
-					'<div class="lbx-card" style="padding:34px;text-align:center">' +
-					'<div style="font-size:44px">👋</div>' +
-					'<div class="lbx-h2" style="justify-content:center;margin-top:12px">LinuxBox 已卸载</div>' +
-					'<div class="lbx-muted" style="margin-top:10px">rootfs、数据目录、虚拟网络与页面文件均已清理。可重新运行安装包再次安装。</div></div>';
-			} else {
-				var e = ((res && (res.stderr || res.stdout)) || '').trim().split('\n').pop();
-				self.toast('卸载失败：' + (e || '未知错误'), 'err', 5000);
-			}
-		}).catch(function(e) {
-			self.toast('卸载失败：' + String(e && e.message ? e.message : e), 'err');
-		});
+			if (res && res.code === 0) finish();
+			else fail(((res && (res.stderr || res.stdout)) || '').trim().split('\n').pop());
+		}).catch(function() { /* 连接被 rpcd 重载中断，交给页面探活判定 */ });
+
+		var deadline = Date.now() + 45000;
+		function probe() {
+			if (settled || token !== self.state.busyToken) return;
+			fetch('/luci-static/resources/view/linuxbox/main.js?lbx-probe=' + Date.now(), { method: 'HEAD', cache: 'no-store' })
+				.then(function(r) {
+					if (settled || token !== self.state.busyToken) return;
+					if (!r.ok) { finish(); return; }
+					if (Date.now() > deadline) { fail('卸载超时，请刷新页面确认'); return; }
+					setTimeout(probe, 600);
+				})
+				.catch(function() {
+					if (settled || token !== self.state.busyToken) return;
+					if (Date.now() > deadline) { fail('网络连接异常，请刷新页面确认'); return; }
+					setTimeout(probe, 600);
+				});
+		}
+		setTimeout(probe, 400);
 	},
 
 	confirmInstall: function() {
 		var self = this;
-		if (this.isJobRunning()) { this.toast('已有安装任务正在进行', 'warn'); return; }
+		if (this.state.busy) { this.toast('有操作正在进行，请稍候', 'warn', 2500); return; }
+		if (this.isJobRunning()) { this.toast('已有安装任务正在进行', 'warn', 3000); return; }
+		if (this.state.failCount >= 2) { this.toast('状态可能已过期，请先点击「刷新」', 'warn', 3000); return; }
 		var info = this.state.info;
 		var sys = this.selSys(), ver = this.selVer();
+		if (!sys || !ver) { this.toast('系统目录为空，无法安装', 'warn', 4000); return; }
 		var disk = this.findDisk(this.state.sel.disk) || (info.disks && info.disks[0]);
 		if (!disk) { this.toast('未检测到可用硬盘，请检查硬盘挂载', 'warn', 4000); return; }
 		var du = this.diskUsable(disk);
@@ -1219,8 +2079,8 @@ return view.extend({
 		var same = sameOS && !diskChanged;
 		var replacing = info.installed && !same;
 		var pw = this.el.pwOpt.value || '';
-		if (pw && (pw.length < 4 || pw.length > 64 || pw.indexOf(':') >= 0)) {
-			this.toast('root 密码需为 4–64 位且不能包含冒号', 'warn', 4000);
+		if (pw && (pw.length < 4 || pw.length > 64 || pw.indexOf(':') >= 0 || pw.indexOf('\n') >= 0)) {
+			this.toast('root 密码需为 4–64 位且不能包含冒号或换行', 'warn', 4000);
 			return;
 		}
 
@@ -1244,12 +2104,12 @@ return view.extend({
 		});
 		if (diskChanged) {
 			body.push(E('div', { 'class': 'lbx-mwarn' },
-				'⚠ 新系统将安装到所选硬盘 ' + disk.data_dir + '；安装成功后原位置 ' + curDataDir + ' 上的 LinuxBox 系统与数据会被删除，该硬盘上的其他文件不受影响。'));
+				'注意：新系统将安装到所选硬盘 ' + disk.data_dir + '；安装成功后原位置 ' + curDataDir + ' 上的 LinuxBox 系统与数据会被删除，该硬盘上的其他文件不受影响。'));
 		} else if (replacing || same) {
 			body.push(E('div', { 'class': 'lbx-mwarn' },
 				replacing
-					? '⚠ 将清空现有 rootfs 并安装新系统，系统内已有软件与数据会丢失；独立 IP / MAC 保持不变。'
-					: '⚠ 将清空当前 rootfs 并重新下载解压，系统内已有软件与数据会丢失。'));
+					? '注意：将清空现有 rootfs 并安装新系统，系统内已有软件与数据会丢失；独立 IP / MAC 保持不变。'
+					: '注意：将清空当前 rootfs 并重新下载解压，系统内已有软件与数据会丢失。'));
 		}
 		if (disk.kind === 'unmounted') {
 			body.push(E('div', { 'class': 'lbx-mhint' },
@@ -1265,6 +2125,7 @@ return view.extend({
 			tone: (replacing || same || diskChanged) ? 'warn' : 'primary',
 			body: body,
 			okText: okText,
+			cancelText: '取消',
 			onOk: function() {
 				self.startInstall(sys, ver, pw, disk.id);
 			}
@@ -1273,31 +2134,57 @@ return view.extend({
 
 	startInstall: function(sys, ver, pw, diskId) {
 		var self = this;
-		this.toast('正在启动安装任务…', 'info', 2000);
+		if (this.state.busy || this.isJobRunning()) { this.toast('已有安装任务正在进行', 'warn', 3000); return; }
+		this.setBusy('install-start');
+		var token = this.state.busyToken;
 		fs.exec('/usr/sbin/linuxbox', ['install', sys.id, ver.ver, pw || '', '1', diskId || '']).then(function(res) {
-			var out = ((res && res.stdout) || '').trim();
 			if (res && res.code === 0) {
-				self.state.jobPrevRunning = true;
-				self.toast('安装任务已启动', 'ok');
-				self.refresh();
-			} else {
-				var e = ((res && (res.stderr || res.stdout)) || '').trim().split('\n').pop();
-				self.toast('启动安装失败：' + (e || out || '未知错误'), 'err', 6000);
-				self.refresh();
+				return self.waitForJob(10000, token).then(function(info) {
+					self.clearBusy();
+					if (info) {
+						self.state.appliedSeq++;
+						self.state.failCount = 0;
+						self.state.lastOkAt = Date.now();
+						self.state.jobPrevRunning = !!(info.job && info.job.running);
+						self.updateStale();
+						self.applyInfo(info);
+						if (info.job && info.job.running) self.toast('安装任务已启动', 'ok', 2500);
+						else if (info.job && info.job.done && info.job.ok) self.toast('安装任务已快速完成', 'ok', 3000);
+						else self.toast('安装任务未运行，请查看任务面板', 'warn', 4000);
+					} else {
+						self.toast('安装命令已提交，任务启动较慢，正在刷新状态…', 'info', 3500);
+					}
+					self.startPoll();
+				});
 			}
-		}).catch(function(e) {
-			self.toast('启动安装失败：' + String(e && e.message ? e.message : e), 'err', 6000);
+			var e = ((res && (res.stderr || res.stdout)) || '').trim().split('\n').pop();
+			self.clearBusy();
+			self.toast('启动安装失败：' + (e || '未知错误'), 'err', 6000);
+			self.refresh(false);
+		}).catch(function(err) {
+			self.clearBusy();
+			self.toast('启动安装失败：' + String(err && err.message ? err.message : err), 'err', 6000);
+			self.refresh(false);
 		});
 	},
 
 	cancelJob: function() {
 		var self = this;
+		if (this.state.busy || !this.isJobRunning()) return;
 		this.modalConfirm('取消安装任务', '已下载/解压的文件会被清理，系统停留在当前状态，可稍后重新安装。', '取消任务', 'warn', function() {
-			fs.exec('/usr/sbin/linuxbox', ['install-stop']).then(function() {
-				self.toast('已取消安装', 'warn');
-				self.refresh();
-			}).catch(function(e) {
-				self.toast('取消失败：' + String(e && e.message ? e.message : e), 'err');
+			self.setBusy('cancel');
+			fs.exec('/usr/sbin/linuxbox', ['install-stop']).then(function(res) {
+				self.clearBusy();
+				if (res && res.code === 0) self.toast('已取消安装', 'warn', 3000);
+				else {
+					var e = ((res && (res.stderr || res.stdout)) || '').trim().split('\n').pop();
+					self.toast('取消失败：' + (e || '未知错误'), 'err', 4000);
+				}
+				self.refresh(false);
+			}).catch(function(err) {
+				self.clearBusy();
+				self.toast('取消失败：' + String(err && err.message ? err.message : err), 'err', 4000);
+				self.refresh(false);
 			});
 		}, '继续安装');
 	},
@@ -1306,11 +2193,15 @@ return view.extend({
 		var self = this;
 		var info = this.state.info;
 		if (!info.installed) { this.toast('请先安装系统', 'warn'); return; }
+		if (this.state.busy) { this.toast('有操作正在进行，请稍候', 'warn', 2500); return; }
+		if (this.isJobRunning()) { this.toast('安装任务进行中，请稍后再修改密码', 'warn', 3000); return; }
+		if (this.state.failCount >= 2) { this.toast('状态可能已过期，请先点击「刷新」', 'warn', 3000); return; }
 		var pw = this.el.pwInput.value || '';
 		if (pw.length < 4 || pw.length > 64) { this.toast('密码长度需为 4–64 位', 'warn'); return; }
-		if (pw.indexOf(':') >= 0) { this.toast('密码不能包含冒号', 'warn'); return; }
-		this.el.btnPasswd.disabled = true;
+		if (pw.indexOf(':') >= 0 || pw.indexOf('\n') >= 0) { this.toast('密码不能包含冒号或换行', 'warn'); return; }
+		this.setBusy('passwd');
 		fs.exec('/usr/sbin/linuxbox', ['passwd', pw]).then(function(res) {
+			self.clearBusy();
 			if (res && res.code === 0) {
 				self.el.pwInput.value = '';
 				self.updateStrength('');
@@ -1319,11 +2210,11 @@ return view.extend({
 				var e = ((res && (res.stderr || res.stdout)) || '').trim().split('\n').pop();
 				self.toast('修改失败：' + (e || '未知错误'), 'err', 5000);
 			}
-			self.el.btnPasswd.disabled = false;
-			self.refresh();
-		}).catch(function(e) {
-			self.el.btnPasswd.disabled = false;
-			self.toast('修改失败：' + String(e && e.message ? e.message : e), 'err', 5000);
+			self.refresh(false);
+		}).catch(function(err) {
+			self.clearBusy();
+			self.toast('修改失败：' + String(err && err.message ? err.message : err), 'err', 5000);
+			self.refresh(false);
 		});
 	},
 
@@ -1340,7 +2231,7 @@ return view.extend({
 			if (i < score) segs[i].className = 'on s' + score;
 		}
 		var txt = ['', '弱', '一般', '较强', '很强'][score];
-		this.el.pwStrengthTxt.textContent = pw ? ('强度：' + txt) : '4–64 位，建议字母 + 数字 + 符号组合';
+		setText(this.el.pwStrengthTxt, pw ? ('强度：' + txt) : '4–64 位，建议字母 + 数字 + 符号组合');
 	},
 
 	/* ---------- 剪贴板 / 提示 / 弹窗 ---------- */
@@ -1366,45 +2257,111 @@ return view.extend({
 	toast: function(text, type, ms) {
 		var el = this.el && this.el.toast;
 		if (!el) return;
-		el.textContent = text;
-		el.className = 'lbx-toast lbx-show ' + (type ? 'lbx-toast-' + type : '');
+		el.setAttribute('aria-live', type === 'err' ? 'assertive' : 'polite');
+		setText(el, text);
+		el.className = 'lbx-toast lbx-show' + (type ? ' lbx-toast-' + type : '');
 		var self = this;
 		if (this.state.toastTimer) clearTimeout(this.state.toastTimer);
 		this.state.toastTimer = setTimeout(function() {
 			if (el) el.className = 'lbx-toast';
+			self.state.toastTimer = null;
 		}, ms || 3000);
 	},
 
 	openModal: function(opt) {
 		var self = this;
-		var modal = this.el.modal;
+		var modal = this.el && this.el.modal;
 		if (!modal) return;
+		if (this.state.modalCloseTimer) { clearTimeout(this.state.modalCloseTimer); this.state.modalCloseTimer = null; }
+		this._modalSeq = (this._modalSeq || 0) + 1;
+		var token = this._modalSeq;
+		var lastFocus = document.activeElement;
+
 		while (modal.firstChild) modal.removeChild(modal.firstChild);
-		var okBtn = E('button', { 'class': 'lbx-btn ' + (opt.tone === 'danger' ? 'lbx-btn-danger' : 'lbx-btn-primary'), type: 'button' }, opt.okText || '确认');
-		var cancelBtn = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button' }, opt.cancelText || '取消');
+		var okBtn = E('button', { 'class': 'lbx-btn ' + (opt.tone === 'danger' ? 'lbx-btn-danger' : 'lbx-btn-primary'), type: 'button', id: 'lbx-modal-ok' }, opt.okText || '确认');
+		var cancelBtn = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-modal-cancel' }, opt.cancelText || '取消');
+		var closeBtn = E('button', { 'class': 'lbx-modal-x', type: 'button', 'aria-label': '关闭对话框' }, closeSVG());
+
+		var closed = false;
 		var close = function() {
+			if (closed) return;
+			closed = true;
 			modal.classList.remove('lbx-modal-show');
-			setTimeout(function() { if (modal) modal.style.display = 'none'; }, 180);
 			self.state.modal = null;
+			self.state.modalCloseTimer = setTimeout(function() {
+				modal.style.display = 'none';
+				modal.setAttribute('aria-hidden', 'true');
+				self.state.modalCloseTimer = null;
+				if (lastFocus && lastFocus.focus && document.contains(lastFocus) && !lastFocus.disabled) {
+					try { lastFocus.focus({ preventScroll: true }); } catch (e) { try { lastFocus.focus(); } catch (e2) { /* ignore */ } }
+				}
+			}, prefersReduced() ? 0 : 190);
 		};
+
 		cancelBtn.addEventListener('click', close);
+		closeBtn.addEventListener('click', close);
 		okBtn.addEventListener('click', function() {
+			if (okBtn.disabled) return;
+			okBtn.disabled = true;
+			var fn = opt.onOk;
 			close();
-			if (opt.onOk) setTimeout(opt.onOk, 60);
+			if (fn) fn();
 		});
-		var card = E('div', { 'class': 'lbx-modal-card lbx-tone-' + (opt.tone || 'primary') }, [
+
+		var card = E('div', {
+			'class': 'lbx-modal-card lbx-tone-' + (opt.tone || 'primary'),
+			role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'lbx-modal-title', 'aria-describedby': 'lbx-modal-body'
+		}, [
 			E('div', { 'class': 'lbx-modal-head' }, [
-				E('div', { 'class': 'lbx-modal-title' }, opt.title || '确认操作'),
-				E('button', { 'class': 'lbx-modal-x', type: 'button', title: '关闭' }, '×')
+				E('div', { 'class': 'lbx-modal-title', id: 'lbx-modal-title' }, opt.title || '确认操作'),
+				closeBtn
 			]),
-			E('div', { 'class': 'lbx-modal-body' }, opt.body || []),
+			E('div', { 'class': 'lbx-modal-body', id: 'lbx-modal-body' }, opt.body || []),
 			E('div', { 'class': 'lbx-modal-foot' }, [ cancelBtn, okBtn ])
 		]);
-		card.querySelector('.lbx-modal-x').addEventListener('click', close);
 		modal.appendChild(card);
 		modal.style.display = 'flex';
-		requestAnimationFrame(function() { modal.classList.add('lbx-modal-show'); });
-		this.state.modal = { close: close };
+		modal.setAttribute('aria-hidden', 'false');
+		modal.classList.remove('lbx-modal-show');
+		void modal.offsetWidth;
+		requestAnimationFrame(function() {
+			if (token === self._modalSeq && !closed) modal.classList.add('lbx-modal-show');
+		});
+		this.state.modal = { close: close, token: token, card: card };
+		var focusTarget = (opt.tone === 'danger' || opt.tone === 'warn') ? cancelBtn : okBtn;
+		requestAnimationFrame(function() {
+			if (token === self._modalSeq && !closed) { try { focusTarget.focus(); } catch (e) { /* ignore */ } }
+		});
+	},
+
+	closeModal: function() {
+		if (this.state && this.state.modal) this.state.modal.close();
+	},
+
+	onModalKey: function(ev) {
+		if (!this.state || !this.state.modal) return;
+		if (ev.key === 'Escape' || ev.key === 'Esc') {
+			ev.preventDefault();
+			ev.stopPropagation();
+			this.closeModal();
+			return;
+		}
+		if (ev.key !== 'Tab') return;
+		var card = this.state.modal.card;
+		if (!card) return;
+		var list = card.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+		var f = [];
+		for (var i = 0; i < list.length; i++) {
+			if (!list[i].disabled && list[i].offsetParent !== null) f.push(list[i]);
+		}
+		if (!f.length) { ev.preventDefault(); return; }
+		var first = f[0], last = f[f.length - 1];
+		var active = document.activeElement;
+		if (ev.shiftKey) {
+			if (active === first || !card.contains(active)) { ev.preventDefault(); last.focus(); }
+		} else {
+			if (active === last || !card.contains(active)) { ev.preventDefault(); first.focus(); }
+		}
 	},
 
 	modalConfirm: function(title, text, okText, tone, onOk, cancelText) {
@@ -1412,7 +2369,7 @@ return view.extend({
 			E('div', { 'class': 'lbx-mtext' }, text),
 			E('div', { 'class': 'lbx-mhint' }, '点击确认后立即执行。')
 		];
-		this.openModal({ title: title, tone: tone, body: body, okText: okText, cancelText: cancelText, onOk: onOk });
+		this.openModal({ title: title, tone: tone, body: body, okText: okText, cancelText: cancelText || '取消', onOk: onOk });
 	},
 
 	/* ---------- 样式 ---------- */
@@ -1431,24 +2388,43 @@ return view.extend({
 	--lbx-warn-bg: var(--mf-warn-bg, #fff5d6);
 	--lbx-danger: var(--mf-danger-fg, #cf222e);
 	--lbx-danger-bg: var(--mf-danger-bg, #ffebec);
-	--lbx-shadow: var(--mf-shadow, 0 10px 30px rgba(15, 23, 42, 0.06));
+	--lbx-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 10px 26px -18px rgba(15, 23, 42, .18);
 	display: flex;
 	flex-direction: column;
 	gap: 16px;
 	max-width: 1240px;
 	margin: 0 auto;
-	padding: 6px 2px 34px;
+	padding: 6px 2px 40px;
 	color: var(--lbx-ink);
 	font-family: inherit;
 	-webkit-font-smoothing: antialiased;
 }
 #lbx-root, #lbx-root * { box-sizing: border-box; }
+#lbx-root [hidden] { display: none !important; }
 #lbx-root button { font-family: inherit; cursor: pointer; }
 #lbx-root button:disabled { cursor: not-allowed; }
+#lbx-root button:focus-visible, #lbx-root a:focus-visible, #lbx-root [tabindex]:focus-visible { outline: 2px solid var(--lbx-accent); outline-offset: 2px; }
+#lbx-root .lbx-input:focus-visible, #lbx-root .lbx-select:focus-visible { outline: none; }
 #lbx-root .lbx-muted { color: var(--lbx-muted); font-size: 13px; line-height: 1.6; }
 #lbx-root .lbx-hint { color: var(--lbx-muted); font-size: 12px; line-height: 1.55; }
 #lbx-root .lbx-h2 { display: flex; align-items: center; font-size: 17px; font-weight: 800; letter-spacing: .2px; }
 #lbx-root .lbx-h2-bar { display: inline-block; width: 4px; height: 16px; border-radius: 4px; background: var(--lbx-accent); margin-right: 9px; }
+#lbx-root .lbx-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+#lbx-root .lbx-linkbtn { font-size: 12px; font-weight: 700; color: var(--lbx-accent); background: transparent; border: 1px solid var(--lbx-border); border-radius: 999px; padding: 6px 11px; min-height: 32px; white-space: nowrap; }
+#lbx-root .lbx-empty { padding: 18px; border: 1px dashed var(--lbx-border); border-radius: 14px; color: var(--lbx-muted); font-size: 13px; }
+
+/* ---------- 工具提示（悬停意图：悬停延迟出现，键盘聚焦立即出现） ---------- */
+#lbx-root [data-tip] { position: relative; }
+#lbx-root [data-tip]::after {
+	content: attr(data-tip);
+	position: absolute; right: 0; bottom: calc(100% + 7px); z-index: 30;
+	padding: 4px 8px; border-radius: 7px; background: #2c2f34; color: #f4f6f9;
+	font-size: 11.5px; font-weight: 600; line-height: 1.4; white-space: nowrap;
+	opacity: 0; pointer-events: none; transform: translateY(3px);
+	transition: opacity .15s ease, transform .15s ease;
+}
+#lbx-root [data-tip]:focus-visible::after { opacity: 1; transform: translateY(0); }
+#lbx-root [data-tip]:disabled::after { display: none; }
 
 /* ---------- Hero ---------- */
 #lbx-root .lbx-hero {
@@ -1456,39 +2432,39 @@ return view.extend({
 	padding: 25px 27px 21px;
 	background: var(--lbx-card);
 	color: var(--lbx-ink);
-	border: 1px solid rgba(24, 163, 186, .2);
-	box-shadow: 0 18px 44px -26px rgba(24, 163, 186, .45), var(--lbx-shadow);
+	border: 1px solid rgba(24, 163, 186, .18);
+	box-shadow: var(--lbx-shadow);
 	isolation: isolate;
 }
 #lbx-root .lbx-hero-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 #lbx-root .lbx-brand { display: flex; align-items: center; gap: 13px; }
-#lbx-root .lbx-brand-icon { width: 46px; height: 46px; border-radius: 14px; box-shadow: 0 8px 20px rgba(24, 163, 186, .28); flex: 0 0 auto; }
+#lbx-root .lbx-brand-icon { width: 46px; height: 46px; border-radius: 14px; flex: 0 0 auto; }
 #lbx-root .lbx-brand-icon svg { display: block; }
 #lbx-root .lbx-brand-name { font-size: 22px; font-weight: 800; letter-spacing: .4px; display: flex; align-items: center; gap: 8px; }
-#lbx-root .lbx-brand-ver { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(24, 163, 186, .1); border: 1px solid rgba(24, 163, 186, .25); color: #117a8c; letter-spacing: .5px; }
+#lbx-root .lbx-brand-ver { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(24, 163, 186, .1); border: 1px solid rgba(24, 163, 186, .25); color: var(--lbx-accent); letter-spacing: .4px; }
 #lbx-root .lbx-brand-sub { font-size: 12.5px; color: var(--lbx-muted); margin-top: 3px; letter-spacing: .3px; }
 #lbx-root .lbx-hero-badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-#lbx-root .lbx-badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 700; background: rgba(255, 255, 255, .75); border: 1px solid rgba(24, 163, 186, .22); color: var(--lbx-ink); backdrop-filter: blur(6px); white-space: nowrap; }
-#lbx-root .lbx-badge.lbx-ok { background: var(--lbx-ok-bg); border-color: rgba(29, 143, 76, .3); color: var(--lbx-ok); animation: lbxPulseSoft 2.4s ease-in-out infinite; }
+#lbx-root .lbx-badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 700; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); color: var(--lbx-ink); white-space: nowrap; }
+#lbx-root .lbx-badge.lbx-ok { background: var(--lbx-ok-bg); border-color: rgba(29, 143, 76, .3); color: var(--lbx-ok); }
 #lbx-root .lbx-badge.lbx-warnbadge { background: var(--lbx-warn-bg); border-color: rgba(180, 116, 0, .28); color: var(--lbx-warn); }
 #lbx-root .lbx-badge.lbx-off { background: var(--lbx-subtle); border-color: var(--lbx-border); color: var(--lbx-muted); }
+#lbx-root .lbx-badge.lbx-pending { animation: lbxPulseSoft 1.2s ease-in-out infinite; }
 #lbx-root .lbx-badge-plain { font-weight: 600; color: var(--lbx-muted); }
 #lbx-root .lbx-badge-src { text-decoration: none; color: var(--lbx-accent); border-color: rgba(24, 163, 186, .35); cursor: pointer; transition: background .18s, border-color .18s; }
-#lbx-root .lbx-badge-src:hover { background: rgba(24, 163, 186, .12); border-color: rgba(24, 163, 186, .55); }
 #lbx-root .lbx-src-link { color: var(--lbx-accent); text-decoration: none; font-weight: 600; }
-#lbx-root .lbx-src-link:hover { text-decoration: underline; }
-@keyframes lbxPulseSoft { 0%,100% { box-shadow: 0 0 0 0 rgba(82,220,139,.0); } 50% { box-shadow: 0 0 0 5px rgba(82,220,139,.08); } }
+@keyframes lbxPulseSoft { 0%,100% { opacity: 1; } 50% { opacity: .62; } }
 
 #lbx-root .lbx-hero-installed { padding-top: 20px; }
-#lbx-root .lbx-hero-ip-label { font-size: 12px; letter-spacing: 1.6px; color: #117a8c; text-transform: uppercase; display: flex; align-items: center; gap: 7px; }
-#lbx-root .lbx-pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: #1d8f4c; box-shadow: 0 0 0 0 rgba(29,143,76,.55); animation: lbxPing 1.8s ease-out infinite; display: inline-block; }
-@keyframes lbxPing { 0% { box-shadow: 0 0 0 0 rgba(29,143,76,.55); } 100% { box-shadow: 0 0 0 12px rgba(29,143,76,0); } }
+#lbx-root .lbx-hero-ip-label { font-size: 12px; letter-spacing: 1.4px; color: var(--lbx-accent); text-transform: uppercase; display: flex; align-items: center; gap: 7px; }
+#lbx-root .lbx-pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: #1d8f4c; display: inline-block; animation: lbxPing 2.4s ease-out infinite; }
+@keyframes lbxPing { 0% { box-shadow: 0 0 0 0 rgba(29,143,76,.45); } 100% { box-shadow: 0 0 0 10px rgba(29,143,76,0); } }
 #lbx-root .lbx-ip {
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-	font-size: clamp(34px, 5vw, 56px); font-weight: 800; line-height: 1.15; letter-spacing: 1.5px;
+	font-size: clamp(30px, 4.2vw, 48px); font-weight: 800; line-height: 1.15; letter-spacing: 1px;
 	margin: 6px 0 4px;
 	color: var(--lbx-ink);
 	word-break: break-all;
+	font-variant-numeric: tabular-nums;
 }
 #lbx-root .lbx-ip-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13.5px; color: var(--lbx-muted); }
 #lbx-root .lbx-ip-sub b { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--lbx-ink); font-weight: 600; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); padding: 2px 9px; border-radius: 8px; }
@@ -1496,56 +2472,56 @@ return view.extend({
 #lbx-root .lbx-ssh-ok { color: var(--lbx-ok); }
 #lbx-root .lbx-ssh-bad { color: var(--lbx-danger); }
 #lbx-root .lbx-hero-actions { margin-top: 14px; display: flex; gap: 10px; flex-wrap: wrap; }
-#lbx-root .lbx-copy { display: inline-flex; align-items: center; gap: 8px; padding: 8px 15px; border-radius: 11px; border: 1px solid rgba(24, 163, 186, .3); background: rgba(255, 255, 255, .78); color: var(--lbx-ink); font-size: 13px; font-weight: 600; transition: all .2s; backdrop-filter: blur(6px); }
-#lbx-root .lbx-copy:hover { background: #ffffff; transform: translateY(-1px); }
-#lbx-root .lbx-copy-ico { width: 13px; height: 13px; display: inline-block; border: 1.5px solid #117a8c; border-radius: 3px; position: relative; }
-#lbx-root .lbx-copy-ico::after { content: ''; position: absolute; left: 2px; top: -4px; width: 11px; height: 13px; border: 1.5px solid rgba(17, 122, 140, .4); border-radius: 3px; z-index: -1; }
+#lbx-root .lbx-copy { display: inline-flex; align-items: center; gap: 8px; padding: 9px 15px; border-radius: 11px; border: 1px solid rgba(24, 163, 186, .3); background: var(--lbx-subtle); color: var(--lbx-ink); font-size: 13px; font-weight: 600; transition: background .2s, border-color .2s; }
+#lbx-root .lbx-copy-ico { width: 15px; height: 15px; display: inline-flex; align-items: center; justify-content: center; color: var(--lbx-accent); flex: 0 0 auto; }
+#lbx-root .lbx-copy-ico svg { display: block; }
 
-#lbx-root .lbx-hero-empty { padding-top: 18px; max-width: 700px; }
-#lbx-root .lbx-hero-empty-title { font-size: 30px; font-weight: 800; letter-spacing: .5px; }
+#lbx-root .lbx-hero-empty { padding-top: 18px; max-width: 720px; }
+#lbx-root .lbx-hero-empty-title { font-size: 28px; font-weight: 800; letter-spacing: .4px; }
 #lbx-root .lbx-hero-empty-sub { margin-top: 6px; font-size: 14px; color: var(--lbx-muted); line-height: 1.7; }
 #lbx-root .lbx-hero-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-#lbx-root .lbx-hero-chips span { font-size: 12px; padding: 5px 11px; border-radius: 999px; background: rgba(255, 255, 255, .72); border: 1px solid var(--lbx-border); color: var(--lbx-muted); }
+#lbx-root .lbx-hero-chips span { font-size: 12px; padding: 5px 11px; border-radius: 999px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); color: var(--lbx-muted); }
 
 #lbx-root .lbx-hero-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--lbx-border); }
 #lbx-root .lbx-strip-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-#lbx-root .lbx-strip-cell span { font-size: 11.5px; color: var(--lbx-muted); letter-spacing: .5px; }
-#lbx-root .lbx-strip-cell b { font-size: 14px; color: var(--lbx-ink); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#lbx-root .lbx-strip-cell span { font-size: 12px; color: var(--lbx-muted); letter-spacing: .4px; }
+#lbx-root .lbx-strip-cell b { font-size: 14px; color: var(--lbx-ink); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+/* ---------- 状态过期提示 ---------- */
+#lbx-root .lbx-stale { display: flex; align-items: center; gap: 9px; padding: 10px 14px; border-radius: 12px; background: var(--lbx-warn-bg); border: 1px solid rgba(180, 116, 0, .3); color: var(--lbx-warn); font-size: 12.5px; font-weight: 600; line-height: 1.5; }
+#lbx-root .lbx-stale-ico { display: inline-flex; flex: 0 0 auto; }
 
 /* ---------- 章节标题 / 卡片 ---------- */
 #lbx-root .lbx-section-title { display: flex; align-items: baseline; gap: 10px; margin: 0 4px; font-size: 15px; font-weight: 800; letter-spacing: .3px; }
-#lbx-root .lbx-section-title small { font-size: 10.5px; font-weight: 600; letter-spacing: 1.3px; color: var(--lbx-muted); opacity: .8; }
-#lbx-root .lbx-card { background: var(--lbx-card); border: 1px solid var(--lbx-border); border-radius: 20px; padding: 20px 22px; box-shadow: var(--lbx-shadow); transition: transform .25s ease, box-shadow .25s ease; }
-#lbx-root .lbx-card:hover { box-shadow: 0 16px 40px rgba(15, 23, 42, .1); }
+#lbx-root .lbx-section-title small { font-size: 11px; font-weight: 600; letter-spacing: 1.2px; color: var(--lbx-muted); opacity: .78; }
+#lbx-root .lbx-card { background: var(--lbx-card); border: 1px solid var(--lbx-border); border-radius: 20px; padding: 20px 22px; box-shadow: var(--lbx-shadow); }
 #lbx-root .lbx-sec-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
-#lbx-root .lbx-label { font-size: 12px; font-weight: 700; color: var(--lbx-muted); letter-spacing: .6px; margin-bottom: 8px; }
+#lbx-root .lbx-label { font-size: 12px; font-weight: 700; color: var(--lbx-muted); letter-spacing: .5px; margin-bottom: 8px; }
 
 /* ---------- 仪表盘 ---------- */
 #lbx-root .lbx-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-#lbx-root .lbx-tile { background: var(--lbx-card); border: 1px solid var(--lbx-border); border-radius: 18px; padding: 15px 16px 12px; box-shadow: var(--lbx-shadow); position: relative; overflow: hidden; transition: transform .25s ease, box-shadow .25s ease; }
-#lbx-root .lbx-tile::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--lbx-accent); opacity: .85; }
-#lbx-root .lbx-tile:hover { transform: translateY(-3px); box-shadow: 0 18px 36px rgba(15, 23, 42, .11); }
+#lbx-root .lbx-tile { background: var(--lbx-card); border: 1px solid var(--lbx-border); border-radius: 18px; padding: 15px 16px 12px; position: relative; overflow: hidden; }
+#lbx-root .lbx-tile::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 2px; background: var(--lbx-border); opacity: .9; }
 #lbx-root .lbx-tile-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-#lbx-root .lbx-tile-ico { width: 28px; height: 28px; border-radius: 9px; background: var(--lbx-accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 6px 14px rgba(24, 163, 186, .28); }
+#lbx-root .lbx-tile-ico { width: 28px; height: 28px; border-radius: 9px; background: var(--lbx-subtle); color: var(--lbx-accent); display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--lbx-border); }
 #lbx-root .lbx-tile-ico svg { width: 16px; height: 16px; }
 #lbx-root .lbx-tile-title { font-size: 13px; font-weight: 700; color: var(--lbx-ink); letter-spacing: .3px; }
 #lbx-root .lbx-tile-body { display: flex; align-items: center; gap: 14px; min-height: 106px; }
-#lbx-root .lbx-tile-foot { margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--lbx-border); font-size: 11.5px; color: var(--lbx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#lbx-root .lbx-tile-foot { margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--lbx-border); font-size: 12px; color: var(--lbx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #lbx-root .lbx-ringbox { position: relative; width: 106px; height: 106px; flex: 0 0 auto; }
 #lbx-root .lbx-ringwrap { width: 106px; height: 106px; }
 #lbx-root .lbx-ring { width: 100%; height: 100%; display: block; overflow: visible; }
 #lbx-root .lbx-ring-bg { fill: none; stroke: currentColor; stroke-opacity: .1; stroke-width: 11; }
-#lbx-root .lbx-ring-fg { fill: none; stroke-width: 11; stroke-linecap: round; stroke-dasharray: 301.59; stroke-dashoffset: 301.59; transition: stroke-dashoffset 1s cubic-bezier(.22, 1, .36, 1); }
-#lbx-root .lbx-ringcenter { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+#lbx-root .lbx-ring-fg { fill: none; stroke-width: 11; stroke-linecap: round; stroke-dasharray: 301.59; stroke-dashoffset: 301.59; transition: stroke-dashoffset .26s linear; }
+#lbx-root .lbx-ringcenter { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; padding-bottom: 2px; }
 #lbx-root .lbx-ringcenter b { font-size: 22px; font-weight: 800; line-height: 1; color: var(--lbx-ink); font-variant-numeric: tabular-nums; }
-#lbx-root .lbx-ringcenter small { font-size: 10.5px; color: var(--lbx-muted); margin-top: 4px; letter-spacing: .5px; }
+#lbx-root .lbx-ringcenter small { font-size: 11px; color: var(--lbx-muted); margin-top: 4px; letter-spacing: .5px; }
 #lbx-root .lbx-tile-info { min-width: 0; flex: 1 1 auto; }
 #lbx-root .lbx-tile-big { font-size: 21px; font-weight: 800; color: var(--lbx-ink); line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#lbx-root .lbx-tile-big.lbx-small { font-size: 14.5px; white-space: normal; line-height: 1.35;
-	display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-#lbx-root .lbx-tile-cap { font-size: 11.5px; color: var(--lbx-muted); margin-top: 3px; }
+#lbx-root .lbx-tile-big.lbx-small { font-size: 14.5px; white-space: normal; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#lbx-root .lbx-tile-cap { font-size: 12px; color: var(--lbx-muted); margin-top: 3px; }
 #lbx-root .lbx-minibar { margin-top: 9px; height: 6px; border-radius: 999px; background: rgba(127, 127, 127, .14); overflow: hidden; }
-#lbx-root .lbx-minibar i { display: block; height: 100%; width: 0; border-radius: 999px; background: var(--lbx-accent); transition: width .9s cubic-bezier(.22, 1, .36, 1); }
+#lbx-root .lbx-minibar i { display: block; height: 100%; width: 0; border-radius: 999px; background: var(--lbx-accent); transition: width .24s linear; }
 #lbx-root .lbx-minibar.lbx-mem i { background: #5a6570; }
 #lbx-root .lbx-minibar.lbx-root i { background: #e67e22; }
 #lbx-root .lbx-cpu-wrap { width: 100%; display: flex; flex-direction: column; gap: 4px; }
@@ -1556,59 +2532,67 @@ return view.extend({
 #lbx-root .lbx-spark svg { width: 100%; height: 100%; display: block; color: var(--lbx-ink); }
 
 /* ---------- 安装/切换 ---------- */
-#lbx-root .lbx-os-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+#lbx-root .lbx-os-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
 #lbx-root .lbx-os {
-	position: relative; overflow: hidden; text-align: left; display: flex; flex-direction: column; gap: 9px;
-	padding: 15px 15px 12px; border-radius: 16px; border: 2px solid var(--lbx-border); background: var(--lbx-card);
-	color: var(--lbx-ink); transition: all .22s ease; isolation: isolate;
+	position: relative; overflow: hidden; text-align: left; display: flex; flex-direction: column; gap: 8px;
+	padding: 13px 14px 12px; border-radius: 16px; border: 2px solid var(--lbx-border); background: var(--lbx-card);
+	color: var(--lbx-ink); transition: border-color .18s ease, background .18s ease, box-shadow .18s ease;
 }
-#lbx-root .lbx-os:not(.lbx-os-more):hover { transform: translateY(-3px); border-color: rgba(24, 163, 186, .55); box-shadow: 0 14px 28px rgba(24, 163, 186, .16); }
-#lbx-root .lbx-os.lbx-active { border-color: var(--lbx-accent); background: var(--lbx-card); box-shadow: 0 12px 28px rgba(24, 163, 186, .22); }
-#lbx-root .lbx-os:disabled { opacity: .62; transform: none; }
+#lbx-root .lbx-os.lbx-active { border-color: var(--lbx-accent); }
+#lbx-root .lbx-os:disabled { opacity: .62; }
 #lbx-root .lbx-os-top { display: flex; align-items: center; gap: 11px; }
-#lbx-root .lbx-os-icon { width: 54px; height: 54px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; filter: drop-shadow(0 8px 14px rgba(0,0,0,.18)); }
-#lbx-root .lbx-os-icon svg { display: block; border-radius: 15px; }
-#lbx-root .lbx-os-icon.lbx-soon { border-radius: 15px; border: 2px dashed var(--lbx-border); color: var(--lbx-muted); font-size: 26px; font-weight: 300; }
+#lbx-root .lbx-os-icon { width: 48px; height: 48px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; }
+#lbx-root .lbx-os-icon svg { display: block; border-radius: 13px; }
 #lbx-root .lbx-os-name { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
-#lbx-root .lbx-os-name b { font-size: 18px; font-weight: 800; line-height: 1.25; }
-#lbx-root .lbx-os-name small { font-size: 11.5px; color: var(--lbx-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#lbx-root .lbx-os-check { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--lbx-border); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; color: #fff; flex: 0 0 auto; transition: all .2s; }
+#lbx-root .lbx-os-name b { font-size: 17px; font-weight: 800; line-height: 1.25; }
+#lbx-root .lbx-os-name small { font-size: 12px; color: var(--lbx-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#lbx-root .lbx-os-check { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--lbx-border); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; color: #ffffff; flex: 0 0 auto; transition: background .18s, border-color .18s; }
 #lbx-root .lbx-os.lbx-active .lbx-os-check { background: var(--lbx-accent); border-color: transparent; }
-#lbx-root .lbx-os-desc { font-size: 12.3px; color: var(--lbx-muted); line-height: 1.6; min-height: 40px; }
-#lbx-root .lbx-os-tags { display: flex; flex-wrap: wrap; gap: 5px; }
-#lbx-root .lbx-os-tags i { font-style: normal; font-size: 10.5px; font-weight: 700; letter-spacing: .3px; padding: 2px 8px; border-radius: 999px; background: var(--lbx-subtle); color: var(--lbx-muted); border: 1px solid var(--lbx-border); }
-#lbx-root .lbx-os-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--lbx-border); font-size: 11.5px; color: var(--lbx-muted); }
+#lbx-root .lbx-os-installed { display: inline-flex; align-self: flex-start; font-size: 11.5px; font-weight: 600; color: var(--lbx-ok); background: var(--lbx-ok-bg); border-radius: 999px; padding: 2px 9px; }
+#lbx-root .lbx-os-installed b { font-weight: 800; margin-left: 4px; }
+#lbx-root .lbx-os-desc, #lbx-root .lbx-os-tags, #lbx-root .lbx-os-foot { display: none; }
+#lbx-root .lbx-os.lbx-active .lbx-os-desc { display: block; font-size: 12.5px; color: var(--lbx-muted); line-height: 1.6; }
+#lbx-root .lbx-os.lbx-active .lbx-os-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+#lbx-root .lbx-os.lbx-active .lbx-os-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; padding-top: 8px; border-top: 1px dashed var(--lbx-border); font-size: 12px; color: var(--lbx-muted); }
+#lbx-root .lbx-os-tags i { font-style: normal; font-size: 11.5px; font-weight: 700; letter-spacing: .2px; padding: 2px 8px; border-radius: 999px; background: var(--lbx-subtle); color: var(--lbx-muted); border: 1px solid var(--lbx-border); }
 #lbx-root .lbx-os-arrow { font-weight: 700; color: var(--lbx-accent); white-space: nowrap; }
-#lbx-root .lbx-os-more { border-style: dashed; background: transparent; box-shadow: none; opacity: .78; cursor: default; }
-#lbx-root .lbx-os-more .lbx-os-desc { min-height: 40px; }
+#lbx-root .lbx-os-more { width: 100%; margin-top: 10px; padding: 10px 14px; min-height: 40px; border-radius: 12px; border: 1.5px dashed var(--lbx-border); background: transparent; color: var(--lbx-muted); font-size: 12.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; transition: border-color .18s, color .18s, background .18s; }
+#lbx-root .lbx-os-more:disabled { opacity: .55; }
 
-#lbx-root .lbx-ver-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+#lbx-root .lbx-ver-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 #lbx-root .lbx-ver {
 	display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left;
 	padding: 11px 14px; border-radius: 13px; border: 2px solid var(--lbx-border); background: var(--lbx-card); color: var(--lbx-ink);
-	transition: all .2s ease; flex-wrap: wrap;
+	transition: border-color .18s ease, background .18s ease; flex-wrap: wrap;
 }
-#lbx-root .lbx-ver:hover { border-color: rgba(24, 163, 186, .5); }
-#lbx-root .lbx-ver.lbx-active { border-color: var(--lbx-accent); background: var(--lbx-card); box-shadow: 0 8px 20px rgba(24, 163, 186, .18); }
+#lbx-root .lbx-ver.lbx-active { border-color: var(--lbx-accent); }
 #lbx-root .lbx-ver:disabled { opacity: .6; }
 #lbx-root .lbx-ver-main { display: flex; flex-direction: column; min-width: 0; }
 #lbx-root .lbx-ver-main b { font-size: 14.5px; font-weight: 800; }
-#lbx-root .lbx-ver-main small { font-size: 11.5px; color: var(--lbx-muted); margin-top: 2px; }
-#lbx-root .lbx-ver-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; font-size: 11px; color: var(--lbx-muted); }
+#lbx-root .lbx-ver-main small { font-size: 12px; color: var(--lbx-muted); margin-top: 2px; }
+#lbx-root .lbx-ver-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; font-size: 12px; color: var(--lbx-muted); }
 #lbx-root .lbx-ver-meta i { font-style: normal; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(24, 163, 186, .12); color: var(--lbx-accent); }
 #lbx-root .lbx-ver-meta em { font-style: normal; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--lbx-ok-bg); color: var(--lbx-ok); }
-#lbx-root .lbx-ver-meta span { white-space: nowrap; }
+#lbx-root .lbx-ver-meta span { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 #lbx-root .lbx-sel-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; margin-top: 13px; padding: 10px 13px; border-radius: 12px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); font-size: 12.5px; color: var(--lbx-muted); }
 #lbx-root .lbx-sel-summary .lbx-sum-sys { font-weight: 800; color: var(--lbx-ink); font-size: 13.5px; }
-#lbx-root .lbx-install-note { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.6; background: rgba(24, 163, 186, .08); color: var(--lbx-ink); border: 1px solid rgba(24, 163, 186, .18); }
+#lbx-root .lbx-install-note { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.6; background: var(--lbx-subtle); color: var(--lbx-ink); border: 1px solid var(--lbx-border); }
 #lbx-root .lbx-install-note.lbx-warn { background: var(--lbx-warn-bg); border-color: rgba(180, 116, 0, .25); color: var(--lbx-warn); }
-#lbx-root .lbx-note-ico { flex: 0 0 auto; font-weight: 800; }
+#lbx-root .lbx-note-ico { flex: 0 0 auto; display: inline-flex; margin-top: 1px; }
 
-#lbx-root .lbx-install-row { display: flex; align-items: flex-end; gap: 15px; margin-top: 15px; flex-wrap: wrap; }
-#lbx-root .lbx-field { display: flex; flex-direction: column; min-width: 0; }
-#lbx-root .lbx-field-pw { flex: 1 1 300px; }
-#lbx-root .lbx-install-btns { display: flex; gap: 10px; align-items: center; flex: 0 0 auto; padding-bottom: 0; }
+#lbx-root .lbx-install-pw { margin-top: 15px; max-width: 560px; }
+#lbx-root .lbx-install-dock {
+	position: sticky; bottom: 12px; z-index: 20;
+	display: flex; align-items: center; justify-content: space-between; gap: 12px;
+	margin-top: 16px; padding: 10px 12px 10px 16px;
+	border-radius: 16px; background: var(--lbx-card); border: 1px solid var(--lbx-border);
+	box-shadow: 0 12px 32px -14px rgba(15, 23, 42, .35);
+}
+#lbx-root .lbx-dock-info { display: flex; flex-direction: column; min-width: 0; }
+#lbx-root .lbx-dock-info b { font-size: 13.5px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#lbx-root .lbx-dock-info small { font-size: 12px; color: var(--lbx-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#lbx-root .lbx-install-btns { display: flex; gap: 10px; align-items: center; flex: 0 0 auto; }
 
 /* ---------- 安装硬盘下拉 ---------- */
 #lbx-root .lbx-disk-box { margin-top: 16px; }
@@ -1619,14 +2603,13 @@ return view.extend({
 	outline: none; appearance: none; -webkit-appearance: none; -moz-appearance: none; cursor: pointer;
 	transition: border-color .2s, box-shadow .2s, background .2s; text-overflow: ellipsis; font-family: inherit;
 }
-#lbx-root .lbx-select:hover:not(:disabled) { border-color: rgba(24, 163, 186, .5); }
 #lbx-root .lbx-select:focus { border-color: var(--lbx-accent); box-shadow: 0 0 0 3px rgba(24, 163, 186, .16); background: var(--lbx-card); }
 #lbx-root .lbx-select:disabled { opacity: .55; cursor: not-allowed; }
 #lbx-root .lbx-select option { background: var(--lbx-card); color: var(--lbx-ink); }
 #lbx-root .lbx-select-arrow { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--lbx-muted); font-size: 12px; line-height: 1; }
 #lbx-root .lbx-disk-info { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; margin-top: 8px; padding: 9px 12px; border-radius: 12px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); font-size: 12px; line-height: 1.5; color: var(--lbx-muted); }
 #lbx-root .lbx-disk-info b { color: var(--lbx-ink); font-weight: 700; }
-#lbx-root .lbx-disk-info .lbx-disk-path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; word-break: break-all; }
+#lbx-root .lbx-disk-info .lbx-disk-path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; }
 #lbx-root .lbx-disk-info .lbx-disk-warn { color: var(--lbx-warn); font-weight: 700; }
 
 #lbx-root .lbx-input { width: 100%; height: auto; min-height: 42px; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--lbx-border); background: var(--lbx-subtle); color: var(--lbx-ink); font-size: 13.5px; line-height: 1.4; outline: none; transition: border-color .2s, box-shadow .2s; }
@@ -1634,25 +2617,23 @@ return view.extend({
 #lbx-root .lbx-input:focus { border-color: var(--lbx-accent); box-shadow: 0 0 0 3px rgba(24, 163, 186, .16); background: var(--lbx-card); }
 #lbx-root .lbx-input:disabled { opacity: .55; }
 #lbx-root .lbx-pw-wrap { position: relative; display: flex; align-items: center; }
-#lbx-root .lbx-pw-wrap .lbx-input { padding-right: 42px; }
-#lbx-root .lbx-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; border: 0; border-radius: 9px; background: transparent; font-size: 15px; line-height: 1; opacity: .72; transition: background .2s, opacity .2s; }
-#lbx-root .lbx-eye:hover { background: rgba(127, 127, 127, .12); opacity: 1; }
+#lbx-root .lbx-pw-wrap .lbx-input { padding-right: 44px; }
+#lbx-root .lbx-eye { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border: 0; border-radius: 9px; background: transparent; color: var(--lbx-muted); display: inline-flex; align-items: center; justify-content: center; opacity: .8; transition: background .18s, opacity .18s; }
+#lbx-root .lbx-eye svg { display: block; }
+#lbx-root .lbx-eye[aria-pressed="true"] { color: var(--lbx-accent); opacity: 1; }
 #lbx-root .lbx-eye:disabled { opacity: .3; }
 
-#lbx-root .lbx-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 9px 15px; border-radius: 11px; border: 1.5px solid var(--lbx-border); background: var(--lbx-card); color: var(--lbx-ink); font-size: 13px; font-weight: 700; transition: all .2s ease; white-space: nowrap; }
-#lbx-root .lbx-btn:hover:not(:disabled) { border-color: rgba(24, 163, 186, .55); transform: translateY(-1px); box-shadow: 0 8px 18px rgba(15, 23, 42, .08); }
-#lbx-root .lbx-btn:active:not(:disabled) { transform: translateY(0); }
-#lbx-root .lbx-btn:disabled { opacity: .48; box-shadow: none; transform: none; }
-#lbx-root .lbx-btn-primary { border-color: transparent; color: #fff; background: var(--lbx-accent); box-shadow: 0 10px 24px rgba(24, 163, 186, .3); }
-#lbx-root .lbx-btn-primary:hover:not(:disabled) { filter: brightness(1.06) saturate(1.05); box-shadow: 0 14px 30px rgba(24, 163, 186, .42); border-color: transparent; }
-#lbx-root .lbx-btn-lg { padding: 13px 24px; border-radius: 14px; font-size: 14.5px; letter-spacing: .3px; }
+#lbx-root .lbx-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 10px 16px; min-height: 40px; border-radius: 11px; border: 1.5px solid var(--lbx-border); background: var(--lbx-card); color: var(--lbx-ink); font-size: 13px; font-weight: 700; transition: border-color .18s ease, background .18s ease, box-shadow .18s ease, transform .12s ease; white-space: nowrap; }
+#lbx-root .lbx-btn:active:not(:disabled) { transform: scale(.985); }
+#lbx-root .lbx-btn:disabled { opacity: .48; box-shadow: none; }
+#lbx-root .lbx-btn-primary { border-color: transparent; color: #ffffff; background: var(--lbx-accent); box-shadow: 0 8px 20px -10px rgba(24, 163, 186, .65); }
+#lbx-root .lbx-btn-lg { padding: 13px 24px; min-height: 48px; border-radius: 14px; font-size: 14.5px; letter-spacing: .3px; }
 #lbx-root .lbx-btn-ghost { background: transparent; }
-#lbx-root .lbx-btn-danger { border-color: transparent; color: #fff; background: #d93036; box-shadow: 0 10px 24px rgba(217, 48, 54, .28); }
+#lbx-root .lbx-btn-danger { border-color: transparent; color: #ffffff; background: #d93036; box-shadow: 0 8px 20px -10px rgba(217, 48, 54, .6); }
 #lbx-root .lbx-btn-danger-ghost { color: var(--lbx-danger); border-color: rgba(217, 48, 54, .35); background: var(--lbx-danger-bg); }
-#lbx-root .lbx-btn-danger-ghost:hover:not(:disabled) { border-color: var(--lbx-danger); box-shadow: 0 8px 18px rgba(217, 48, 54, .16); }
 
 /* ---------- 任务进度 ---------- */
-#lbx-root .lbx-job { border-radius: 18px; padding: 16px 18px 14px; background: var(--lbx-card); color: var(--lbx-ink); border: 1px solid var(--lbx-border); box-shadow: var(--lbx-shadow); position: relative; overflow: hidden; }
+#lbx-root .lbx-job { border-radius: 18px; padding: 16px 18px 14px; background: var(--lbx-card); color: var(--lbx-ink); border: 1px solid var(--lbx-border); box-shadow: var(--lbx-shadow); position: relative; overflow: hidden; scroll-margin-top: 84px; }
 #lbx-root .lbx-job::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 2px; background: var(--lbx-accent); }
 #lbx-root .lbx-job-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 #lbx-root .lbx-job-titlewrap { display: flex; align-items: center; gap: 11px; min-width: 0; }
@@ -1661,44 +2642,44 @@ return view.extend({
 #lbx-root .lbx-job-pct { display: flex; align-items: baseline; gap: 2px; flex: 0 0 auto; }
 #lbx-root .lbx-job-pct b { font-size: 30px; font-weight: 800; line-height: 1; color: var(--lbx-accent); font-variant-numeric: tabular-nums; }
 #lbx-root .lbx-job-pct small { font-size: 12px; color: var(--lbx-muted); font-weight: 700; }
-#lbx-root .lbx-spinner { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid rgba(24, 163, 186, .2); border-top-color: #18a3ba; animation: lbxSpin .85s linear infinite; flex: 0 0 auto; }
+#lbx-root .lbx-spinner { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid rgba(24, 163, 186, .2); border-top-color: var(--lbx-accent); animation: lbxSpin .85s linear infinite; flex: 0 0 auto; }
 @keyframes lbxSpin { to { transform: rotate(360deg); } }
 #lbx-root .lbx-job-ok .lbx-job-title { color: var(--lbx-ok); }
 #lbx-root .lbx-job-fail .lbx-job-title { color: var(--lbx-danger); }
 #lbx-root .lbx-job-bar { height: 9px; border-radius: 999px; background: rgba(110, 119, 129, .16); overflow: hidden; margin: 13px 0 12px; }
-#lbx-root .lbx-job-bar i { display: block; height: 100%; width: 0; border-radius: 999px; background: var(--lbx-accent); transition: width .7s cubic-bezier(.22, 1, .36, 1); }
-#lbx-root .lbx-job-bar i.lbx-fill-ok { background: var(--lbx-ok); animation: none; }
-#lbx-root .lbx-job-bar i.lbx-fill-fail { background: #d93036; animation: none; }
+#lbx-root .lbx-job-bar i { display: block; height: 100%; width: 0; border-radius: 999px; background: var(--lbx-accent); transition: width .18s linear; }
+#lbx-root .lbx-job-bar i.lbx-fill-ok { background: var(--lbx-ok); }
+#lbx-root .lbx-job-bar i.lbx-fill-fail { background: #d93036; }
 #lbx-root .lbx-steps { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 12px; }
-#lbx-root .lbx-step { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; padding: 4px 10px; border-radius: 999px; background: var(--lbx-subtle); color: var(--lbx-muted); border: 1px solid var(--lbx-border); transition: all .3s; }
-#lbx-root .lbx-step i { width: 6px; height: 6px; border-radius: 50%; background: #b8c2cc; display: inline-block; transition: all .3s; }
-#lbx-root .lbx-step.lbx-step-active { color: #117a8c; background: rgba(24, 163, 186, .12); border-color: rgba(24, 163, 186, .45); }
-#lbx-root .lbx-step.lbx-step-active i { background: #18a3ba; box-shadow: 0 0 0 3px rgba(24, 163, 186, .2); animation: lbxPingSm 1.4s infinite; }
+#lbx-root .lbx-step { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--lbx-subtle); color: var(--lbx-muted); border: 1px solid var(--lbx-border); }
+#lbx-root .lbx-step i { width: 6px; height: 6px; border-radius: 50%; background: #b8c2cc; display: inline-block; }
+#lbx-root .lbx-step.lbx-step-active { color: var(--lbx-accent); background: rgba(24, 163, 186, .12); border-color: rgba(24, 163, 186, .45); }
+#lbx-root .lbx-step.lbx-step-active i { background: var(--lbx-accent); animation: lbxPulseSoft 1.2s ease-in-out infinite; }
 #lbx-root .lbx-step.lbx-step-done { color: var(--lbx-ok); background: rgba(29, 143, 76, .08); border-color: rgba(29, 143, 76, .25); }
 #lbx-root .lbx-step.lbx-step-done i { background: var(--lbx-ok); }
-@keyframes lbxPingSm { 0% { box-shadow: 0 0 0 0 rgba(24,163,186,.35); } 100% { box-shadow: 0 0 0 6px rgba(24,163,186,0); } }
 #lbx-root .lbx-term { border-radius: 12px; overflow: hidden; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); }
-#lbx-root .lbx-term-bar { display: flex; align-items: center; gap: 5px; padding: 7px 10px; background: #eef2f5; border-bottom: 1px solid var(--lbx-border); font-size: 10.5px; color: var(--lbx-muted); font-family: ui-monospace, Menlo, Consolas, monospace; }
+#lbx-root .lbx-term-bar { display: flex; align-items: center; gap: 5px; padding: 7px 10px; background: var(--lbx-subtle); border-bottom: 1px solid var(--lbx-border); font-size: 11.5px; color: var(--lbx-muted); font-family: ui-monospace, Menlo, Consolas, monospace; }
 #lbx-root .lbx-term-bar i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 #lbx-root .lbx-term-bar i.r { background: #e06066; } #lbx-root .lbx-term-bar i.y { background: #dba21f; } #lbx-root .lbx-term-bar i.g { background: #1d8f4c; }
 #lbx-root .lbx-term-bar span { margin-left: 6px; }
-#lbx-root .lbx-term-log { margin: 0; padding: 10px 12px; max-height: 190px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.65; color: #2f3f45; white-space: pre-wrap; word-break: break-word; }
+#lbx-root .lbx-term-body { position: relative; }
+#lbx-root .lbx-term-log { margin: 0; padding: 10px 12px; max-height: 190px; overflow: auto; overscroll-behavior: contain; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.65; color: var(--lbx-ink); white-space: pre-wrap; word-break: break-word; }
 #lbx-root .lbx-term-log::-webkit-scrollbar { width: 8px; }
 #lbx-root .lbx-term-log::-webkit-scrollbar-thumb { background: #c9d2da; border-radius: 8px; }
+#lbx-root .lbx-log-jump { position: absolute; right: 12px; bottom: 10px; display: inline-flex; align-items: center; gap: 4px; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--lbx-border); background: var(--lbx-card); color: var(--lbx-accent); font-size: 12px; font-weight: 700; box-shadow: 0 4px 12px rgba(15, 23, 42, .14); }
 #lbx-root .lbx-job-actions { display: flex; align-items: center; gap: 12px; margin-top: 11px; flex-wrap: wrap; }
 #lbx-root .lbx-job-actions .lbx-hint { color: var(--lbx-muted); }
-#lbx-root .lbx-job-actions .lbx-btn-danger-ghost { background: var(--lbx-danger-bg); border-color: rgba(217, 48, 54, .3); color: var(--lbx-danger); }
 #lbx-root .lbx-job-ok .lbx-job-actions .lbx-btn-danger-ghost, #lbx-root .lbx-job-fail .lbx-job-actions .lbx-btn-danger-ghost { display: none; }
 
 /* ---------- 底部两栏 ---------- */
 #lbx-root .lbx-bottom-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 #lbx-root .lbx-bottom-grid .lbx-card { height: 100%; }
-#lbx-root .lbx-pill { display: inline-flex; align-items: center; font-size: 11.5px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--lbx-subtle); color: var(--lbx-muted); border: 1px solid var(--lbx-border); white-space: nowrap; }
+#lbx-root .lbx-pill { display: inline-flex; align-items: center; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--lbx-subtle); color: var(--lbx-muted); border: 1px solid var(--lbx-border); white-space: nowrap; }
 #lbx-root .lbx-pill-ok { background: var(--lbx-ok-bg); color: var(--lbx-ok); border-color: transparent; }
 #lbx-root .lbx-pill-off { opacity: .7; }
 #lbx-root .lbx-strength-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 #lbx-root .lbx-strength { display: flex; gap: 4px; flex: 0 0 auto; }
-#lbx-root .lbx-strength i { width: 34px; height: 4px; border-radius: 4px; background: rgba(127, 127, 127, .18); display: block; transition: background .25s; }
+#lbx-root .lbx-strength i { width: 34px; height: 4px; border-radius: 4px; background: rgba(127, 127, 127, .18); display: block; transition: background .2s; }
 #lbx-root .lbx-strength i.on.s1 { background: #d93036; }
 #lbx-root .lbx-strength i.on.s2 { background: #e67e22; }
 #lbx-root .lbx-strength i.on.s3 { background: #18a3ba; }
@@ -1708,26 +2689,35 @@ return view.extend({
 #lbx-root .lbx-kv { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
 #lbx-root .lbx-kv > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 11px; border-radius: 10px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); font-size: 12.5px; }
 #lbx-root .lbx-kv span { color: var(--lbx-muted); flex: 0 0 auto; }
-#lbx-root .lbx-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; color: var(--lbx-ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lbx-root .lbx-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; color: var(--lbx-ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #lbx-root .lbx-danger-zone { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding-top: 13px; border-top: 1px dashed var(--lbx-border); flex-wrap: wrap; }
-#lbx-root .lbx-foot { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 0 4px; font-size: 11.5px; color: var(--lbx-muted); }
+#lbx-root .lbx-foot { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 0 4px; font-size: 12px; color: var(--lbx-muted); }
+#lbx-root .lbx-foot-sep { margin: 0 6px; opacity: .5; }
+#lbx-root .lbx-updated { font-variant-numeric: tabular-nums; }
+
+/* ---------- 卸载完成 ---------- */
+#lbx-root .lbx-uninstalled { padding: 36px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+#lbx-root .lbx-uninstalled-ico { color: var(--lbx-accent); }
+#lbx-root .lbx-uninstalled-title { justify-content: center; font-size: 19px; }
+#lbx-root .lbx-uninstalled-sub { max-width: 480px; }
 
 /* ---------- Toast / Modal ---------- */
-#lbx-root .lbx-toast { position: fixed; right: 22px; bottom: 22px; z-index: 9999; max-width: min(460px, calc(100vw - 44px)); padding: 11px 16px; border-radius: 12px; background: #2c2f34; color: #f4f6f9; font-size: 13px; font-weight: 600; line-height: 1.5; box-shadow: 0 16px 40px rgba(20, 22, 25, .4); border: 1px solid rgba(255, 255, 255, .14); opacity: 0; transform: translateY(12px) scale(.97); pointer-events: none; transition: all .25s cubic-bezier(.22, 1, .36, 1); word-break: break-word; }
-#lbx-root .lbx-toast.lbx-show { opacity: 1; transform: translateY(0) scale(1); }
+#lbx-root .lbx-toast { position: fixed; right: 22px; bottom: 22px; z-index: 9999; max-width: min(460px, calc(100vw - 44px)); padding: 11px 16px; border-radius: 12px; background: #2c2f34; color: #f4f6f9; font-size: 13px; font-weight: 600; line-height: 1.5; box-shadow: 0 16px 40px rgba(20, 22, 25, .4); border: 1px solid rgba(255, 255, 255, .14); opacity: 0; transform: translateY(12px); pointer-events: none; transition: opacity .2s ease, transform .2s ease; word-break: break-word; }
+#lbx-root .lbx-toast.lbx-show { opacity: 1; transform: translateY(0); }
 #lbx-root .lbx-toast-ok { border-color: rgba(82, 220, 139, .55); }
 #lbx-root .lbx-toast-err { border-color: rgba(255, 107, 114, .65); }
 #lbx-root .lbx-toast-warn { border-color: rgba(245, 205, 100, .55); }
-#lbx-root .lbx-modal { position: fixed; inset: 0; z-index: 9998; display: none; align-items: center; justify-content: center; padding: 20px; background: rgba(20, 22, 25, .55); backdrop-filter: blur(5px); opacity: 0; transition: opacity .2s; }
+#lbx-root .lbx-modal { position: fixed; inset: 0; z-index: 9998; display: none; align-items: center; justify-content: center; padding: 20px; background: rgba(20, 22, 25, .55); backdrop-filter: blur(5px); opacity: 0; transition: opacity .18s ease; overscroll-behavior: contain; }
 #lbx-root .lbx-modal.lbx-modal-show { opacity: 1; }
-#lbx-root .lbx-modal-card { width: min(470px, 100%); max-height: 86vh; overflow: auto; background: var(--lbx-card); color: var(--lbx-ink); border: 1px solid var(--lbx-border); border-radius: 20px; padding: 20px 22px 18px; box-shadow: 0 30px 70px rgba(20, 22, 25, .35); transform: translateY(12px) scale(.97); transition: transform .25s cubic-bezier(.22, 1, .36, 1); position: relative; }
-#lbx-root .lbx-modal-show .lbx-modal-card { transform: translateY(0) scale(1); }
+#lbx-root .lbx-modal-card { width: min(470px, 100%); max-height: 86vh; overflow: auto; overscroll-behavior: contain; background: var(--lbx-card); color: var(--lbx-ink); border: 1px solid var(--lbx-border); border-radius: 20px; padding: 20px 22px 18px; box-shadow: 0 30px 70px rgba(20, 22, 25, .35); transform: translateY(10px); transition: transform .2s ease; position: relative; }
+#lbx-root .lbx-modal-show .lbx-modal-card { transform: translateY(0); }
 #lbx-root .lbx-modal-card::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 3px; border-radius: 20px 20px 0 0; background: var(--lbx-accent); }
 #lbx-root .lbx-tone-warn::before { background: #e67e22; }
 #lbx-root .lbx-tone-danger::before { background: #d93036; }
 #lbx-root .lbx-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 13px; }
 #lbx-root .lbx-modal-title { font-size: 17px; font-weight: 800; }
-#lbx-root .lbx-modal-x { width: 30px; height: 30px; border: 0; border-radius: 9px; background: var(--lbx-subtle); color: var(--lbx-muted); font-size: 19px; line-height: 1; }
+#lbx-root .lbx-modal-x { width: 34px; height: 34px; border: 0; border-radius: 9px; background: var(--lbx-subtle); color: var(--lbx-muted); display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+#lbx-root .lbx-modal-x svg { display: block; }
 #lbx-root .lbx-mrow { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; border-bottom: 1px dashed var(--lbx-border); font-size: 13px; }
 #lbx-root .lbx-mrow span { color: var(--lbx-muted); flex: 0 0 auto; }
 #lbx-root .lbx-mrow b { text-align: right; word-break: break-word; }
@@ -1736,49 +2726,79 @@ return view.extend({
 #lbx-root .lbx-mtext { font-size: 13.5px; line-height: 1.75; }
 #lbx-root .lbx-modal-foot { display: flex; justify-content: flex-end; gap: 9px; margin-top: 16px; }
 
+/* ---------- 悬停效果（仅支持悬停的设备启用，避免触摸粘滞） ---------- */
+@media (hover: hover) {
+	#lbx-root .lbx-badge-src:hover { background: rgba(24, 163, 186, .12); border-color: rgba(24, 163, 186, .55); }
+	#lbx-root .lbx-src-link:hover { text-decoration: underline; }
+	#lbx-root .lbx-copy:hover:not(:disabled) { background: var(--lbx-card); border-color: rgba(24, 163, 186, .55); }
+	#lbx-root .lbx-os:not(:disabled):hover { border-color: rgba(24, 163, 186, .55); }
+	#lbx-root .lbx-os.lbx-active:hover { border-color: var(--lbx-accent); }
+	#lbx-root .lbx-ver:not(:disabled):hover { border-color: rgba(24, 163, 186, .5); }
+	#lbx-root .lbx-ver.lbx-active:hover { border-color: var(--lbx-accent); }
+	#lbx-root .lbx-os-more:hover:not(:disabled) { border-color: rgba(24, 163, 186, .55); color: var(--lbx-accent); background: rgba(24, 163, 186, .06); }
+	#lbx-root .lbx-select:hover:not(:disabled) { border-color: rgba(24, 163, 186, .5); }
+	#lbx-root .lbx-eye:hover:not(:disabled) { background: rgba(127, 127, 127, .12); opacity: 1; }
+	#lbx-root .lbx-btn:hover:not(:disabled) { border-color: rgba(24, 163, 186, .55); }
+	#lbx-root .lbx-btn-primary:hover:not(:disabled) { background: #1597ad; border-color: transparent; }
+	#lbx-root .lbx-btn-danger:hover:not(:disabled) { background: #c42b30; border-color: transparent; }
+	#lbx-root .lbx-btn-danger-ghost:hover:not(:disabled) { border-color: var(--lbx-danger); background: var(--lbx-danger-bg); color: var(--lbx-danger); }
+	#lbx-root .lbx-modal-x:hover { color: var(--lbx-ink); background: var(--lbx-border); }
+	#lbx-root .lbx-linkbtn:hover { border-color: rgba(24, 163, 186, .5); }
+	#lbx-root [data-tip]:hover::after { opacity: 1; transform: translateY(0); transition-delay: .35s; }
+}
+
 /* ---------- 深色模式（跟随 Maofan 主题 html[data-darkmode="true"]） ---------- */
 html[data-darkmode="true"] #lbx-root .lbx-hero {
 	background: #141619;
-	color: #fff;
+	color: #ffffff;
 	border-color: rgba(60, 202, 224, .18);
-	box-shadow: 0 24px 60px -20px rgba(13, 30, 36, .55);
 }
-html[data-darkmode="true"] #lbx-root .lbx-brand-icon { box-shadow: 0 8px 22px rgba(60, 202, 224, .32); }
 html[data-darkmode="true"] #lbx-root .lbx-brand-ver { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.22); color: #d4f2f7; }
 html[data-darkmode="true"] #lbx-root .lbx-brand-sub { color: rgba(224, 240, 244, .74); }
-html[data-darkmode="true"] #lbx-root .lbx-badge { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.2); color: #fff; }
+html[data-darkmode="true"] #lbx-root .lbx-badge { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.2); color: #ffffff; }
 html[data-darkmode="true"] #lbx-root .lbx-badge.lbx-ok { background: rgba(82, 220, 139, .16); border-color: rgba(82, 220, 139, .45); color: #9ae8bb; }
 html[data-darkmode="true"] #lbx-root .lbx-badge.lbx-warnbadge { background: rgba(245, 205, 100, .16); border-color: rgba(245, 205, 100, .45); color: #f5d98a; }
 html[data-darkmode="true"] #lbx-root .lbx-badge.lbx-off { background: rgba(152, 162, 179, .16); border-color: rgba(152, 162, 179, .4); color: #c5ced4; }
 html[data-darkmode="true"] #lbx-root .lbx-badge-plain { color: #d6edf2; }
 html[data-darkmode="true"] #lbx-root .lbx-badge-src { color: #7fe0f0; border-color: rgba(127, 224, 240, .4); }
-html[data-darkmode="true"] #lbx-root .lbx-badge-src:hover { background: rgba(127, 224, 240, .14); }
 html[data-darkmode="true"] #lbx-root .lbx-src-link { color: #7fe0f0; }
 html[data-darkmode="true"] #lbx-root .lbx-hero-ip-label { color: rgba(212, 242, 247, .82); }
 html[data-darkmode="true"] #lbx-root .lbx-pulse-dot { background: #52dc8b; }
 html[data-darkmode="true"] #lbx-root .lbx-ip { color: #ffffff; }
 html[data-darkmode="true"] #lbx-root .lbx-ip-sub { color: rgba(224, 240, 244, .84); }
-html[data-darkmode="true"] #lbx-root .lbx-ip-sub b { color: #fff; background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.14); }
+html[data-darkmode="true"] #lbx-root .lbx-ip-sub b { color: #ffffff; background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.14); }
 html[data-darkmode="true"] #lbx-root .lbx-ssh-ok { color: #8ce6b0; }
 html[data-darkmode="true"] #lbx-root .lbx-ssh-bad { color: #ff9a9e; }
-html[data-darkmode="true"] #lbx-root .lbx-copy { border-color: rgba(255,255,255,.22); background: rgba(255,255,255,.1); color: #fff; }
-html[data-darkmode="true"] #lbx-root .lbx-copy:hover { background: rgba(255,255,255,.2); }
-html[data-darkmode="true"] #lbx-root .lbx-copy-ico { border-color: #d4f2f7; }
-html[data-darkmode="true"] #lbx-root .lbx-copy-ico::after { border-color: rgba(255,255,255,.55); }
+html[data-darkmode="true"] #lbx-root .lbx-copy { border-color: rgba(255,255,255,.22); background: rgba(255,255,255,.1); color: #ffffff; }
+html[data-darkmode="true"] #lbx-root .lbx-copy-ico { color: #d4f2f7; }
 html[data-darkmode="true"] #lbx-root .lbx-hero-empty-sub { color: rgba(224, 240, 244, .82); }
 html[data-darkmode="true"] #lbx-root .lbx-hero-chips span { background: rgba(255,255,255,.09); border-color: rgba(255,255,255,.16); color: #d6edf2; }
 html[data-darkmode="true"] #lbx-root .lbx-hero-strip { border-top-color: rgba(255,255,255,.13); }
 html[data-darkmode="true"] #lbx-root .lbx-strip-cell span { color: rgba(203, 224, 230, .72); }
-html[data-darkmode="true"] #lbx-root .lbx-strip-cell b { color: #fff; }
+html[data-darkmode="true"] #lbx-root .lbx-strip-cell b { color: #ffffff; }
 html[data-darkmode="true"] #lbx-root .lbx-select { background: #181b1f; color: #eef1f5; border-color: #2c313b; }
 html[data-darkmode="true"] #lbx-root .lbx-select:focus { background: #1d2126; border-color: #3ccae0; box-shadow: 0 0 0 3px rgba(60, 202, 224, .18); }
 html[data-darkmode="true"] #lbx-root .lbx-select option { background: #181b1f; color: #eef1f5; }
 html[data-darkmode="true"] #lbx-root .lbx-disk-info { background: #181b1f; border-color: #2c313b; color: #98a2b3; }
-html[data-darkmode="true"] #lbx-root .lbx-disk-info b { color: #fff; }
+html[data-darkmode="true"] #lbx-root .lbx-disk-info b { color: #ffffff; }
 html[data-darkmode="true"] #lbx-root .lbx-disk-info .lbx-disk-warn { color: #f5cd64; }
+html[data-darkmode="true"] #lbx-root .lbx-install-dock { background: #141619; border-color: #2c313b; box-shadow: 0 14px 34px rgba(0, 0, 0, .5); }
+html[data-darkmode="true"] #lbx-root .lbx-dock-info b { color: #ffffff; }
+html[data-darkmode="true"] #lbx-root .lbx-dock-info small { color: #98a2b3; }
+html[data-darkmode="true"] #lbx-root .lbx-os-more { border-color: #2c313b; color: #98a2b3; }
+html[data-darkmode="true"] #lbx-root .lbx-os-installed { background: rgba(82, 220, 139, .14); color: #8ce6b0; }
+html[data-darkmode="true"] #lbx-root .lbx-stale { background: rgba(245, 205, 100, .14); border-color: rgba(245, 205, 100, .38); color: #f5d98a; }
+html[data-darkmode="true"] #lbx-root .lbx-log-jump { background: #1d2126; border-color: #2c313b; color: #7fe0f0; }
+html[data-darkmode="true"] #lbx-root .lbx-term { background: #0f1215; border-color: #2c313b; }
+html[data-darkmode="true"] #lbx-root .lbx-term-bar { background: #1d2025; border-bottom-color: #2c313b; color: #8b949e; }
+html[data-darkmode="true"] #lbx-root .lbx-term-bar i.r { background: #ff858b; } html[data-darkmode="true"] #lbx-root .lbx-term-bar i.y { background: #f5cd64; } html[data-darkmode="true"] #lbx-root .lbx-term-bar i.g { background: #52dc8b; }
+html[data-darkmode="true"] #lbx-root .lbx-term-log { color: #bfe0e6; }
+html[data-darkmode="true"] #lbx-root .lbx-term-log::-webkit-scrollbar-thumb { background: #343b44; }
+html[data-darkmode="true"] #lbx-root .lbx-toast { background: #f2f5f7; color: #141619; border-color: rgba(15, 23, 42, .2); }
+html[data-darkmode="true"] #lbx-root [data-tip]::after { background: #f2f5f7; color: #141619; }
 
-html[data-darkmode="true"] #lbx-root .lbx-job { background: #141619; color: #eef1f5; border-color: #2c313b; box-shadow: 0 18px 44px rgba(20, 22, 25, .3); }
-html[data-darkmode="true"] #lbx-root .lbx-job-title { color: #fff; }
+html[data-darkmode="true"] #lbx-root .lbx-job { background: #141619; color: #eef1f5; border-color: #2c313b; }
+html[data-darkmode="true"] #lbx-root .lbx-job-title { color: #ffffff; }
 html[data-darkmode="true"] #lbx-root .lbx-job-msg { color: #98a2b3; }
 html[data-darkmode="true"] #lbx-root .lbx-job-pct b { color: #3ccae0; }
 html[data-darkmode="true"] #lbx-root .lbx-job-pct small { color: #98a2b3; }
@@ -1790,15 +2810,10 @@ html[data-darkmode="true"] #lbx-root .lbx-job-bar i.lbx-fill-ok { background: #5
 html[data-darkmode="true"] #lbx-root .lbx-job-bar i.lbx-fill-fail { background: #ff858b; }
 html[data-darkmode="true"] #lbx-root .lbx-step { background: rgba(152, 162, 179, .1); color: #98a2b3; border-color: rgba(152, 162, 179, .16); }
 html[data-darkmode="true"] #lbx-root .lbx-step i { background: #4a535c; }
-html[data-darkmode="true"] #lbx-root .lbx-step.lbx-step-active { color: #fff; background: rgba(24, 163, 186, .24); border-color: rgba(60, 202, 224, .55); }
-html[data-darkmode="true"] #lbx-root .lbx-step.lbx-step-active i { background: #3ccae0; box-shadow: 0 0 0 3px rgba(60, 202, 224, .22); }
+html[data-darkmode="true"] #lbx-root .lbx-step.lbx-step-active { color: #ffffff; background: rgba(24, 163, 186, .24); border-color: rgba(60, 202, 224, .55); }
+html[data-darkmode="true"] #lbx-root .lbx-step.lbx-step-active i { background: #3ccae0; }
 html[data-darkmode="true"] #lbx-root .lbx-step.lbx-step-done { color: #8ce6b0; background: rgba(82, 220, 139, .1); border-color: rgba(82, 220, 139, .26); }
 html[data-darkmode="true"] #lbx-root .lbx-step.lbx-step-done i { background: #52dc8b; }
-html[data-darkmode="true"] #lbx-root .lbx-term { background: #0f1215; border-color: #2c313b; }
-html[data-darkmode="true"] #lbx-root .lbx-term-bar { background: #1d2025; border-bottom-color: #2c313b; color: #8b949e; }
-html[data-darkmode="true"] #lbx-root .lbx-term-bar i.r { background: #ff858b; } html[data-darkmode="true"] #lbx-root .lbx-term-bar i.y { background: #f5cd64; } html[data-darkmode="true"] #lbx-root .lbx-term-bar i.g { background: #52dc8b; }
-html[data-darkmode="true"] #lbx-root .lbx-term-log { color: #bfe0e6; }
-html[data-darkmode="true"] #lbx-root .lbx-term-log::-webkit-scrollbar-thumb { background: #343b44; }
 html[data-darkmode="true"] #lbx-root .lbx-job-actions .lbx-hint { color: #98a2b3; }
 html[data-darkmode="true"] #lbx-root .lbx-job-actions .lbx-btn-danger-ghost { background: rgba(255, 107, 114, .14); border-color: rgba(255, 107, 114, .38); color: #ff9aa0; }
 
@@ -1806,16 +2821,29 @@ html[data-darkmode="true"] #lbx-root .lbx-job-actions .lbx-btn-danger-ghost { ba
 @media (max-width: 1080px) {
 	#lbx-root .lbx-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	#lbx-root .lbx-os-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-	#lbx-root .lbx-os-more { display: none; }
 }
 @media (max-width: 720px) {
+	#lbx-root { padding-bottom: 28px; }
 	#lbx-root .lbx-hero { padding: 20px 18px 18px; border-radius: 20px; }
 	#lbx-root .lbx-hero-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 	#lbx-root .lbx-os-grid, #lbx-root .lbx-ver-row, #lbx-root .lbx-bottom-grid { grid-template-columns: 1fr; }
 	#lbx-root .lbx-tiles { grid-template-columns: 1fr; }
 	#lbx-root .lbx-card { padding: 17px 16px; }
+	#lbx-root .lbx-section-title small { display: none; }
+	#lbx-root .lbx-install-dock { flex-direction: column; align-items: stretch; padding: 10px; bottom: 8px; }
 	#lbx-root .lbx-install-btns { width: 100%; }
-	#lbx-root .lbx-install-btns .lbx-btn { flex: 1 1 auto; }
+	#lbx-root .lbx-install-btns .lbx-btn { flex: 1 1 auto; min-height: 46px; }
+	#lbx-root .lbx-modal-foot { flex-direction: column-reverse; }
+	#lbx-root .lbx-modal-foot .lbx-btn { width: 100%; min-height: 46px; }
+	#lbx-root .lbx-btn { min-height: 44px; }
+}
+@media (pointer: coarse) {
+	#lbx-root .lbx-btn, #lbx-root .lbx-copy, #lbx-root .lbx-linkbtn, #lbx-root .lbx-os-more { min-height: 44px; }
+	#lbx-root .lbx-eye { width: 42px; height: 42px; }
+	#lbx-root .lbx-modal-x { width: 42px; height: 42px; }
+	#lbx-root .lbx-ctl-btns { gap: 10px; }
+	#lbx-root .lbx-ctl-btns .lbx-btn { min-height: 44px; }
+	#lbx-root .lbx-pw-wrap .lbx-input { padding-right: 50px; }
 }
 @media (prefers-reduced-motion: reduce) {
 	#lbx-root * { animation: none !important; transition: none !important; }
