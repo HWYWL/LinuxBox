@@ -19,6 +19,7 @@ ALPINE_URL=${ALPINE_URL:-https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.23/relea
 
 [ "$(id -u)" = 0 ] || { echo "请以 root 运行（需要 chroot 调用 apk mkpkg）" >&2; exit 1; }
 mkdir -p "$OUTDIR" "$WORK"
+rm -f "$OUTDIR"/*.apk "$OUTDIR"/SHA256SUMS
 
 # ---------- Alpine minirootfs（提供 apk mkpkg） ----------
 if [ -z "${APK_ROOT:-}" ]; then

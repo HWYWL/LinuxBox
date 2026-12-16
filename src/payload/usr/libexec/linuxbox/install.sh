@@ -2,14 +2,14 @@
 # LinuxBox 安装 / 切换系统 / 重装脚本（可重复执行）
 #
 # 用法：
-#   install.sh                                  升级或修复当前系统；无系统时安装默认 Ubuntu 24.04.5
+#   install.sh                                  升级/修复当前系统；无系统时只安装程序与 LuCI 页面（不自动下载系统）
 #   install.sh --os alpine --ver 3.22.8         全新安装或切换到指定系统
 #   install.sh --os ubuntu --ver 24.04.5 --reinstall   清空 rootfs 重装当前系统
 #   install.sh ... --password-file <路径>        安装后同时设置 root 密码
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.2.8
+VERSION=0.2.9
 # 从 LuCI(rpcd) 启动时可能继承 umask 077，统一为 022，避免 rootfs 内文件（resolv.conf 等）只有 root 可读
 umask 022
 PKG_DIR=/usr/libexec/linuxbox
@@ -186,10 +186,23 @@ if [ -z "$OS" ] && [ -z "$VER" ]; then
 		OS=$INF_OS; VER=$INF_VER
 		NEED_INSTALL=0
 	else
-		if img_lookup ubuntu 26.04.1; then OS=ubuntu; VER=26.04.1
-		elif [ "$LBX_UBUNTU_SUPPORTED" = 1 ]; then OS=ubuntu; VER=24.04.5
-		else OS=alpine; VER=3.22.8; fi
-		NEED_INSTALL=1; FORCE=1
+		# 未指定系统且尚无系统：只装程序与 LuCI 页面，不自动下载系统，
+		# 由用户在页面选择系统/版本/硬盘后再安装，避免默认落到空间不足的硬盘
+		if [ ! -f /etc/config/linuxbox ] && [ -f "$PKG_DIR/config.default" ]; then
+			cp "$PKG_DIR/config.default" /etc/config/linuxbox
+			chmod 644 /etc/config/linuxbox
+		fi
+		if [ -x /etc/init.d/linuxbox ]; then
+			/etc/init.d/linuxbox enable >/dev/null 2>&1 || true
+		fi
+		rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
+		if [ -x /etc/init.d/rpcd ]; then
+			/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+		fi
+		say "LinuxBox v$VERSION 程序与 LuCI 页面已安装。"
+		say "尚未安装 Linux 系统：请打开 LuCI → 服务 → LinuxBox 子系统（或 iStore 中的 LinuxBox 卡片），"
+		say "选择系统、版本与安装硬盘后点击“开始安装”。"
+		exit 0
 	fi
 else
 	[ -n "$OS" ] && [ -n "$VER" ] || fail "请同时指定 --os 与 --ver"

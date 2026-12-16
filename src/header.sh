@@ -3,7 +3,7 @@
 # 支持 OpenWrt 24.x（opkg）与 25.x（apk）；x86_64 / aarch64 / armv7 / armv6 / x86 32位
 set -e
 
-VER=0.2.8
+VER=0.2.9
 
 [ "$(id -u)" = "0" ] || { echo "请以 root 运行"; exit 1; }
 
@@ -20,7 +20,7 @@ if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
 	cat <<EOF
 LinuxBox v$VER - 在 OpenWrt 上运行带独立 IP 的完整 Linux 子系统
 用法:
-  sh linuxbox-$VER.run                          升级/修复当前系统；全新设备默认安装 Ubuntu 26.04.1 LTS
+  sh linuxbox-$VER.run                          仅安装程序与 LuCI 页面（不自动装系统，进入页面再选系统与硬盘）
   sh linuxbox-$VER.run --os openeuler --ver 24.03  安装或切换到 openEuler 24.03 LTS SP4
   sh linuxbox-$VER.run --os anolis --ver 23.5      安装或切换到 Anolis OS 23.5
   sh linuxbox-$VER.run --os opensuse --ver 16.0    安装或切换到 openSUSE Leap 16.0 LTS
