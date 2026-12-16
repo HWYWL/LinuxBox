@@ -4,7 +4,7 @@
 
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
-> 安装包：`dist/linuxbox-0.2.4.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+> 安装包：`dist/linuxbox-0.2.5.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
 
 ## 支持的宿主环境
 
@@ -15,8 +15,8 @@
 
 | 宿主架构（`uname -m`） | 可选子系统 |
 |---|---|
-| `x86_64` / `amd64` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22 / 3.20、Fedora 45、Rocky Linux 10、openEuler 24.03 / 25.09、Anolis OS 23.5 |
-| `aarch64` / `arm64` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22 / 3.20、Fedora 45、Rocky Linux 10、openEuler 24.03 / 25.09、Anolis OS 23.5 |
+| `x86_64` / `amd64` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22 / 3.20、Fedora 45、Rocky Linux 10 / 9 / 8、openEuler 24.03 / 22.03 / 25.09、Anolis OS 8.10 / 23.5 |
+| `aarch64` / `arm64` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22 / 3.20、Fedora 45、Rocky Linux 10 / 9 / 8、openEuler 24.03 / 22.03 / 25.09、Anolis OS 8.10 / 23.5 |
 | `armv7l` / `armv7` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22（armv7） |
 | `armv6l` / `armv6` | Alpine 3.22 / 3.20（armhf）——Ubuntu / Debian 的 armhf 镜像要求 ARMv7 指令集，Fedora / Rocky / openEuler / Anolis 无 32 位镜像 |
 | `i686` / `i386` | Alpine 3.22 / 3.20（x86）——Ubuntu / Debian / Fedora / Rocky / openEuler / Anolis 无 32 位镜像 |
@@ -36,16 +36,20 @@
 | Alpine Linux | 3.20.9 (LTS) | apk | x86_64 / aarch64 / armv7 / armhf / x86 | ~2.9–3.8 MB / ~28 MB |
 | Fedora Linux | 45 | dnf | x86_64 / aarch64 | ~54–58 MB / ~230–360 MB |
 | Rocky Linux | 10 (Red Quartz) | dnf / microdnf | x86_64 / aarch64 | ~42–44 MB / ~160–230 MB |
+| Rocky Linux | 9 (Blue Onyx) | dnf | x86_64 / aarch64 | ~63–65 MB / ~270–300 MB |
+| Rocky Linux | 8 (Green Obsidian) | dnf | x86_64 / aarch64 | ~41–44 MB / ~470–500 MB |
 | openEuler（欧拉） | 24.03 LTS SP4 | dnf | x86_64 / aarch64 | ~44–45 MB / ~300 MB |
+| openEuler（欧拉） | 22.03 LTS SP4 | dnf | x86_64 / aarch64 | ~38–41 MB / ~270–300 MB |
 | openEuler（欧拉） | 25.09 | dnf | x86_64 / aarch64 | ~48–50 MB / ~280 MB |
+| Anolis OS（龙蜥） | 8.10 LTS | dnf | x86_64 / aarch64 | ~211–237 MB / ~375–400 MB |
 | Anolis OS（龙蜥） | 23.5 | dnf | amd64 / arm64 | ~317–407 MB / ~400 MB |
 
 镜像类型与校验：
 - **Ubuntu / Alpine**：`tar.gz`（Ubuntu Base 官方镜像 / Alpine minirootfs），SHA256 内置于 `catalog.sh`。
 - **Debian**：LXC 镜像站（清华 / 北外）的最新时间戳目录 `rootfs.tar.xz`，安装时解析目录取最新构建并读取同目录 `SHA256SUMS` 校验。
-- **Fedora / Rocky**：官方容器最小镜像（OCI 布局 `.oci.tar.xz`），解压 OCI 层、按魔数识别 rootfs 压缩格式后解包；SHA256 内置。
+- **Fedora / Rocky 10 / Rocky 9**：官方容器镜像（OCI 布局 `.oci.tar.xz`），解压 OCI 层、按魔数识别 rootfs 压缩格式后解包；**Rocky 8** 为 `.tar.xz` 形式的 rootfs 归档直接解包；SHA256 内置。
 - **openEuler**：官方 `docker_img`（docker save 归档，外层 xz，内含 `manifest.json` 与 rootfs 层 tar），安装器读取 `manifest.json` 的 `Layers` 顺序逐层解包；SHA256 内置。
-- **Anolis OS**：龙蜥官方容器基础镜像（阿里云 OSS，纯 rootfs tar，约 317 MB / ARM64 约 407 MB），直接解包；SHA256 内置。
+- **Anolis OS**：8.10 为 docker save 归档（未压缩 tar，`manifest.json` + 两层 rootfs tar），安装器按 `Layers` 顺序逐层解包；23.5 为纯 rootfs tar（约 317 MB / ARM64 约 407 MB），直接解包；SHA256 内置。
 - 下载源失败自动切换备用镜像（清华 / 阿里云 / 官方）；不在支持列表的架构（如 `riscv64`）会直接提示不支持，不会下载错误镜像。
 - Debian / Fedora / Rocky / openEuler 镜像为 xz 压缩，宿主缺少 `xz` 时安装器会自动 `opkg/apk` 安装 `xz-utils`/`xz`。
 
@@ -67,20 +71,23 @@
 
 ```sh
 # 安装 / 升级（在 OpenWrt 上以 root 运行）
-sh linuxbox-0.2.4.run
+sh linuxbox-0.2.5.run
 
 # 安装或切换到指定系统（命令行）
-sh linuxbox-0.2.4.run --os alpine --ver 3.22.8
-sh linuxbox-0.2.4.run --os ubuntu --ver 22.04.5 --reinstall
-sh linuxbox-0.2.4.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
-sh linuxbox-0.2.4.run --os anolis --ver 23.5         # Anolis OS 23.5
+sh linuxbox-0.2.5.run --os alpine --ver 3.22.8
+sh linuxbox-0.2.5.run --os ubuntu --ver 22.04.5 --reinstall
+sh linuxbox-0.2.5.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
+sh linuxbox-0.2.5.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
+sh linuxbox-0.2.5.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
+sh linuxbox-0.2.5.run --os anolis --ver 23.5         # Anolis OS 23.5
+sh linuxbox-0.2.5.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
 
 # 查看自动识别到的硬盘（JSON，含容量/可用空间/是否已挂载/是否当前使用）
 linuxbox disks
 
 # 安装到指定硬盘（硬盘 ID 来自 linuxbox disks，也可以是页面下拉选择）
 linuxbox install alpine 3.22.8 '' 1 'dev:/dev/sdb'
-sh linuxbox-0.2.4.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
+sh linuxbox-0.2.5.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
 
 # 查看状态与 IP
 linuxbox status
@@ -107,7 +114,7 @@ linuxbox start
 linuxbox restart
 
 # 卸载并清理虚拟网络与数据目录
-sh linuxbox-0.2.4.run --uninstall
+sh linuxbox-0.2.5.run --uninstall
 # 或
 linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 ```
@@ -140,9 +147,10 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
   - Ubuntu / Debian：清华 apt 源（`ubuntu` / `debian`、`debian-security` 路径自动替换）；
   - Alpine：阿里云 HTTPS 源（路径必须带 `v` 前缀，如 `alpine/v3.22/main`）；
   - Fedora：清华 `fedora/releases/<ver>/Everything` + `updates` 仓库，gpgkey 指向镜像内自带 key；
-  - Rocky：阿里云 `rockylinux/<ver>/BaseOS|AppStream` 仓库；Rocky 10 容器镜像只带 `microdnf`，安装器自动识别（`dnf` → `dnf5` → `microdnf`）；
+  - Rocky：阿里云 `rockylinux/<ver>/BaseOS|AppStream` 仓库（10 / 9 / 8 同一结构）；Rocky 10 容器镜像只带 `microdnf`，安装器自动识别（`dnf` → `dnf5` → `microdnf`）；
   - openEuler：阿里云 `openeuler/openEuler-<版本>/OS|everything` 仓库（替换官方 repo 与 metalink），gpgkey 指向镜像内自带 key；
-  - Anolis OS：阿里云 `anolis/<ver>/os|updates/<arch>/os` 仓库，gpgkey 指向镜像内自带 `RPM-GPG-KEY-ANOLIS`。
+  - Anolis OS：8.10 使用 `anolis/8.10/BaseOS|AppStream/<arch>/os` 仓库（RHEL 8 兼容结构），23.5 使用 `anolis/<ver>/os|updates/<arch>/os` 仓库；gpgkey 指向镜像内自带 `RPM-GPG-KEY-ANOLIS`。
+- 基础镜像自带 `curl-minimal`（与 `curl` 包冲突）时（如 Rocky 9），安装器检测到 `/usr/bin/curl` 已存在便不再显式安装 `curl` 包。
 - 刚获取 DHCP 租约时 DNS 可能尚未就绪：包管理阶段失败自动重试（最多 3 次）；`resolv.conf` 由 udhcpc 回调以 `644` 权限写入（apt 的 `_apt` 沙箱用户需要可读，否则会出现 `Temporary failure resolving`），安装器与 `linuxbox` 统一 `umask 022` 避免从 LuCI 启动时继承受限 umask。
 - root 密码：安装时从 OpenWrt `/etc/shadow` 同步哈希；之后由 `linuxbox passwd` 或页面通过子系统内 `chpasswd` 单独设置。
 
@@ -192,6 +200,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 | 端口隔离 | OpenWrt `.1:22` 为 Dropbear，子系统 `.200:22` 为 OpenSSH；子系统内 nginx:80 不影响宿主 LuCI |
 | 多系统实测（v0.2.3） | 见下表：Ubuntu 26.04.1 / Debian 13 / Debian 12 / Fedora 45 / Rocky Linux 10 均通过 CLI 与页面完成安装、SSH 登录与软件包安装验证 |
 | 国产发行版实测（v0.2.4） | 见下表：openEuler 24.03 LTS SP4 / 25.09、Anolis OS 23.5 均完成安装、SSH 登录与 `dnf install` 验证 |
+| LTS 版本实测（v0.2.5） | 见下表：Rocky Linux 9 / 8、openEuler 22.03 LTS SP4、Anolis OS 8.10 LTS 均完成安装、SSH 登录与 `dnf install jq` 验证 |
 | 整机重启 | 开机约 20s 后 `S99linuxbox` 自动启动并拉起 sshd，SSH 恢复 |
 | 硬盘自动识别 | 挂载 2GB 测试盘：未格式化时列出并置灰提示“未格式化”；`mkfs.ext4` 后自动识别为 ext4、显示容量与 UUID，页面下拉框、`linuxbox disks` 与 `info.disks` 一致 |
 | 选择外置盘安装 | 页面下拉选择 `dev:/dev/sdb`（未挂载）→ 确认弹窗显示安装位置 → 自动挂载到 `/mnt/lbx-sdb` 并完成 Alpine 3.22.8 安装，SSH 正常；安装过程中选中项不跳回内置盘 |
@@ -226,6 +235,21 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 > 排查记录：openEuler `docker_img` 的 `manifest.json` 中 `Layers` 为文件名数组，最初用 `grep -o '"[^"]*"'` 提取时把键名 `"Layers"` 也当作一层导致解压失败；改为只匹配 `"\.tar"` 文件名后一次通过。
 
+#### 新增 LTS 版本实测（v0.2.5，同一台 OpenWrt 24.10.8 x86_64 测试机）
+
+| 系统 | 安装方式 | 结果 |
+|---|---|---|
+| openEuler 22.03 LTS SP4 | CLI + 页面选择安装 | 下载 40.7 MB 校验通过（docker save 归档），阿里云 OS + everything 仓库安装成功，rootfs 274 MB，`dnf install jq` 可用，SSH 正常，`info` 为 `openeuler/22.03`、`family=dnf` |
+| Anolis OS 8.10 LTS | CLI | 下载 210.6 MB 校验通过（docker save 归档，两层 tar），按 `manifest.json` 解包；`BaseOS` + `AppStream` 仓库安装成功，rootfs 375 MB，`dnf install jq` 可用，SSH 正常，`info` 为 `anolis/8.10`、`family=dnf` |
+| Rocky Linux 9 (9.9 Blue Onyx) | CLI | OCI 镜像下载 64.5 MB 校验通过，rootfs 266 MB；自动跳过与 `curl-minimal` 冲突的 `curl` 包后安装成功，`dnf install jq` 可用，SSH 正常，`info` 为 `rocky/9`、`family=dnf` |
+| Rocky Linux 8 (8.10 Green Obsidian) | CLI | 下载 `.tar.xz` 镜像 44.1 MB 校验通过并解包成功，rootfs 468 MB；`BaseOS` + `AppStream` 仓库安装成功，`dnf install jq` 可用，SSH 正常，`info` 为 `rocky/8`、`family=dnf` |
+| 页面巡检 | 7 个系统卡片 + “更多系统” + 17 个版本卡 | Rocky 显示 10 / 9 / 8 三个 LTS 版本，openEuler 显示 24.03 / 22.03 / 25.09，Anolis 显示 8.10 / 23.5；无页面报错、图标正常、卡片间距 16px、无渐变，浅色 / 深色截图正常 |
+| 回归 | 最终安装包升级 / 页面切换 | 页面从 Rocky 8 切换到 openEuler 22.03 成功，IP 保持 `192.168.101.200`；`dist/linuxbox-0.2.5.run` 升级安装成功，`linuxbox version` 为 0.2.5，`catalog` 输出 7 系统 17 版本 |
+
+> 排查记录 1：Rocky 9 容器镜像自带 `curl-minimal`，直接 `dnf install curl` 报包冲突（`curl-minimal conflicts with curl`）。修复为安装包列表动态判断：`/usr/bin/curl` 已存在时不再显式安装 `curl` 包。
+
+> 排查记录 2：Rocky 8 镜像从阿里云下载时连接在 32MB 处停滞，安装器原下载命令无速度检测会一直等待。修复为 `curl` 增加 `--speed-limit 2048 --speed-time 30 --retry 2`，低速卡住时自动中断并切换备用源；同时为 Rocky（10 / 9 / 8）与 Anolis 8.10 增加南京大学镜像源（`mirrors.nju.edu.cn`）、Rocky 8 增加 SJTUG 镜像源。
+
 > 说明：在 Hyper-V 测试环境中，需要为虚拟机接入 `OWRT-LAN` 的网卡开启 **MAC 地址欺骗**，否则 Hyper-V 交换机会丢弃子系统独立 MAC 的帧。物理 OpenWrt 设备无此限制。
 
 ### OpenWrt 25.12.4 兼容性验证（`apk` 3.0.5 / apk-tools 3）
@@ -253,7 +277,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 - 内核：支持 network namespace 与 veth（`kmod-veth` 可由安装器自动安装）
 - 存储：数据目录默认 `/opt/linuxbox`（内置存储），也可在页面/CLI 选择已插入的外置硬盘；所选盘建议 ≥ 700MB 可用（Alpine 约 250MB、Ubuntu / Debian 约 600MB、Fedora / Rocky 约 450MB、openEuler 约 550MB、Anolis OS 约 650MB），需要的数据盘文件系统为 `ext4` / `f2fs` / `xfs` / `btrfs`
 - 内存：建议 ≥ 1GB
-- 镜像源：Ubuntu（清华 / 官方）、Debian（清华 / 北外 LXC）、Alpine（清华 / 阿里云 / 官方）、Fedora（清华）、Rocky（阿里云）、openEuler（阿里云 / 清华）、Anolis OS（阿里云 OSS），自动回退
+- 镜像源：Ubuntu（清华 / 官方）、Debian（清华 / 北外 LXC）、Alpine（清华 / 阿里云 / 官方）、Fedora（清华）、Rocky（阿里云 / 南京大学 / SJTUG / 官方）、openEuler（阿里云 / 清华）、Anolis OS（阿里云 / 南京大学 / 官方 OSS 或 openanolis），下载卡顿或校验失败自动切换下一源
 
 ## 构建
 
@@ -312,10 +336,11 @@ dist/                                # 构建产物
 - 共享 OpenWrt 内核：不能在子系统内加载内核模块或换内核；`uname -r` 显示 OpenWrt 内核版本；UTS 主机名暂与宿主共享。
 - 仅自动启动 `sshd`；其他服务可通过 `linuxbox exec` 手动启动（后续可加 supervisor / rc 脚本机制）。
 - 仅 IPv4 DHCP 状态展示。
-- 尚未在 ARM 实体路由器上整机实测（镜像校验、架构映射与目录/逻辑已验证）；v0.2.3 / v0.2.4 新增系统的 OpenWrt 25（apk）路径未单独复测（沿用 0.2.2 已验证的 apk 宿主逻辑与通用安装流程）；openEuler / Anolis 的 ARM64 镜像仅校验了 SHA256 与文件结构，未在 ARM 实机安装。
+- 尚未在 ARM 实体路由器上整机实测（镜像校验、架构映射与目录/逻辑已验证）；v0.2.3 / v0.2.4 / v0.2.5 新增系统的 OpenWrt 25（apk）路径未单独复测（沿用 0.2.2 已验证的 apk 宿主逻辑与通用安装流程）；openEuler / Anolis / Rocky 的 ARM64 镜像仅校验了 SHA256（Rocky 来自官方 CHECKSUM，Anolis 8.10 ARM64 实算）与文件结构，未在 ARM 实机安装。
 - 已支持 Ubuntu / Debian / Alpine / Fedora / Rocky / openEuler / Anolis OS；规划中：openSUSE / Arch / Void 等（页面保留“更多系统”占位卡，欢迎反馈）、iStore 上架、opkg/apk 包构建、ARM 实体机实测。
 - Fedora / Rocky / openEuler / Anolis 为容器基础镜像，默认不含 systemd 运行环境与部分常用工具；子系统内需要时可用 `dnf` / `microdnf` 自行安装（`ps`、`hostname`、`iputils`、`procps-ng` 已随安装器装入）。
-- Anolis OS 镜像为完整基础 rootfs（未压缩 tar），下载体积约 317 MB（ARM64 约 407 MB），明显大于其他发行版，建议在带宽充足时安装；安装前会按“下载体积”显示大小。
+- Anolis OS 镜像为完整基础 rootfs，下载体积较大（8.10 约 211 MB / ARM64 约 237 MB；23.5 约 317 MB / ARM64 约 407 MB），建议在带宽充足时安装；页面与 CLI 会按“下载体积”显示大小。
+- Fedora 官方采用约 13 个月滚动支持，不提供 LTS 版本，因此 Fedora 仅提供 45；需要长期支持时可选 Rocky Linux 或 openEuler。
 
 ## License
 

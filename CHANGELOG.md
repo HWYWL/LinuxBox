@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.2.5 (2026-12-16)
+
+为后加入的发行版补充长期支持（LTS）版本：Rocky Linux 9 / 8、openEuler 22.03 LTS SP4、Anolis OS 8.10 LTS。
+
+- 镜像目录扩展到 7 个系统、17 个版本（`catalog.sh`）：
+  - **Rocky Linux**：新增 9（9.9 Blue Onyx，支持至 2032）与 8（8.10 Green Obsidian，支持至 2029）；与 10 一起构成完整 LTS 系列。9 使用官方 OCI 容器镜像（`Rocky-9-Container-Base-9.9-*.oci.tar.xz`），8 使用 `.tar.xz` rootfs 归档
+  - **openEuler**：新增 22.03 LTS SP4（经典 LTS）；与 24.03 LTS SP4 同为长期支持版本，25.09 保留为创新版
+  - **Anolis OS**：新增 8.10 LTS（兼容 RHEL 8，长期支持）；23.5 保留为稳定版
+  - 页面版本卡自动显示：Rocky 10 / 9 / 8，openEuler 24.03 / 22.03 / 25.09，Anolis 8.10 / 23.5；实测调整各版本预计占用（Rocky 8 ~500MB、Rocky 9 ~300MB、openEuler ~350MB、Anolis 8.10 ~400MB）
+- 安装器适配：
+  - `extract_docker` 自动识别归档压缩方式（xz / gzip / 未压缩 tar）：openEuler 外层为 xz，Anolis 8.10 为未压缩 docker save tar
+  - 修复 Rocky 9 安装失败：容器镜像自带 `curl-minimal`，与 `curl` 包冲突；dnf/microdnf 安装列表改为检测 `$ROOTFS/usr/bin/curl` 已存在则不再显式安装 `curl`
+  - 修复 Anolis 8.10 软件源：8.x 使用 `anolis/8.10/BaseOS` + `AppStream`（原 23.5 为 `os` / `updates`），gpgkey 仍使用镜像内 `RPM-GPG-KEY-ANOLIS`
+  - Rocky gpg key 候选路径扩展（`RPM-GPG-KEY-Rocky-<ver>`、`RPM-GPG-KEY-rockyofficial` 等），兼容 Rocky 8
+  - 下载 `curl` 增加 `--speed-limit 2048 --speed-time 30 --retry 2 --retry-delay 2`：镜像连接卡住时自动中断并切换下一源（修复 Rocky 8 从某镜像下载停滞会无限等待的问题）
+  - 为 Rocky 10 / 9 / 8、Anolis 8.10 增加南京大学镜像源，Rocky 8 增加 SJTUG 镜像源
+- 实测（OpenWrt 24.10.8 x86_64，IP 192.168.101.200）：
+  - openEuler 22.03 LTS SP4：CLI + 页面安装成功，rootfs 274 MB，`dnf install jq` 可用，SSH 正常，`info.family=dnf`
+  - Anolis OS 8.10 LTS：CLI 安装成功，rootfs 375 MB，`dnf install jq` 可用，SSH 正常，`info.family=dnf`
+  - Rocky Linux 9：CLI 安装成功，rootfs 266 MB，`dnf install jq` 可用，SSH 正常
+  - Rocky Linux 8：CLI 安装成功，rootfs 468 MB，`dnf install jq` 可用，SSH 正常
+  - 页面巡检：7 个系统卡片 + 17 个版本卡全部显示正常，浅色 / 深色、16px 间距、无渐变、无页面报错；页面从 Rocky 8 切换到 openEuler 22.03 成功，IP 保持不变
+  - `dist/linuxbox-0.2.5.run` 在测试机升级安装成功
+
 ## v0.2.4 (2026-12-16)
 
 新增国产 Linux 发行版：开放欧拉（openEuler）与龙蜥（Anolis OS）。

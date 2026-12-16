@@ -9,7 +9,7 @@
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.2.4
+VERSION=0.2.5
 # 从 LuCI(rpcd) 启动时可能继承 umask 077，统一为 022，避免 rootfs 内文件（resolv.conf 等）只有 root 可读
 umask 022
 PKG_DIR=/usr/libexec/linuxbox
@@ -399,12 +399,18 @@ extract_oci() {
 	return $_rc
 }
 
-# 解压 docker save 归档（openEuler docker_img：外层 xz，内含 manifest.json 与若干层 tar）
+# 解压 docker save 归档（openEuler docker_img 外层 xz；Anolis OS 8.10 为未压缩 tar）
 extract_docker() {
 	_arch="$1"
 	rm -rf "$ROOTFS.docker"
 	mkdir -p "$ROOTFS.docker" "$_arch" || return 1
-	if ! xz -dc "$tmp" | tar -xf - -C "$ROOTFS.docker" >>"$LOG" 2>&1; then
+	_magic=$(dd if="$tmp" bs=1 count=6 2>/dev/null | hexdump -v -e '1/1 "%02x"' 2>/dev/null)
+	case "$_magic" in
+		fd377a585a00*) xz -dc "$tmp" | tar -xf - -C "$ROOTFS.docker" >>"$LOG" 2>&1 ;;
+		1f8b*) gzip -dc "$tmp" | tar -xf - -C "$ROOTFS.docker" >>"$LOG" 2>&1 ;;
+		*) tar -xf "$tmp" -C "$ROOTFS.docker" >>"$LOG" 2>&1 ;;
+	esac
+	if [ $? -ne 0 ] || [ ! -f "$ROOTFS.docker/manifest.json" ]; then
 		rm -rf "$ROOTFS.docker"
 		return 1
 	fi
@@ -456,7 +462,8 @@ if [ "$NEED_INSTALL" = 1 ]; then
 		rm -f "$tmp"
 		job_set download 8 "下载 $IMG_FILE ..."
 		job_log "镜像源: $base"
-		curl -fsSL --connect-timeout 20 --retry 2 -o "$tmp" "$url" >>"$LOG" 2>&1 &
+		# 速度过低（<2KB/s 持续 30 秒）自动中断并换下一个镜像源，避免卡死
+		curl -fsSL --connect-timeout 20 --speed-limit 2048 --speed-time 30 --retry 2 --retry-delay 2 -o "$tmp" "$url" >>"$LOG" 2>&1 &
 		cpid=$!
 		lastp=-1
 		while kill -0 "$cpid" 2>/dev/null; do
@@ -639,7 +646,7 @@ enabled=1
 $_gpg
 EOF
 			else
-				for k in "/etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-${IMG_VER}" "/usr/share/pki/rpm-gpg/RPM-GPG-KEY-Rocky-${IMG_VER}"; do
+				for k in "/etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-${IMG_VER}" "/usr/share/pki/rpm-gpg/RPM-GPG-KEY-Rocky-${IMG_VER}" "/etc/pki/rpm-gpg/RPM-GPG-KEY-rockyofficial" "/etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky" "/usr/share/pki/rpm-gpg/RPM-GPG-KEY-rockyofficial"; do
 					if [ -f "$ROOTFS$k" ]; then _gpg="gpgcheck=1
 gpgkey=file://$k"; break; fi
 				done
@@ -682,15 +689,31 @@ $_gpg
 EOF
 			;;
 		anolis)
-			# 官方镜像仓库指向 mirrors.openanolis.cn；阿里云镜像同结构（os/<arch>/os、updates/<arch>/os）
+			# 官方镜像仓库指向 mirrors.openanolis.cn；阿里云镜像同结构
+			# 8.x（RHEL 8 兼容）为 BaseOS/AppStream；23.x 为 os/<arch>/os、updates/<arch>/os
 			mkdir -p "$ROOTFS/etc/yum.repos.d"
 			rm -f "$ROOTFS"/etc/yum.repos.d/*.repo
 			_gpg="gpgcheck=0"
-			if [ -f "$ROOTFS/etc/pki/rpm-gpg/RPM-GPG-KEY-ANOLIS" ]; then
-				_gpg="gpgcheck=1
-gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-ANOLIS"
-			fi
-			cat > "$ROOTFS/etc/yum.repos.d/linuxbox-anolis.repo" <<EOF
+			for k in "/etc/pki/rpm-gpg/RPM-GPG-KEY-ANOLIS" "/etc/pki/rpm-gpg/RPM-GPG-KEY-ANOLIS-8"; do
+				if [ -f "$ROOTFS$k" ]; then _gpg="gpgcheck=1
+gpgkey=file://$k"; break; fi
+			done
+			if [ "$IMG_VER" = "8.10" ]; then
+				cat > "$ROOTFS/etc/yum.repos.d/linuxbox-anolis.repo" <<EOF
+[baseos]
+name=Anolis OS ${IMG_VER} - BaseOS
+baseurl=https://mirrors.aliyun.com/anolis/${IMG_VER}/BaseOS/\$basearch/os/
+enabled=1
+$_gpg
+
+[appstream]
+name=Anolis OS ${IMG_VER} - AppStream
+baseurl=https://mirrors.aliyun.com/anolis/${IMG_VER}/AppStream/\$basearch/os/
+enabled=1
+$_gpg
+EOF
+			else
+				cat > "$ROOTFS/etc/yum.repos.d/linuxbox-anolis.repo" <<EOF
 [os]
 name=Anolis OS ${IMG_VER} - OS
 baseurl=https://mirrors.aliyun.com/anolis/${IMG_VER}/os/\$basearch/os/
@@ -703,6 +726,7 @@ baseurl=https://mirrors.aliyun.com/anolis/${IMG_VER}/updates/\$basearch/os/
 enabled=1
 $_gpg
 EOF
+			fi
 			;;
 	esac
 }
@@ -776,7 +800,10 @@ if [ "$IMG_FAMILY" = "fedora" ] || [ "$IMG_FAMILY" = "rocky" ] || [ "$IMG_FAMILY
 	run_pm "$RPM_PM makecache " "$RPM_PM -y makecache" \
 		|| job_fail "$RPM_PM 刷新软件源失败，请检查网络与镜像源"
 	job_set packages 80 "安装 openssh-server / iproute / curl（约 1–2 分钟）..."
-	run_pm "$RPM_PM 安装" "$RPM_PM install -y openssh-server iproute curl ca-certificates iputils procps-ng hostname" \
+	# 基础镜像可能自带 curl-minimal（提供 /usr/bin/curl 且与 curl 包冲突），此时不再显式安装 curl
+	_rpm_pkgs="openssh-server iproute ca-certificates iputils procps-ng hostname"
+	[ -x "$ROOTFS/usr/bin/curl" ] || _rpm_pkgs="$_rpm_pkgs curl"
+	run_pm "$RPM_PM 安装" "$RPM_PM install -y $_rpm_pkgs" \
 		|| job_fail "$RPM_PM 安装 openssh-server 等组件失败"
 fi
 [ -x "$ROOTFS/usr/sbin/sshd" ] || job_fail "openssh-server 未安装成功（请查看日志）"

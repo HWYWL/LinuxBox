@@ -7,9 +7,9 @@
 #   Debian 13 (trixie) / 12 (bookworm)  (LXC rootfs, apt)       amd64 / arm64 / armhf
 #   Alpine 3.22.8 / 3.20.9              (minirootfs, apk)       x86_64 / aarch64 / armv7 / armhf / x86
 #   Fedora 45                           (Container Minimal, dnf) x86_64 / aarch64
-#   Rocky Linux 10                      (Container Minimal, dnf) x86_64 / aarch64
-#   openEuler 24.03 LTS SP4 / 25.09     (官方 docker_img, dnf)   x86_64 / aarch64
-#   Anolis OS 23.5                      (官方容器 rootfs tar, dnf) amd64 / arm64
+#   Rocky Linux 10 / 9 / 8              (Container Minimal/Base, dnf) x86_64 / aarch64
+#   openEuler 24.03 LTS SP4 / 22.03 LTS SP4 / 25.09 (docker_img, dnf) x86_64 / aarch64
+#   Anolis OS 23.5 (rootfs tar) / 8.10 (docker save) (dnf)  amd64 / arm64 / x86_64 / aarch64
 #
 # 镜像格式：IMG_FMT=tar.gz | tar.xz | tar（纯 rootfs tar）| oci（OCI 镜像布局，内含单层 rootfs 压缩包）
 #   | docker（docker save 归档：manifest.json + 若干层 tar，外层 xz）
@@ -147,19 +147,47 @@ img_lookup() {
 			esac
 			IMG_INSTALLED_MB=230
 			;;
-		rocky:10)
+		rocky:10|rocky:9|rocky:8)
 			[ "$LBX_BIG_ARCH" = 1 ] || return 1
-			IMG_FAMILY="rocky"; IMG_FMT="oci"; IMG_LABEL="10 长期支持"; IMG_PRETTY="Rocky Linux 10"
-			IMG_FILE="Rocky-10-Container-Minimal-10.3-20261112.0.$LBX_TAG.oci.tar.xz"
-			IMG_MIRRORS="https://mirrors.aliyun.com/rockylinux/10/images/$LBX_TAG https://dl.rockylinux.org/pub/rocky/10/images/$LBX_TAG"
-			case "$LBX_TAG" in
-				x86_64) IMG_SHA="37a9b6c32364d9c1311f219f848d5da3c45e55c47806ef256ed4a29abe672e84"; IMG_SIZE=43958928 ;;
-				aarch64) IMG_SHA="b2a53d4ed6f92c70f74c3021d6b3b95d85d57231774ec56aad037ab9652c476d"; IMG_SIZE=42167860 ;;
+			IMG_FAMILY="rocky"
+			case "$_ver" in
+				10)
+					IMG_FMT="oci"; IMG_LABEL="10 长期支持"; IMG_PRETTY="Rocky Linux 10"
+					IMG_FILE="Rocky-10-Container-Minimal-10.3-20261112.0.$LBX_TAG.oci.tar.xz"
+					IMG_MIRRORS="https://mirrors.aliyun.com/rockylinux/10/images/$LBX_TAG https://mirrors.nju.edu.cn/rocky/10/images/$LBX_TAG https://dl.rockylinux.org/pub/rocky/10/images/$LBX_TAG"
+					case "$LBX_TAG" in
+						x86_64) IMG_SHA="37a9b6c32364d9c1311f219f848d5da3c45e55c47806ef256ed4a29abe672e84"; IMG_SIZE=43958928 ;;
+						aarch64) IMG_SHA="b2a53d4ed6f92c70f74c3021d6b3b95d85d57231774ec56aad037ab9652c476d"; IMG_SIZE=42167860 ;;
+						*) return 1 ;;
+					esac
+					IMG_INSTALLED_MB=230
+					;;
+				9)
+					IMG_FMT="oci"; IMG_LABEL="9 长期支持"; IMG_PRETTY="Rocky Linux 9"
+					IMG_FILE="Rocky-9-Container-Base-9.9-20261112.0.$LBX_TAG.oci.tar.xz"
+					IMG_MIRRORS="https://mirrors.aliyun.com/rockylinux/9/images/$LBX_TAG https://mirrors.nju.edu.cn/rocky/9/images/$LBX_TAG https://dl.rockylinux.org/pub/rocky/9/images/$LBX_TAG"
+					case "$LBX_TAG" in
+						x86_64) IMG_SHA="ff6bfc89dfbaf123cfcfd063f60ecd6b961d98d60e65e349fd2be44e6249369b"; IMG_SIZE=67655284 ;;
+						aarch64) IMG_SHA="db077e440c8808e4f94a500d96490758c0112fb79eec53f17f1669e61a38a1b2"; IMG_SIZE=66164672 ;;
+						*) return 1 ;;
+					esac
+					IMG_INSTALLED_MB=300
+					;;
+				8)
+					IMG_FMT="tar.xz"; IMG_LABEL="8 长期支持"; IMG_PRETTY="Rocky Linux 8"
+					IMG_FILE="Rocky-8-Container-Base-8.10-20240528.0.$LBX_TAG.tar.xz"
+					IMG_MIRRORS="https://mirrors.aliyun.com/rockylinux/8/images/$LBX_TAG https://mirrors.nju.edu.cn/rocky/8/images/$LBX_TAG https://mirrors.sjtug.sjtu.edu.cn/rocky/8/images/$LBX_TAG https://dl.rockylinux.org/pub/rocky/8/images/$LBX_TAG"
+					case "$LBX_TAG" in
+						x86_64) IMG_SHA="2894ffbf4dfceade24ed3378666ee98949f91488d17e9f8f5d1491b2ef931865"; IMG_SIZE=46277096 ;;
+						aarch64) IMG_SHA="35aae39c49fcfd41c6543ca815c5136198085a1e3e5ba81b7db1005a12234efb"; IMG_SIZE=42740244 ;;
+						*) return 1 ;;
+					esac
+					IMG_INSTALLED_MB=500
+					;;
 				*) return 1 ;;
 			esac
-			IMG_INSTALLED_MB=230
 			;;
-		openeuler:24.03|openeuler:25.09)
+		openeuler:24.03|openeuler:22.03|openeuler:25.09)
 			[ "$LBX_BIG_ARCH" = 1 ] || return 1
 			IMG_FAMILY="openeuler"; IMG_FMT="docker"
 			IMG_FILE="openEuler-docker.$LBX_TAG.tar.xz"
@@ -170,6 +198,15 @@ img_lookup() {
 					case "$LBX_TAG" in
 						x86_64) IMG_SHA="4ef566402b9da32bf156b18bfc95f8ac14eb956bc940237fcc9d46aaf4955c34"; IMG_SIZE=45817428 ;;
 						aarch64) IMG_SHA="d503890430ad45e5c1b405e0ae988b5650dd717d5916c40e79d83de5e7478da0"; IMG_SIZE=43099564 ;;
+						*) return 1 ;;
+					esac
+					;;
+				22.03)
+					IMG_BRANCH="openEuler-22.03-LTS-SP4"; IMG_LABEL="22.03 LTS SP4"; IMG_PRETTY="openEuler 22.03 LTS SP4"
+					IMG_MIRRORS="https://mirrors.aliyun.com/openeuler/$IMG_BRANCH/docker_img/$LBX_TAG https://mirrors.tuna.tsinghua.edu.cn/openeuler/$IMG_BRANCH/docker_img/$LBX_TAG"
+					case "$LBX_TAG" in
+						x86_64) IMG_SHA="61364f64e8caf707efb6b85830208da0cfe6ad3cde878573aef6d3b2ff1ca0be"; IMG_SIZE=42668860 ;;
+						aarch64) IMG_SHA="c0c4a0bf93a30b9856da139808e465b62443a935dc6daae293d0955d6b9dcb63"; IMG_SIZE=40120576 ;;
 						*) return 1 ;;
 					esac
 					;;
@@ -184,19 +221,36 @@ img_lookup() {
 					;;
 				*) return 1 ;;
 			esac
-			IMG_INSTALLED_MB=420
+			IMG_INSTALLED_MB=350
 			;;
-		anolis:23.5)
+		anolis:23.5|anolis:8.10)
 			[ "$LBX_BIG_ARCH" = 1 ] || return 1
-			IMG_FAMILY="anolis"; IMG_FMT="tar"; IMG_LABEL="23.5 稳定版"; IMG_PRETTY="Anolis OS 23.5"
-			IMG_FILE="AnolisOS-23.5-docker-$LBX_ARCH.tar"
-			IMG_MIRRORS="https://cr-images-pub.oss-cn-hangzhou.aliyuncs.com/root/base"
-			case "$LBX_ARCH" in
-				amd64) IMG_SHA="a04dcdc7cac600ac296aa895b454adbbfe72e642d28b17af3517bce7276f1dd8"; IMG_SIZE=332339200 ;;
-				arm64) IMG_SHA="fd8009aa180b6b8302100422ff757cb2e50a2e218e5ebff21d5cd2aa9d3a9d09"; IMG_SIZE=426987520 ;;
+			IMG_FAMILY="anolis"
+			case "$_ver" in
+				23.5)
+					IMG_FMT="tar"; IMG_LABEL="23.5 稳定版"; IMG_PRETTY="Anolis OS 23.5"
+					IMG_FILE="AnolisOS-23.5-docker-$LBX_ARCH.tar"
+					IMG_MIRRORS="https://cr-images-pub.oss-cn-hangzhou.aliyuncs.com/root/base"
+					case "$LBX_ARCH" in
+						amd64) IMG_SHA="a04dcdc7cac600ac296aa895b454adbbfe72e642d28b17af3517bce7276f1dd8"; IMG_SIZE=332339200 ;;
+						arm64) IMG_SHA="fd8009aa180b6b8302100422ff757cb2e50a2e218e5ebff21d5cd2aa9d3a9d09"; IMG_SIZE=426987520 ;;
+						*) return 1 ;;
+					esac
+					IMG_INSTALLED_MB=480
+					;;
+				8.10)
+					IMG_FMT="docker"; IMG_LABEL="8.10 长期支持"; IMG_PRETTY="Anolis OS 8.10"
+					IMG_FILE="AnolisOS-8.10-$LBX_TAG-docker.tar"
+					IMG_MIRRORS="https://mirrors.aliyun.com/anolis/8.10/isos/GA/$LBX_TAG https://mirrors.nju.edu.cn/anolis/8.10/isos/GA/$LBX_TAG https://mirrors.openanolis.cn/anolis/8.10/isos/GA/$LBX_TAG"
+					case "$LBX_TAG" in
+						x86_64) IMG_SHA="2351fa94407663a1c76837237f632ae07cf69abd79c5669dd5660ddcf985680b"; IMG_SIZE=220841472 ;;
+						aarch64) IMG_SHA="9fbf6c62a7114418f6191000962f8dbd29b3418e67923500d013a44b71bed8a2"; IMG_SIZE=248212992 ;;
+						*) return 1 ;;
+					esac
+					IMG_INSTALLED_MB=400
+					;;
 				*) return 1 ;;
 			esac
-			IMG_INSTALLED_MB=480
 			;;
 		*) return 1 ;;
 	esac
@@ -374,6 +428,8 @@ EOF
 	# Rocky Linux
 	_cur_vers=""
 	if img_lookup rocky 10; then _ver_add "$(_ver_json "10" "10 长期支持" "Red Quartz" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true true "支持至 2035")"; fi
+	if img_lookup rocky 9; then _ver_add "$(_ver_json "9" "9 长期支持" "Blue Onyx" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true false "支持至 2032")"; fi
+	if img_lookup rocky 8; then _ver_add "$(_ver_json "8" "8 长期支持" "Green Obsidian" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true false "支持至 2029")"; fi
 	if [ -n "$_cur_vers" ]; then
 		_j=$(cat <<EOF
     {
@@ -397,6 +453,7 @@ EOF
 	# openEuler
 	_cur_vers=""
 	if img_lookup openeuler 24.03; then _ver_add "$(_ver_json "24.03" "24.03 LTS SP4" "LTS-SP4" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true true "国产 · 长期支持")"; fi
+	if img_lookup openeuler 22.03; then _ver_add "$(_ver_json "22.03" "22.03 LTS SP4" "LTS-SP4" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true false "经典 LTS · 国产")"; fi
 	if img_lookup openeuler 25.09; then _ver_add "$(_ver_json "25.09" "25.09 最新版" "25.09" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false false "国产 · 创新版")"; fi
 	if [ -n "$_cur_vers" ]; then
 		_j=$(cat <<EOF
@@ -420,7 +477,8 @@ EOF
 
 	# Anolis OS
 	_cur_vers=""
-	if img_lookup anolis 23.5; then _ver_add "$(_ver_json "23.5" "23.5 稳定版" "Anolis 23" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false true "国产 · 云原生")"; fi
+	if img_lookup anolis 8.10; then _ver_add "$(_ver_json "8.10" "8.10 长期支持" "Anolis 8" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true true "LTS · 兼容 RHEL 8")"; fi
+	if img_lookup anolis 23.5; then _ver_add "$(_ver_json "23.5" "23.5 稳定版" "Anolis 23" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false false "国产 · 云原生")"; fi
 	if [ -n "$_cur_vers" ]; then
 		_j=$(cat <<EOF
     {
