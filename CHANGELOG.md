@@ -1,17 +1,5 @@
 # Changelog
 
-## v0.2.13 (2026-12-16)
-
-新增「飞牛 fnOS」子系统（当前共 10 个系统、22 个版本，x86_64 与 aarch64 可用）：
-
-- `catalog.sh`：新增 fnOS 系统卡片（`id=fnos`，`family=fnos`）与 `IMG_FMT=fnos` 镜像格式；版本 `1.2.1202`（x86_64 正式版，官方 ISO `fnos_Mainland-PE_x86_1.2.1202_3296.iso`，3,780,542,464 字节，SHA256 `554b95449ae7ef8879c2e5d293c695bd7a57550fe130427b8a687b07ba0559bb`）与 `1.2.1011`（aarch64 公测版，`fnos_Mainland-PE_arm_1.2.1011_armsr_3133.iso`，3,201,017,856 字节，SHA256 `11b5fb1948e3bcf35944cf447badaad01f589038ad652b8d230c74904fe8d31b`）；镜像源为官方 `iso.liveupdate.fnnas.com` 与 `thunder.liveupdate.fnnas.com:8080`（官方源对本机网络返回 403 时自动切换）；`lbx_infer_installed` 依据 `/usr/trim` 或 `/etc/fnos-release` 识别已安装的 fnOS
-- `install.sh`：fnOS 的 rootfs 不单独发布，位于官方安装 ISO 内嵌的 `TRIMFS.TGZ`（gzip tar，内含 Debian 12 底包）。安装器下载并校验整盘 ISO 后，按 ISO9660 目录记录定位 `TRIMFS.TGZ`（x86_64 LBA 357285 / 3,048,152,535 字节；aarch64 LBA 563003 / 2,043,786,507 字节），`dd bs=2048 skip=<LBA> count=<扇区数> | gzip -dc | tar -xf` 直接切出并解包到 `rootfs.new`（不展开整个 ISO）；实测解包后 rootfs 约 7.8 GB，`IMG_INSTALLED_MB` 设为 8000，磁盘空间校验另计入 ISO 临时文件（约 3.6 GB / 3.0 GB）；解包后自带 `openssh-server` / `iproute2` / `curl` 时跳过 apt 安装，否则走 apt 流程（清华源替换官方境外 Debian 源）
-- fnOS 首次启动前的 TRIMFS 缺少 `/tmp`（挂载流程创建后为 755）与 `/var/tmp`、`/var/cache/apt` 等易失目录，直接 chroot 使用 apt 会因 `_apt` 无写权限而报 `Couldn't create temporary file /tmp/apt.conf.*` 与 `archives/partial is missing`；`install.sh` 的 `fnos` 分支创建 `/tmp`、`/var/tmp`（1777）、`/var/cache/apt/archives/partial`、`/var/lib/apt/lists/partial`（属主 `_apt` 700）与 `/var/log/apt`，实测全新安装后 `apt-get update` / `apt-get install jq` 直接可用
-- `linuxbox`：`info` 将 fnOS 显示为「飞牛 fnOS <版本>」，`family` 归入 `apt`
-- LuCI 页面：新增 fnOS 系统卡片与蓝色猫脸图标；安装硬盘空间校验加上 ISO 体积；架构说明补入飞牛 fnOS
-- 版本升至 0.2.13（`header.sh` / `linuxbox` / `install.sh` / iStore 元数据），同步重建 ipk、apk、.run 与 `SHA256SUMS`
-- 实测（OpenWrt 24.10.8 x86_64，外置 30GB ext4 盘）：见 README「实测记录」
-
 ## v0.2.12 (2026-12-16)
 
 - LuCI 页面新增「开源地址 ↗」入口（顶部状态徽章区与页脚各一处），点击新窗口打开项目仓库 `https://github.com/HWYWL/LinuxBox`，浅色/深色主题均已适配

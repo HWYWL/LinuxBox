@@ -94,15 +94,6 @@ function osLogoSVG(id, size) {
 			'<path d="M25 18 L31 29 L26 30 L22 27 Z" fill="#BFEFFF"/>' +
 			'<path d="M44 27 L48 34 L44 33 L41 35 Z" fill="#BFEFFF"/></svg>';
 	}
-	if (id === 'fnos') {
-		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
-			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#2B6BFF"/>' +
-			'<path d="M17 24c5 1 9 4 10 8M47 24c-5 1-9 4-10 8" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linecap="round"/>' +
-			'<path d="M21 30c0-4 5-7 11-7s11 3 11 7v11c0 6-4 10-11 10s-11-4-11-10z" fill="#ffffff"/>' +
-			'<circle cx="27" cy="36" r="2.5" fill="#2B6BFF"/>' +
-			'<circle cx="37" cy="36" r="2.5" fill="#2B6BFF"/>' +
-			'<path d="M27.5 43.5c2.5 2 6.5 2 9 0" fill="none" stroke="#2B6BFF" stroke-width="2.2" stroke-linecap="round"/></svg>';
-	}
 	/* ubuntu */
 	return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
 		'<circle cx="32" cy="32" r="30" fill="#E95420"/>' +
@@ -660,10 +651,7 @@ return view.extend({
 
 	diskNeedKB: function() {
 		var ver = this.selVer();
-		var sys = this.selSys();
-		/* fnOS 安装时需同时保留 3+ GB 的 ISO 临时文件，空间校验要算上镜像本身 */
-		var extra = (sys && sys.id === 'fnos') ? (Number(ver.size_mb) || 0) : 0;
-		return (Number(ver.installed_mb) + extra + 100) * 1024;
+		return (Number(ver.installed_mb) + 100) * 1024;
 	},
 
 	diskUsable: function(d) {
@@ -794,7 +782,7 @@ return view.extend({
 		if (this.el.archNote) {
 			var onlyAlpine = cat.systems.length === 1 && cat.systems[0].id === 'alpine';
 			if (onlyAlpine) {
-				this.el.archNote.textContent = '当前宿主架构为 ' + (cat.arch_label || cat.arch) + '：该架构仅提供 Alpine Linux 镜像（Ubuntu / Debian / 飞牛 fnOS / Fedora / Rocky / openEuler / Anolis / openSUSE / Arch 官方未提供该架构），因此仅可选 Alpine（3.22 / 3.20 均可用）。';
+				this.el.archNote.textContent = '当前宿主架构为 ' + (cat.arch_label || cat.arch) + '：该架构仅提供 Alpine Linux 镜像（Ubuntu / Debian / Fedora / Rocky / openEuler / Anolis / openSUSE / Arch 官方未提供该架构），因此仅可选 Alpine（3.22 / 3.20 均可用）。';
 				this.el.archNote.style.display = '';
 			} else {
 				this.el.archNote.style.display = 'none';
