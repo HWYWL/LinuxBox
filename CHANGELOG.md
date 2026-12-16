@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.10 (2026-12-16)
+
+页面细节修正：
+
+- LinuxBox 页面底部不再显示 LuCI 默认的「保存并应用 / 保存 / 重置」操作栏（本页没有 uci 表单，按钮无实际作用）：在 `main.js` 的 view 中置空 `handleSave` / `handleSaveApply` / `handleReset`
+- 实测（OpenWrt 24.10.8）：页面无 JS 报错，`.cbi-page-actions` 不再渲染，其余布局与功能不变
+
 ## v0.2.9 (2026-12-16)
 
 安装程序不再自动下载 Linux 系统（避免未选硬盘/空间不足时直接开始安装）：

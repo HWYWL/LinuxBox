@@ -134,6 +134,11 @@ function ringSVG(id, c1, c2) {
 
 return view.extend({
 
+	/* 本页没有 uci 表单，隐藏 LuCI 底部「保存并应用 / 保存 / 重置」操作栏 */
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null,
+
 	state: null,
 	el: null,
 	timer: null,
