@@ -11,7 +11,7 @@ set -e
 PROJ=$(cd "$(dirname "$0")" && pwd)
 VER=$(sed -n 's/^VER=//p' "$PROJ/src/header.sh" | head -1)
 REL=1
-GH_REPO=${GH_REPO:-HWYWL/openwrt-linuxbox}
+GH_REPO=${GH_REPO:-HWYWL/LinuxBox}
 APK_VER="${VER}-r${REL}"
 OUTDIR="$PROJ/dist/istore"
 WORK=${WORK:-/tmp/lbx-apk-build}
@@ -202,7 +202,7 @@ fi
 $APK_CMD mkpkg \
 	--info "name:luci-app-linuxbox" --info "version:$APK_VER" \
 	--info "description:LinuxBox - run a full Linux subsystem with its own IP on OpenWrt (9 distros, 21 versions)" \
-	--info "arch:noarch" --info "license:MIT" --info "origin:openwrt-linuxbox" \
+	--info "arch:noarch" --info "license:MIT" --info "origin:linuxbox" \
 	--info "url:https://github.com/$GH_REPO" \
 	--info "maintainer:HWYWL <HWYWL@users.noreply.github.com>" \
 	--info "depends:luci-base" \
@@ -215,7 +215,7 @@ $APK_CMD mkpkg \
 $APK_CMD mkpkg \
 	--info "name:app-meta-linuxbox" --info "version:$APK_VER" \
 	--info "description:Metadata for linuxbox" \
-	--info "arch:noarch" --info "license:MIT" --info "origin:openwrt-linuxbox" \
+	--info "arch:noarch" --info "license:MIT" --info "origin:linuxbox" \
 	--info "url:https://github.com/$GH_REPO" \
 	--info "maintainer:HWYWL <HWYWL@users.noreply.github.com>" \
 	--info "depends:luci-app-linuxbox" \

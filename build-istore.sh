@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 
 VER=$(sed -n 's/^VER=//p' src/header.sh | head -1)
 REL=1
-GH_REPO=${GH_REPO:-HWYWL/openwrt-linuxbox}
+GH_REPO=${GH_REPO:-HWYWL/LinuxBox}
 EPOCH=$(date +%s)
 OUTDIR=dist/istore
 BUILD=.build-istore

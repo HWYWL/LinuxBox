@@ -15,6 +15,6 @@ META_DESCRIPTION.en:=Run a full Linux subsystem with its own DHCP IP address on 
 META_AUTHOR:=HWYWL
 META_TAGS:=tool net
 META_LUCI_ENTRY:=/cgi-bin/luci/admin/services/linuxbox
-META_WEBSITE:=https://github.com/HWYWL/openwrt-linuxbox
+META_WEBSITE:=https://github.com/HWYWL/LinuxBox
 
 include ../../meta.mk
