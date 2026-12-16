@@ -150,7 +150,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 3. 也可以直接上传 `.run` 自解压包（iStore 会执行它），但不会生成 iStore 应用卡片，卸载请用页面按钮或 `linuxbox uninstall`。
 
 > 说明：
-> - 主包仅依赖 `luci-base`（OpenWrt 25 下 `apk` 将 `luci-base` 视为已安装的虚拟/世界包），其余运行依赖（`ip-full`、`kmod-veth`、`curl`、`xz-utils` 等）仍由安装器在首次安装子系统时自动补齐。
+> - 主包仅依赖 `luci-base`（系统已装 LuCI 时即满足），其余运行依赖（`ip-full`、`kmod-veth`、`curl`、`xz-utils` 等）仍由安装器在首次安装子系统时自动补齐。
 > - `.apk` 为未签名包，适用于 iStore 手动安装（iStore 使用 `apk add --allow-untrusted`）或手动 `apk add --allow-untrusted`；正式上架需由 iStore 仓库统一签名。
 > - `.run`、`.ipk`、`.apk` 三种安装方式在页面上卸载时都会识别宿主包管理器（`opkg` / `apk`）并调用对应命令移除软件包，保持包数据库一致；iStore 卸载则由 `app-meta-linuxbox` 的依赖列表驱动。
 
