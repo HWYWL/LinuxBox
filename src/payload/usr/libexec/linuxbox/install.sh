@@ -9,7 +9,7 @@
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.2.12
+VERSION=0.2.13
 # 从 LuCI(rpcd) 启动时可能继承 umask 077，统一为 022，避免 rootfs 内文件（resolv.conf 等）只有 root 可读
 umask 022
 PKG_DIR=/usr/libexec/linuxbox
@@ -356,8 +356,10 @@ if [ "$NEED_INSTALL" = 1 ] && [ "$DISK_CHANGED" = 1 ] && [ -d "$OLD_ROOTFS" ]; t
 		[ -n "$other_mb" ] || other_mb=0
 	fi
 fi
-# 新系统先解压到 rootfs.new，再替换旧系统，因此峰值占用 = 目标盘旧 rootfs + 新系统 + 同一文件系统上的旧系统 + 余量
-need_mb=$((IMG_INSTALLED_MB + old_mb + other_mb + 120))
+# 新系统先解压到 rootfs.new，再替换旧系统，因此峰值占用 = 目标盘旧 rootfs + 新系统 + ISO 临时镜像 + 同一文件系统上的旧系统 + 余量
+_work_mb=0
+[ "$IMG_FMT" = "fnos" ] && _work_mb=$(( IMG_SIZE / 1048576 + 1 ))
+need_mb=$((IMG_INSTALLED_MB + old_mb + other_mb + _work_mb + 120))
 if [ "$NEED_INSTALL" = 1 ] && [ "$free_kb" -lt $((need_mb * 1024)) ]; then
 	job_fail "磁盘空间不足：至少需要 ${need_mb} MB 可用，当前仅 $((free_kb / 1024)) MB"
 fi
@@ -521,6 +523,16 @@ if [ "$NEED_INSTALL" = 1 ]; then
 		tar) tar -xf "$tmp" -C "$ROOTFS.new" >>"$LOG" 2>&1 ;;
 		oci) extract_oci "$ROOTFS.new" ;;
 		docker) extract_docker "$ROOTFS.new" ;;
+		fnos)
+			if [ -n "$IMG_ISO_LBA" ] && [ -n "$IMG_ISO_LEN" ] && [ "$IMG_ISO_LBA" -gt 0 ] && [ "$IMG_ISO_LEN" -gt 0 ]; then
+				# 直接从 ISO 指定扇区切出内嵌的 TRIMFS.TGZ（gzip tar）解包到 rootfs.new
+				_iso_sectors=$(( (IMG_ISO_LEN + 2047) / 2048 ))
+				dd if="$tmp" bs=2048 skip="$IMG_ISO_LBA" count="$_iso_sectors" 2>>"$LOG" \
+					| gzip -dc | tar -xf - -C "$ROOTFS.new" >>"$LOG" 2>&1
+			else
+				false
+			fi
+			;;
 		*) false ;;
 	esac
 	if [ $? -ne 0 ] || [ ! -x "$ROOTFS.new/bin/sh" ]; then
@@ -634,6 +646,28 @@ EOF
 					-e 's|https://security.debian.org/|https://mirrors.tuna.tsinghua.edu.cn/|g' \
 					"$f"
 			done
+			;;
+		fnos)
+			# fnOS 底包为 Debian 12（bookworm），默认已指向中科大源；仅把官方境外源替换为清华镜像
+			for f in "$ROOTFS"/etc/apt/sources.list "$ROOTFS"/etc/apt/sources.list.d/*.list "$ROOTFS"/etc/apt/sources.list.d/*.sources; do
+				[ -f "$f" ] || continue
+				sed -i \
+					-e 's|http://deb.debian.org/|https://mirrors.tuna.tsinghua.edu.cn/|g' \
+					-e 's|https://deb.debian.org/|https://mirrors.tuna.tsinghua.edu.cn/|g' \
+					-e 's|http://security.debian.org/|https://mirrors.tuna.tsinghua.edu.cn/|g' \
+					-e 's|https://security.debian.org/|https://mirrors.tuna.tsinghua.edu.cn/|g' \
+					"$f"
+			done
+			# TRIMFS 是 fnOS 首次启动前的 rootfs：/tmp 不存在（启动时由挂载流程创建为 755）、/var/tmp 与 /var/cache/apt 等易失目录缺失，
+			# 直接 chroot 使用 apt 会报“Couldn't create temporary file /tmp/apt.conf.*”与“archives/partial is missing”，
+			# 这里补齐首次启动脚本本应创建的目录与权限（_apt 用户需要可写的 /tmp 与 apt 缓存目录）
+			mkdir -p "$ROOTFS/tmp" "$ROOTFS/var/tmp" "$ROOTFS/var/log/apt" \
+				"$ROOTFS/var/cache/apt/archives/partial" "$ROOTFS/var/lib/apt/lists/partial"
+			chmod 1777 "$ROOTFS/tmp" "$ROOTFS/var/tmp"
+			chmod 755 "$ROOTFS/var/cache/apt" "$ROOTFS/var/cache/apt/archives" "$ROOTFS/var/lib/apt/lists" "$ROOTFS/var/log/apt"
+			chmod 700 "$ROOTFS/var/cache/apt/archives/partial" "$ROOTFS/var/lib/apt/lists/partial"
+			_apt_ug=$(sed -n 's/^_apt:x://p' "$ROOTFS/etc/passwd" | head -1 | cut -d: -f1,2)
+			[ -n "$_apt_ug" ] && chown "$_apt_ug" "$ROOTFS/var/cache/apt/archives/partial" "$ROOTFS/var/lib/apt/lists/partial" 2>/dev/null || true
 			;;
 		fedora|rocky)
 			# 容器基础镜像不带仓库配置（或指向境外 mirrorlist），改写成国内镜像站
@@ -833,7 +867,13 @@ if [ "$IMG_FAMILY" = "alpine" ]; then
 	job_set packages 80 "安装 openssh-server / iproute2 / curl ..."
 	run_pm "apk 安装" "apk add --no-cache openssh-server iproute2 curl ca-certificates" \
 		|| job_fail "apk 安装 openssh-server 等组件失败"
-elif [ "$IMG_FAMILY" = "ubuntu" ] || [ "$IMG_FAMILY" = "debian" ]; then
+elif [ "$IMG_FAMILY" = "ubuntu" ] || [ "$IMG_FAMILY" = "debian" ] || [ "$IMG_FAMILY" = "fnos" ]; then
+	# fnOS 根文件系统自带 openssh-server / iproute2 / curl，齐全时跳过 apt，避免第三方源（trim/docker/wsdd）拖慢或干扰安装
+	if [ "$IMG_FAMILY" = "fnos" ] && [ -x "$ROOTFS/usr/sbin/sshd" ] && { [ -x "$ROOTFS/sbin/ip" ] || [ -x "$ROOTFS/usr/sbin/ip" ] || [ -x "$ROOTFS/bin/ip" ]; } && { [ -x "$ROOTFS/usr/bin/curl" ] || [ -x "$ROOTFS/bin/curl" ]; }; then
+		job_set packages 80 "fnOS 已自带 openssh-server / iproute2 / curl，跳过 apt 安装 ..."
+		job_log "fnOS 自带组件齐全，跳过 apt 安装"
+		apt_ok=1
+	else
 	# apt-get update 在 DNS 解析失败时退出码仍为 0（仅打印警告），
 	# 因此每次尝试都先 update 再 install，install 失败则整体重试，保证软件包列表重新拉取
 	apt_ok=0; apt_i=1
@@ -858,6 +898,7 @@ elif [ "$IMG_FAMILY" = "ubuntu" ] || [ "$IMG_FAMILY" = "debian" ]; then
 		fi
 	done
 	[ "$apt_ok" = 1 ] || job_fail "apt 安装 openssh-server 等组件失败（请检查网络与镜像源）"
+	fi
 fi
 if [ "$IMG_FAMILY" = "fedora" ] || [ "$IMG_FAMILY" = "rocky" ] || [ "$IMG_FAMILY" = "openeuler" ] || [ "$IMG_FAMILY" = "anolis" ]; then
 	RPM_PM="dnf"

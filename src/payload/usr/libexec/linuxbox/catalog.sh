@@ -12,9 +12,11 @@
 #   Anolis OS 23.5 (rootfs tar) / 8.10 (docker save) (dnf)  amd64 / arm64 / x86_64 / aarch64
 #   openSUSE Leap 16.0 / 16.1 / Tumbleweed (LXC rootfs, zypper)  amd64 / arm64
 #   Arch Linux rolling                  (LXC rootfs, pacman)      amd64 / arm64
+#   飞牛 fnOS 1.2.1202 (x86_64 ISO) / 1.2.1011 (ARM ISO) (apt)   x86_64 / aarch64
 #
 # 镜像格式：IMG_FMT=tar.gz | tar.xz | tar（纯 rootfs tar）| oci（OCI 镜像布局，内含单层 rootfs 压缩包）
 #   | docker（docker save 归档：manifest.json + 若干层 tar，外层 xz）
+#   | fnos（飞牛安装 ISO 内嵌 TRIMFS.TGZ 根文件系统，按 IMG_ISO_LBA / IMG_ISO_LEN 定位解包）
 # LXC 镜像（IMG_LXC=1）：镜像目录每日更新，IMG_MIRRORS 为目录地址，安装时解析最新时间戳
 #   并从该目录 SHA256SUMS 获取校验和；其余镜像为固定文件，SHA256 内置于本文件。
 
@@ -310,6 +312,33 @@ img_lookup() {
 			esac
 			IMG_INSTALLED_MB=850
 			;;
+		fnos:*)
+			[ "$LBX_BIG_ARCH" = 1 ] || return 1
+			IMG_FAMILY="fnos"; IMG_FMT="fnos"; IMG_LXC=0
+			case "$_ver" in
+				1.2.1202)
+					[ "$LBX_TAG" = "x86_64" ] || return 1
+					IMG_BRANCH="1.2"; IMG_LABEL="1.2 正式版"; IMG_PRETTY="飞牛 fnOS 1.2.1202"
+					IMG_FILE="fnos_Mainland-PE_x86_1.2.1202_3296.iso"
+					IMG_MIRRORS="https://iso.liveupdate.fnnas.com/x86_64/trim http://thunder.liveupdate.fnnas.com:8080/x86_64/trim"
+					IMG_SHA="554b95449ae7ef8879c2e5d293c695bd7a57550fe130427b8a687b07ba0559bb"
+					IMG_SIZE=3780542464
+					IMG_ISO_LBA=357285; IMG_ISO_LEN=3048152535
+					IMG_INSTALLED_MB=8000
+					;;
+				1.2.1011)
+					[ "$LBX_TAG" = "aarch64" ] || return 1
+					IMG_BRANCH="1.2"; IMG_LABEL="1.2 ARM 公测"; IMG_PRETTY="飞牛 fnOS 1.2.1011"
+					IMG_FILE="fnos_Mainland-PE_arm_1.2.1011_armsr_3133.iso"
+					IMG_MIRRORS="https://iso.liveupdate.fnnas.com/arm/iso/armsr http://thunder.liveupdate.fnnas.com:8080/arm/iso/armsr"
+					IMG_SHA="11b5fb1948e3bcf35944cf447badaad01f589038ad652b8d230c74904fe8d31b"
+					IMG_SIZE=3201017856
+					IMG_ISO_LBA=563003; IMG_ISO_LEN=2043786507
+					IMG_INSTALLED_MB=8000
+					;;
+				*) return 1 ;;
+			esac
+			;;
 		*) return 1 ;;
 	esac
 	IMG_SIZE_MB=$(awk -v b="$IMG_SIZE" 'BEGIN{printf "%.1f", b/1048576}')
@@ -337,6 +366,19 @@ lbx_infer_installed() {
 					_os="alpine"
 					_ver=$(printf '%s' "$_m" | sed -n 's/^alpine-minirootfs-\([0-9][0-9.]*\)-.*$/\1/p')
 					;;
+			esac
+		fi
+	fi
+	if [ -z "$_os" ] && { [ -d "$_r/usr/trim" ] || [ -f "$_r/etc/fnos-release" ]; }; then
+		_os="fnos"
+		_ver=""
+		if [ -f "$_r/.linuxbox-image" ]; then
+			_ver=$(sed -n 's/^ver=//p' "$_r/.linuxbox-image" | head -1)
+		fi
+		if [ -z "$_ver" ]; then
+			case "$(uname -m)" in
+				aarch64|arm64) _ver="1.2.1011" ;;
+				*) _ver="1.2.1202" ;;
 			esac
 		fi
 	fi
@@ -432,6 +474,30 @@ EOF
       "color2": "#D70A53",
       "family": "debian",
       "tags": ["apt", "deb", "超稳定"],
+      "versions": [
+$_cur_vers
+      ]
+    }
+EOF
+)
+		_sys_add "$_j"
+	fi
+
+	# 飞牛 fnOS
+	_cur_vers=""
+	if img_lookup fnos 1.2.1202; then _ver_add "$(_ver_json "1.2.1202" "1.2 正式版" "fnOS x86_64" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false true "x86_64 · 约 3.6 GB ISO")"; fi
+	if img_lookup fnos 1.2.1011; then _ver_add "$(_ver_json "1.2.1011" "1.2 ARM 公测" "fnOS ARM64" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false true "ARM64 · 约 3.0 GB ISO")"; fi
+	if [ -n "$_cur_vers" ]; then
+		_j=$(cat <<EOF
+    {
+      "id": "fnos",
+      "name": "飞牛 fnOS",
+      "tagline": "国产 NAS 系统 · Debian 12 底包",
+      "desc": "飞牛私有云系统（fnOS），基于 Debian 12，自带 NAS、影视与 Docker 生态。镜像较大，需 12 GB 以上可用空间与 2 GB 以上内存。",
+      "color": "#2B6BFF",
+      "color2": "#5B93FF",
+      "family": "fnos",
+      "tags": ["apt", "Debian 12", "NAS"],
       "versions": [
 $_cur_vers
       ]

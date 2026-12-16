@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.2.12
+VERSION=0.2.13
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
@@ -603,12 +603,14 @@ cmd_info() {
 		[ -n "$pretty" ] || pretty="$id $ver"
 		if [ -f "$CATALOG" ] && lbx_infer_installed "$ROOTFS" 2>/dev/null; then
 			id="$INF_OS"; ver="$INF_VER"
+			# fnOS 的 os-release 沿用 Debian 标识，页面/信息统一展示为 飞牛 fnOS
+			[ "$id" = "fnos" ] && pretty="飞牛 fnOS $ver"
 		fi
 		[ -n "$CUR_OS" ] || CUR_OS="$id"
 		[ -n "$CUR_VER" ] || CUR_VER="$ver"
 		family=$(cfg family apt)
 		case "$family" in
-			ubuntu|debian) family="apt" ;;
+			ubuntu|debian|fnos) family="apt" ;;
 			alpine) family="alpine" ;;
 			fedora|rocky|openeuler|anolis) family="dnf" ;;
 			opensuse) family="zypper" ;;
