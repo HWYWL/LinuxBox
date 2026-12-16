@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.2.5
+VERSION=0.2.6
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
@@ -611,11 +611,15 @@ cmd_info() {
 			ubuntu|debian) family="apt" ;;
 			alpine) family="alpine" ;;
 			fedora|rocky|openeuler|anolis) family="dnf" ;;
+			opensuse) family="zypper" ;;
+			arch) family="pacman" ;;
 			*) family="apt" ;;
 		esac
 		if [ -f "$ROOTFS/etc/alpine-release" ] || [ -x "$ROOTFS/apk" ]; then family="alpine"
 		elif [ -x "$ROOTFS/usr/bin/dnf" ] || [ -x "$ROOTFS/usr/bin/dnf5" ] || [ -x "$ROOTFS/usr/bin/microdnf" ]; then family="dnf"
 		elif [ -x "$ROOTFS/usr/bin/apt-get" ] || [ -x "$ROOTFS/usr/sbin/apt-get" ]; then family="apt"
+		elif [ -x "$ROOTFS/usr/bin/zypper" ]; then family="zypper"
+		elif [ -x "$ROOTFS/usr/bin/pacman" ]; then family="pacman"
 		fi
 		rootkb=$(rootfs_kb)
 		if is_running; then

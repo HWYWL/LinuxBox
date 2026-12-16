@@ -72,6 +72,20 @@ function osLogoSVG(id, size) {
 			'<circle cx="37" cy="28" r="2.4" fill="#ffffff"/>' +
 			'<path d="M23 41c4 3 10 4 16 3" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/></svg>';
 	}
+	if (id === 'opensuse') {
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#73BA25"/>' +
+			'<ellipse cx="28" cy="32" rx="16" ry="11" fill="#ffffff"/>' +
+			'<circle cx="42" cy="23.5" r="9" fill="#ffffff"/>' +
+			'<circle cx="45" cy="21.5" r="2.7" fill="#73BA25"/>' +
+			'<path d="M13 35c-4 4-5 9-1 13 4 4 11 2 12-3 1-3-1-6-4-6" fill="none" stroke="#ffffff" stroke-width="4.2" stroke-linecap="round"/></svg>';
+	}
+	if (id === 'arch') {
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
+			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#1793D1"/>' +
+			'<path d="M32 9 L55 54 H43.6 L39.3 44.5 H24.7 L20.4 54 H9 Z" fill="#ffffff"/>' +
+			'<path d="M32 25.5 L27.4 36 H36.6 Z" fill="#1793D1"/></svg>';
+	}
 	if (id === 'alpine') {
 		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo">' +
 			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#0D597F"/>' +
@@ -752,17 +766,11 @@ return view.extend({
 				'</span>' +
 			'</button>';
 		});
-		html += '<div class="lbx-os lbx-os-more">' +
-			'<span class="lbx-os-top"><span class="lbx-os-icon lbx-soon">＋</span>' +
-			'<span class="lbx-os-name"><b>更多系统</b><small>openSUSE / Arch / Void …</small></span></span>' +
-			'<span class="lbx-os-desc">Debian、Fedora、Rocky Linux、openEuler、Anolis OS 已加入；openSUSE、Arch、Void 等持续评估中，欢迎反馈你想用的发行版。</span>' +
-			'<span class="lbx-os-foot"><span>规划中</span><span class="lbx-os-arrow">Coming soon</span></span>' +
-		'</div>';
 		this.el.osGrid.innerHTML = html;
 		if (this.el.archNote) {
 			var onlyAlpine = cat.systems.length === 1 && cat.systems[0].id === 'alpine';
 			if (onlyAlpine) {
-				this.el.archNote.textContent = '当前宿主架构为 ' + (cat.arch_label || cat.arch) + '：该架构仅提供 Alpine Linux 镜像（Ubuntu / Debian / Fedora / Rocky / openEuler / Anolis 官方未提供该架构），因此仅可选 Alpine（3.22 / 3.20 均可用）。';
+				this.el.archNote.textContent = '当前宿主架构为 ' + (cat.arch_label || cat.arch) + '：该架构仅提供 Alpine Linux 镜像（Ubuntu / Debian / Fedora / Rocky / openEuler / Anolis / openSUSE / Arch 官方未提供该架构），因此仅可选 Alpine（3.22 / 3.20 均可用）。';
 				this.el.archNote.style.display = '';
 			} else {
 				this.el.archNote.style.display = 'none';

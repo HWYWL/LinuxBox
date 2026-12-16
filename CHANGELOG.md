@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.2.6 (2026-12-16)
+
+新增 openSUSE 与 Arch Linux 支持（LTS 版本优先：openSUSE Leap 16.0 LTS 为推荐版本；Arch 无 LTS，仅提供滚动版）。
+
+- 镜像目录扩展到 9 个系统、20 个版本（`catalog.sh`）：
+  - **openSUSE**：新增 Leap 16.0 LTS（推荐，支持至 2034）、Leap 16.1（2026-11 发布的最新稳定版）与 Tumbleweed（滚动版），使用 LXC 镜像站 `rootfs.tar.xz`（清华 / 北外 / 官方），支持 amd64 / arm64；安装时解析最新时间戳目录并读取 `SHA256SUMS` 校验
+  - **Arch Linux**：新增 `rolling`（Arch 官方无 LTS 版本，只有滚动更新），LXC 镜像站 `rootfs.tar.xz`，支持 x86_64 / aarch64（arm64 镜像为 Arch Linux ARM，`ID=archarm`）
+  - 页面新增 openSUSE（绿色变色龙）与 Arch（蓝色 A）图标与卡片；移除“更多系统”占位卡，9 个系统卡片正好 3×3 排列
+  - 实测调整预计占用：openSUSE ~380 MB、Arch Linux ~850 MB
+- 安装器适配：
+  - 新增 `zypper` 与 `pacman` 包管理分支：openSUSE 用 zypper 安装 `openssh-server iproute2`，Arch 先初始化 pacman 密钥环再安装 `openssh iproute2`
+  - openSUSE 软件源：删除镜像内 libzypp 服务（`services.d/openSUSE.service`，避免刷新时覆盖配置），使用清华 `opensuse/distribution/leap/<ver>/repo/oss/$basearch`（Leap 16 无独立 update 仓库）；Tumbleweed 使用 `opensuse/tumbleweed/repo/oss/`（元数据在根目录，不带 `$basearch`）
+  - Arch 软件源与配置：x86_64 使用清华 / 阿里云 `archlinux/$repo/os/$arch`；arm64 使用 `archlinuxarm/$arch/$repo`，导入 `archlinux` + `archlinuxarm` 密钥环；关闭 pacman 7 的 Landlock 沙箱（`DisableSandboxFilesystem` / `DisableSandboxSyscalls`）与 `CheckSpace`，解决 OpenWrt 内核不支持 Landlock、chroot 下切换 `alpm` 用户失败、缓存目录挂载点无法识别的问题
+  - `lbx_infer_installed` 识别 `opensuse-leap` / `opensuse-tumbleweed`（映射为 `opensuse/16.0|16.1|tumbleweed`）与 `arch` / `archarm`（映射为 `arch/rolling`）
+  - `linuxbox info` 的 `family` 新增 `zypper` 与 `pacman`
+- 修复记录：
+  - openSUSE Leap 16 配置了不存在的 update 仓库导致 `zypper refresh` 404；Tumbleweed baseurl 带 `$basearch` 导致仓库类型无法识别
+  - zypper 1.14.101 不支持 `install --no-recommends`
+  - Arch pacman 报 Landlock 不支持 / sandbox 用户切换失败，以及 `CheckSpace` 无法确定 cachedir 挂载点
+- 实测（OpenWrt 24.10.8 x86_64，IP 192.168.101.200）：
+  - openSUSE Leap 16.0 LTS：CLI 安装成功，rootfs 353 MB，`zypper install jq` 可用，SSH 正常，`info.family=zypper`
+  - openSUSE Leap 16.1：CLI 安装成功，SSH 与 zypper 正常
+  - openSUSE Tumbleweed：CLI 安装成功，`zypper install jq` 可用，SSH 正常
+  - Arch Linux rolling：CLI + 页面安装成功，rootfs 813 MB，`pacman -S jq` 可用，SSH 正常，`info.family=pacman`
+  - 页面巡检：9 个系统卡片（3×3）+ 20 个版本卡显示正常，浅色 / 深色、16px 间距、无渐变、无页面报错
+  - `dist/linuxbox-0.2.6.run` 在测试机升级安装成功
+  - arm64 的 openSUSE 与 Arch Linux ARM 仅核对镜像结构、`os-release` 与软件源可用性，未在 ARM 实机安装
+
 ## v0.2.5 (2026-12-16)
 
 为后加入的发行版补充长期支持（LTS）版本：Rocky Linux 9 / 8、openEuler 22.03 LTS SP4、Anolis OS 8.10 LTS。

@@ -9,7 +9,7 @@
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.2.5
+VERSION=0.2.6
 # 从 LuCI(rpcd) 启动时可能继承 umask 077，统一为 022，避免 rootfs 内文件（resolv.conf 等）只有 root 可读
 umask 022
 PKG_DIR=/usr/libexec/linuxbox
@@ -728,6 +728,59 @@ $_gpg
 EOF
 			fi
 			;;
+		opensuse)
+			# LXC 镜像自带 openSUSE 的 libzypp 服务（service=openSUSE），刷新时会从 cdn.opensuse.org
+			# 重新拉取仓库配置并覆盖手工修改，必须删除；改为指向国内镜像的固定仓库
+			rm -rf "$ROOTFS/etc/zypp/services.d"
+			mkdir -p "$ROOTFS/etc/zypp/repos.d"
+			rm -f "$ROOTFS"/etc/zypp/repos.d/*.repo
+			if [ "$IMG_VER" = "tumbleweed" ]; then
+				# Tumbleweed 的 repo/oss 元数据在仓库根目录（不带 $basearch）
+				cat > "$ROOTFS/etc/zypp/repos.d/linuxbox-opensuse.repo" <<EOF
+[repo-oss]
+name=openSUSE Tumbleweed - OSS
+enabled=1
+autorefresh=1
+baseurl=https://mirrors.tuna.tsinghua.edu.cn/opensuse/tumbleweed/repo/oss/
+gpgcheck=0
+EOF
+			else
+				# Leap 16.x 只有 repo/oss（维护更新合并发布在该仓库中）
+				cat > "$ROOTFS/etc/zypp/repos.d/linuxbox-opensuse.repo" <<EOF
+[repo-oss]
+name=openSUSE Leap ${IMG_VER} - OSS
+enabled=1
+autorefresh=1
+baseurl=https://mirrors.tuna.tsinghua.edu.cn/opensuse/distribution/leap/${IMG_VER}/repo/oss/\$basearch
+gpgcheck=0
+EOF
+			fi
+			;;
+		arch)
+			# Arch 使用 pacman，镜像列表默认指向境外源，改为清华 / 阿里云
+			# arm64 镜像实际为 Arch Linux ARM（ID=archarm），仓库结构与官方 x86_64 不同
+			mkdir -p "$ROOTFS/etc/pacman.d"
+			if [ "$LBX_ARCH" = "arm64" ]; then
+				cat > "$ROOTFS/etc/pacman.d/mirrorlist" <<'EOF'
+Server = https://mirrors.tuna.tsinghua.edu.cn/archlinuxarm/$arch/$repo
+Server = https://mirrors.aliyun.com/archlinuxarm/$arch/$repo
+EOF
+			else
+				cat > "$ROOTFS/etc/pacman.d/mirrorlist" <<'EOF'
+Server = https://mirrors.tuna.tsinghua.edu.cn/archlinux/$repo/os/$arch
+Server = https://mirrors.aliyun.com/archlinux/$repo/os/$arch
+EOF
+			fi
+			# pacman 7 默认启用 Landlock 沙箱并切换 alpm 用户下载，OpenWrt 内核通常未开启
+			# Landlock，且 chroot 内切换沙箱用户会失败，需关闭沙箱（否则 pacman -Sy 报错退出）
+			if [ -f "$ROOTFS/etc/pacman.conf" ]; then
+				sed -i \
+					-e 's/^#DisableSandboxFilesystem/DisableSandboxFilesystem/' \
+					-e 's/^#DisableSandboxSyscalls/DisableSandboxSyscalls/' \
+					-e 's/^CheckSpace/#CheckSpace/' \
+					"$ROOTFS/etc/pacman.conf"
+			fi
+			;;
 	esac
 }
 configure_base
@@ -805,6 +858,28 @@ if [ "$IMG_FAMILY" = "fedora" ] || [ "$IMG_FAMILY" = "rocky" ] || [ "$IMG_FAMILY
 	[ -x "$ROOTFS/usr/bin/curl" ] || _rpm_pkgs="$_rpm_pkgs curl"
 	run_pm "$RPM_PM 安装" "$RPM_PM install -y $_rpm_pkgs" \
 		|| job_fail "$RPM_PM 安装 openssh-server 等组件失败"
+fi
+if [ "$IMG_FAMILY" = "opensuse" ]; then
+	job_set packages 72 "zypper 刷新软件源元数据 ..."
+	run_pm "zypper refresh " "zypper --non-interactive --no-gpg-checks refresh" \
+		|| job_fail "zypper 刷新软件源失败，请检查网络与镜像源"
+	job_set packages 80 "安装 openssh-server / iproute2（约 1 分钟）..."
+	run_pm "zypper 安装" "zypper --non-interactive --no-gpg-checks install openssh-server iproute2" \
+		|| job_fail "zypper 安装 openssh-server 等组件失败"
+fi
+if [ "$IMG_FAMILY" = "arch" ]; then
+	# LXC 镜像未初始化 pacman 密钥环，先初始化并导入官方签名密钥，否则无法校验软件包
+	job_set packages 72 "初始化 pacman 密钥环 ..."
+	_keyrings="archlinux"
+	[ "$LBX_ARCH" = "arm64" ] && _keyrings="archlinux archlinuxarm"
+	run_pm "pacman-key 初始化" "pacman-key --init && pacman-key --populate $_keyrings" \
+		|| job_fail "pacman 密钥环初始化失败"
+	job_set packages 76 "pacman 同步软件源 ..."
+	run_pm "pacman 同步软件源" "pacman -Sy --noconfirm" \
+		|| job_fail "pacman 同步软件源失败，请检查网络与镜像源"
+	job_set packages 80 "安装 openssh / iproute2（约 1 分钟）..."
+	run_pm "pacman 安装" "pacman -S --noconfirm --needed openssh iproute2" \
+		|| job_fail "pacman 安装 openssh 等组件失败"
 fi
 [ -x "$ROOTFS/usr/sbin/sshd" ] || job_fail "openssh-server 未安装成功（请查看日志）"
 

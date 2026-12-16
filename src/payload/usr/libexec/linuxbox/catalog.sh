@@ -10,6 +10,8 @@
 #   Rocky Linux 10 / 9 / 8              (Container Minimal/Base, dnf) x86_64 / aarch64
 #   openEuler 24.03 LTS SP4 / 22.03 LTS SP4 / 25.09 (docker_img, dnf) x86_64 / aarch64
 #   Anolis OS 23.5 (rootfs tar) / 8.10 (docker save) (dnf)  amd64 / arm64 / x86_64 / aarch64
+#   openSUSE Leap 16.0 / 16.1 / Tumbleweed (LXC rootfs, zypper)  amd64 / arm64
+#   Arch Linux rolling                  (LXC rootfs, pacman)      amd64 / arm64
 #
 # 镜像格式：IMG_FMT=tar.gz | tar.xz | tar（纯 rootfs tar）| oci（OCI 镜像布局，内含单层 rootfs 压缩包）
 #   | docker（docker save 归档：manifest.json + 若干层 tar，外层 xz）
@@ -18,7 +20,7 @@
 
 # 识别宿主架构：设置 LBX_ARCH（apt 发行版架构）/ LBX_TAG（Alpine/Fedora/Rocky/openEuler 架构名）/ LBX_LXC
 # （LXC 镜像目录名）/ LBX_LABEL；LBX_UBUNTU_SUPPORTED=1 表示支持 apt 系发行版（amd64/arm64/armhf）；
-# LBX_BIG_ARCH=1 表示 64 位架构（额外支持 Fedora / Rocky / openEuler / Anolis）
+# LBX_BIG_ARCH=1 表示 64 位架构（额外支持 Fedora / Rocky / openEuler / Anolis / openSUSE / Arch）
 lbx_arch() {
 	LBX_ARCH=""; LBX_TAG=""; LBX_LXC=""; LBX_LABEL=""; LBX_UBUNTU_SUPPORTED=0; LBX_BIG_ARCH=0
 	case "$(uname -m)" in
@@ -252,6 +254,52 @@ img_lookup() {
 				*) return 1 ;;
 			esac
 			;;
+		opensuse:16.0|opensuse:16.1|opensuse:tumbleweed)
+			[ "$LBX_BIG_ARCH" = 1 ] || return 1
+			IMG_FAMILY="opensuse"; IMG_FMT="tar.xz"; IMG_LXC=1; IMG_FILE="rootfs.tar.xz"
+			case "$_ver" in
+				16.0)
+					IMG_BRANCH="16.0"; IMG_LABEL="16.0 长期支持"; IMG_PRETTY="openSUSE Leap 16.0"
+					IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/lxc-images/images/opensuse/16.0/$LBX_LXC/default https://mirrors.bfsu.edu.cn/lxc-images/images/opensuse/16.0/$LBX_LXC/default https://images.linuxcontainers.org/images/opensuse/16.0/$LBX_LXC/default"
+					case "$LBX_LXC" in
+						amd64) IMG_SIZE=44423224 ;;
+						arm64) IMG_SIZE=39072472 ;;
+					esac
+					IMG_INSTALLED_MB=380
+					;;
+				16.1)
+					IMG_BRANCH="16.1"; IMG_LABEL="16.1 最新稳定"; IMG_PRETTY="openSUSE Leap 16.1"
+					IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/lxc-images/images/opensuse/16.1/$LBX_LXC/default https://mirrors.bfsu.edu.cn/lxc-images/images/opensuse/16.1/$LBX_LXC/default https://images.linuxcontainers.org/images/opensuse/16.1/$LBX_LXC/default"
+					case "$LBX_LXC" in
+						amd64) IMG_SIZE=41351156 ;;
+						arm64) IMG_SIZE=38650776 ;;
+					esac
+					IMG_INSTALLED_MB=380
+					;;
+				tumbleweed)
+					IMG_BRANCH="tumbleweed"; IMG_LABEL="Tumbleweed 滚动版"; IMG_PRETTY="openSUSE Tumbleweed"
+					IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/lxc-images/images/opensuse/tumbleweed/$LBX_LXC/default https://mirrors.bfsu.edu.cn/lxc-images/images/opensuse/tumbleweed/$LBX_LXC/default https://images.linuxcontainers.org/images/opensuse/tumbleweed/$LBX_LXC/default"
+					case "$LBX_LXC" in
+						amd64) IMG_SIZE=48044796 ;;
+						arm64) IMG_SIZE=43412752 ;;
+					esac
+					IMG_INSTALLED_MB=380
+					;;
+				*) return 1 ;;
+			esac
+			;;
+		arch:rolling)
+			[ "$LBX_BIG_ARCH" = 1 ] || return 1
+			IMG_FAMILY="arch"; IMG_FMT="tar.xz"; IMG_LXC=1; IMG_FILE="rootfs.tar.xz"
+			IMG_BRANCH="rolling"; IMG_LABEL="滚动更新"; IMG_PRETTY="Arch Linux"
+			IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/lxc-images/images/archlinux/current/$LBX_LXC/default https://mirrors.bfsu.edu.cn/lxc-images/images/archlinux/current/$LBX_LXC/default https://images.linuxcontainers.org/images/archlinux/current/$LBX_LXC/default"
+			case "$LBX_LXC" in
+				amd64) IMG_SIZE=187785584 ;;
+				arm64) IMG_SIZE=179782624 ;;
+				*) return 1 ;;
+			esac
+			IMG_INSTALLED_MB=850
+			;;
 		*) return 1 ;;
 	esac
 	IMG_SIZE_MB=$(awk -v b="$IMG_SIZE" 'BEGIN{printf "%.1f", b/1048576}')
@@ -286,10 +334,12 @@ lbx_infer_installed() {
 		if [ -z "$_os" ]; then
 			_id=$(sed -n 's/^ID=//p' "$_r/etc/os-release" | tr -d '"' | head -1)
 			case "$_id" in
-				alpine|ubuntu|debian|fedora) _os="$_id" ;;
+				alpine|ubuntu|debian|fedora|arch) _os="$_id" ;;
+				archarm) _os="arch" ;;
 				rocky|rockylinux) _os="rocky" ;;
 				openEuler|openeuler) _os="openeuler" ;;
 				anolis) _os="anolis" ;;
+				opensuse-leap|opensuse-tumbleweed|opensuse) _os="opensuse" ;;
 				*) _os="ubuntu" ;;
 			esac
 		fi
@@ -297,6 +347,10 @@ lbx_infer_installed() {
 			_ver=$(sed -n 's/^VERSION_ID=//p' "$_r/etc/os-release" | tr -d '"' | head -1)
 			# Rocky 目录按大版本管理（10.x -> 10）
 			[ "$_os" = "rocky" ] && _ver=$(printf '%s' "$_ver" | cut -d. -f1)
+			# Tumbleweed 为滚动版，VERSION_ID 是快照日期（如 20261130），统一映射为 tumbleweed
+			[ "$_os" = "opensuse" ] && [ "$_id" = "opensuse-tumbleweed" ] && _ver="tumbleweed"
+			# Arch 为滚动版，os-release 没有 VERSION_ID（只有 BUILD_ID=rolling）
+			[ "$_os" = "arch" ] && _ver="rolling"
 		fi
 	fi
 	[ -n "$_os" ] && [ -n "$_ver" ] || return 1
@@ -490,6 +544,54 @@ EOF
       "color2": "#9BE05A",
       "family": "anolis",
       "tags": ["dnf", "rpm", "国产"],
+      "versions": [
+$_cur_vers
+      ]
+    }
+EOF
+)
+		_sys_add "$_j"
+	fi
+
+	# openSUSE
+	_cur_vers=""
+	if img_lookup opensuse 16.0; then _ver_add "$(_ver_json "16.0" "16.0 长期支持" "Leap 16.0" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" true true "支持至 2034")"; fi
+	if img_lookup opensuse 16.1; then _ver_add "$(_ver_json "16.1" "16.1 最新稳定" "Leap 16.1" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false false "2026-11 发布")"; fi
+	if img_lookup opensuse tumbleweed; then _ver_add "$(_ver_json "tumbleweed" "Tumbleweed 滚动版" "滚动更新" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false false "滚动更新无 LTS")"; fi
+	if [ -n "$_cur_vers" ]; then
+		_j=$(cat <<EOF
+    {
+      "id": "opensuse",
+      "name": "openSUSE",
+      "tagline": "企业级稳定 · zypper 生态",
+      "desc": "来自 SUSE 的社区发行版：Leap 系列提供长期支持与企业级稳定性，Tumbleweed 持续滚动更新，使用 zypper 与 RPM 生态。",
+      "color": "#73BA25",
+      "color2": "#9BE05A",
+      "family": "opensuse",
+      "tags": ["zypper", "rpm", "长期支持"],
+      "versions": [
+$_cur_vers
+      ]
+    }
+EOF
+)
+		_sys_add "$_j"
+	fi
+
+	# Arch Linux
+	_cur_vers=""
+	if img_lookup arch rolling; then _ver_add "$(_ver_json "rolling" "滚动更新" "无 LTS" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false true "始终最新 · 无 LTS")"; fi
+	if [ -n "$_cur_vers" ]; then
+		_j=$(cat <<EOF
+    {
+      "id": "arch",
+      "name": "Arch Linux",
+      "tagline": "极简追新 · pacman 生态",
+      "desc": "轻量、极简的滚动更新发行版，软件包始终为最新版本，使用 pacman 管理软件；适合喜欢折腾与追新的用户。",
+      "color": "#1793D1",
+      "color2": "#33AADD",
+      "family": "arch",
+      "tags": ["pacman", "rolling", "最新软件"],
       "versions": [
 $_cur_vers
       ]

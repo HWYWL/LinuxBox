@@ -4,7 +4,7 @@
 
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
-> 安装包：`dist/linuxbox-0.2.5.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+> 安装包：`dist/linuxbox-0.2.6.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
 
 ## 支持的宿主环境
 
@@ -15,13 +15,13 @@
 
 | 宿主架构（`uname -m`） | 可选子系统 |
 |---|---|
-| `x86_64` / `amd64` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22 / 3.20、Fedora 45、Rocky Linux 10 / 9 / 8、openEuler 24.03 / 22.03 / 25.09、Anolis OS 8.10 / 23.5 |
-| `aarch64` / `arm64` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22 / 3.20、Fedora 45、Rocky Linux 10 / 9 / 8、openEuler 24.03 / 22.03 / 25.09、Anolis OS 8.10 / 23.5 |
+| `x86_64` / `amd64` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22 / 3.20、Fedora 45、Rocky Linux 10 / 9 / 8、openEuler 24.03 / 22.03 / 25.09、Anolis OS 8.10 / 23.5、openSUSE 16.0 / 16.1 / Tumbleweed、Arch Linux rolling |
+| `aarch64` / `arm64` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22 / 3.20、Fedora 45、Rocky Linux 10 / 9 / 8、openEuler 24.03 / 22.03 / 25.09、Anolis OS 8.10 / 23.5、openSUSE 16.0 / 16.1 / Tumbleweed、Arch Linux rolling（Arch Linux ARM） |
 | `armv7l` / `armv7` | Ubuntu 26.04 / 24.04 / 22.04、Debian 13 / 12、Alpine 3.22（armv7） |
-| `armv6l` / `armv6` | Alpine 3.22 / 3.20（armhf）——Ubuntu / Debian 的 armhf 镜像要求 ARMv7 指令集，Fedora / Rocky / openEuler / Anolis 无 32 位镜像 |
-| `i686` / `i386` | Alpine 3.22 / 3.20（x86）——Ubuntu / Debian / Fedora / Rocky / openEuler / Anolis 无 32 位镜像 |
+| `armv6l` / `armv6` | Alpine 3.22 / 3.20（armhf）——Ubuntu / Debian 的 armhf 镜像要求 ARMv7 指令集，Fedora / Rocky / openEuler / Anolis / openSUSE / Arch 无 32 位镜像 |
+| `i686` / `i386` | Alpine 3.22 / 3.20（x86）——Ubuntu / Debian / Fedora / Rocky / openEuler / Anolis / openSUSE / Arch 无 32 位镜像 |
 
-> 说明：Debian / Ubuntu 需要镜像站提供 `armhf` 架构（页面按目录存在性判定）；Fedora / Rocky / openEuler / Anolis 仅提供 64 位（x86_64 / aarch64 或 amd64 / arm64）镜像，ARMv7 设备只显示 Ubuntu / Debian / Alpine。
+> 说明：Debian / Ubuntu 需要镜像站提供 `armhf` 架构（页面按目录存在性判定）；Fedora / Rocky / openEuler / Anolis / openSUSE / Arch 仅提供 64 位（x86_64 / aarch64 或 amd64 / arm64）镜像，ARMv7 设备只显示 Ubuntu / Debian / Alpine。
 
 ## 支持的系统
 
@@ -43,6 +43,10 @@
 | openEuler（欧拉） | 25.09 | dnf | x86_64 / aarch64 | ~48–50 MB / ~280 MB |
 | Anolis OS（龙蜥） | 8.10 LTS | dnf | x86_64 / aarch64 | ~211–237 MB / ~375–400 MB |
 | Anolis OS（龙蜥） | 23.5 | dnf | amd64 / arm64 | ~317–407 MB / ~400 MB |
+| openSUSE Leap | 16.0 LTS | zypper | amd64 / arm64 | ~39–42 MB / ~380 MB |
+| openSUSE Leap | 16.1 | zypper | amd64 / arm64 | ~37–39 MB / ~380 MB |
+| openSUSE Tumbleweed | 滚动版 | zypper | amd64 / arm64 | ~41–46 MB / ~380 MB |
+| Arch Linux | rolling（无 LTS） | pacman | x86_64 / aarch64 | ~171–179 MB / ~850 MB |
 
 镜像类型与校验：
 - **Ubuntu / Alpine**：`tar.gz`（Ubuntu Base 官方镜像 / Alpine minirootfs），SHA256 内置于 `catalog.sh`。
@@ -50,8 +54,9 @@
 - **Fedora / Rocky 10 / Rocky 9**：官方容器镜像（OCI 布局 `.oci.tar.xz`），解压 OCI 层、按魔数识别 rootfs 压缩格式后解包；**Rocky 8** 为 `.tar.xz` 形式的 rootfs 归档直接解包；SHA256 内置。
 - **openEuler**：官方 `docker_img`（docker save 归档，外层 xz，内含 `manifest.json` 与 rootfs 层 tar），安装器读取 `manifest.json` 的 `Layers` 顺序逐层解包；SHA256 内置。
 - **Anolis OS**：8.10 为 docker save 归档（未压缩 tar，`manifest.json` + 两层 rootfs tar），安装器按 `Layers` 顺序逐层解包；23.5 为纯 rootfs tar（约 317 MB / ARM64 约 407 MB），直接解包；SHA256 内置。
+- **openSUSE / Arch**：LXC 镜像站（清华 / 北外）的最新时间戳目录 `rootfs.tar.xz`，与 Debian 相同（安装时解析目录取最新构建并读取同目录 `SHA256SUMS` 校验）；x86_64 为官方源，arm64 的 Arch 镜像为 Arch Linux ARM（`ID=archarm`）。
 - 下载源失败自动切换备用镜像（清华 / 阿里云 / 官方）；不在支持列表的架构（如 `riscv64`）会直接提示不支持，不会下载错误镜像。
-- Debian / Fedora / Rocky / openEuler 镜像为 xz 压缩，宿主缺少 `xz` 时安装器会自动 `opkg/apk` 安装 `xz-utils`/`xz`。
+- Debian / openSUSE / Arch / Fedora / Rocky / openEuler / Anolis 镜像为 xz 压缩，宿主缺少 `xz` 时安装器会自动 `opkg/apk` 安装 `xz-utils`/`xz`。
 
 ## 特性
 
@@ -71,23 +76,25 @@
 
 ```sh
 # 安装 / 升级（在 OpenWrt 上以 root 运行）
-sh linuxbox-0.2.5.run
+sh linuxbox-0.2.6.run
 
 # 安装或切换到指定系统（命令行）
-sh linuxbox-0.2.5.run --os alpine --ver 3.22.8
-sh linuxbox-0.2.5.run --os ubuntu --ver 22.04.5 --reinstall
-sh linuxbox-0.2.5.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
-sh linuxbox-0.2.5.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
-sh linuxbox-0.2.5.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
-sh linuxbox-0.2.5.run --os anolis --ver 23.5         # Anolis OS 23.5
-sh linuxbox-0.2.5.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
+sh linuxbox-0.2.6.run --os alpine --ver 3.22.8
+sh linuxbox-0.2.6.run --os ubuntu --ver 22.04.5 --reinstall
+sh linuxbox-0.2.6.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
+sh linuxbox-0.2.6.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
+sh linuxbox-0.2.6.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
+sh linuxbox-0.2.6.run --os anolis --ver 23.5         # Anolis OS 23.5
+sh linuxbox-0.2.6.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
+sh linuxbox-0.2.6.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
+sh linuxbox-0.2.6.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
 
 # 查看自动识别到的硬盘（JSON，含容量/可用空间/是否已挂载/是否当前使用）
 linuxbox disks
 
 # 安装到指定硬盘（硬盘 ID 来自 linuxbox disks，也可以是页面下拉选择）
 linuxbox install alpine 3.22.8 '' 1 'dev:/dev/sdb'
-sh linuxbox-0.2.5.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
+sh linuxbox-0.2.6.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
 
 # 查看状态与 IP
 linuxbox status
@@ -114,7 +121,7 @@ linuxbox start
 linuxbox restart
 
 # 卸载并清理虚拟网络与数据目录
-sh linuxbox-0.2.5.run --uninstall
+sh linuxbox-0.2.6.run --uninstall
 # 或
 linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 ```
@@ -149,7 +156,9 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
   - Fedora：清华 `fedora/releases/<ver>/Everything` + `updates` 仓库，gpgkey 指向镜像内自带 key；
   - Rocky：阿里云 `rockylinux/<ver>/BaseOS|AppStream` 仓库（10 / 9 / 8 同一结构）；Rocky 10 容器镜像只带 `microdnf`，安装器自动识别（`dnf` → `dnf5` → `microdnf`）；
   - openEuler：阿里云 `openeuler/openEuler-<版本>/OS|everything` 仓库（替换官方 repo 与 metalink），gpgkey 指向镜像内自带 key；
-  - Anolis OS：8.10 使用 `anolis/8.10/BaseOS|AppStream/<arch>/os` 仓库（RHEL 8 兼容结构），23.5 使用 `anolis/<ver>/os|updates/<arch>/os` 仓库；gpgkey 指向镜像内自带 `RPM-GPG-KEY-ANOLIS`。
+  - Anolis OS：8.10 使用 `anolis/8.10/BaseOS|AppStream/<arch>/os` 仓库（RHEL 8 兼容结构），23.5 使用 `anolis/<ver>/os|updates/<arch>/os` 仓库；gpgkey 指向镜像内自带 `RPM-GPG-KEY-ANOLIS`；
+  - openSUSE：删除镜像内 libzypp 服务（`services.d/openSUSE.service`，否则刷新时会覆盖仓库配置），改为清华 `opensuse/distribution/leap/<ver>/repo/oss/$basearch`（16.x 维护更新合并在该仓库）；Tumbleweed 使用 `opensuse/tumbleweed/repo/oss/`（元数据在仓库根目录，不带 `$basearch`）；
+  - Arch：清华 / 阿里云 `archlinux/$repo/os/$arch` 镜像（arm64 的 Arch Linux ARM 使用 `archlinuxarm/$arch/$repo`）；关闭 pacman 7 的 Landlock 沙箱与 `CheckSpace`（OpenWrt 内核未开启 Landlock、chroot 内切换 `alpm` 用户会失败，且缓存目录挂载点检测不可用），并执行 `pacman-key --init --populate archlinux`（arm64 同时导入 `archlinuxarm` 密钥环）。
 - 基础镜像自带 `curl-minimal`（与 `curl` 包冲突）时（如 Rocky 9），安装器检测到 `/usr/bin/curl` 已存在便不再显式安装 `curl` 包。
 - 刚获取 DHCP 租约时 DNS 可能尚未就绪：包管理阶段失败自动重试（最多 3 次）；`resolv.conf` 由 udhcpc 回调以 `644` 权限写入（apt 的 `_apt` 沙箱用户需要可读，否则会出现 `Temporary failure resolving`），安装器与 `linuxbox` 统一 `umask 022` 避免从 LuCI 启动时继承受限 umask。
 - root 密码：安装时从 OpenWrt `/etc/shadow` 同步哈希；之后由 `linuxbox passwd` 或页面通过子系统内 `chpasswd` 单独设置。
@@ -201,6 +210,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 | 多系统实测（v0.2.3） | 见下表：Ubuntu 26.04.1 / Debian 13 / Debian 12 / Fedora 45 / Rocky Linux 10 均通过 CLI 与页面完成安装、SSH 登录与软件包安装验证 |
 | 国产发行版实测（v0.2.4） | 见下表：openEuler 24.03 LTS SP4 / 25.09、Anolis OS 23.5 均完成安装、SSH 登录与 `dnf install` 验证 |
 | LTS 版本实测（v0.2.5） | 见下表：Rocky Linux 9 / 8、openEuler 22.03 LTS SP4、Anolis OS 8.10 LTS 均完成安装、SSH 登录与 `dnf install jq` 验证 |
+| openSUSE / Arch 实测（v0.2.6） | 见下表：openSUSE Leap 16.0 / 16.1、Tumbleweed 与 Arch Linux rolling 均完成安装、SSH 登录与 `zypper / pacman install jq` 验证 |
 | 整机重启 | 开机约 20s 后 `S99linuxbox` 自动启动并拉起 sshd，SSH 恢复 |
 | 硬盘自动识别 | 挂载 2GB 测试盘：未格式化时列出并置灰提示“未格式化”；`mkfs.ext4` 后自动识别为 ext4、显示容量与 UUID，页面下拉框、`linuxbox disks` 与 `info.disks` 一致 |
 | 选择外置盘安装 | 页面下拉选择 `dev:/dev/sdb`（未挂载）→ 确认弹窗显示安装位置 → 自动挂载到 `/mnt/lbx-sdb` 并完成 Alpine 3.22.8 安装，SSH 正常；安装过程中选中项不跳回内置盘 |
@@ -250,6 +260,25 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 > 排查记录 2：Rocky 8 镜像从阿里云下载时连接在 32MB 处停滞，安装器原下载命令无速度检测会一直等待。修复为 `curl` 增加 `--speed-limit 2048 --speed-time 30 --retry 2`，低速卡住时自动中断并切换备用源；同时为 Rocky（10 / 9 / 8）与 Anolis 8.10 增加南京大学镜像源（`mirrors.nju.edu.cn`）、Rocky 8 增加 SJTUG 镜像源。
 
+#### 新增 openSUSE / Arch 实测（v0.2.6，同一台 OpenWrt 24.10.8 x86_64 测试机）
+
+| 系统 | 安装方式 | 结果 |
+|---|---|---|
+| openSUSE Leap 16.0 LTS | CLI | 下载 42.4 MB 校验通过，zypper 从清华源刷新并安装 openssh-server / iproute2，rootfs 353 MB，`zypper install jq` 可用，SSH 正常，`info` 为 `opensuse/16.0`、`family=zypper` |
+| openSUSE Leap 16.1 | CLI | 下载 39.4 MB 校验通过，安装成功，SSH 与 zypper 正常；`info` 为 `opensuse/16.1` |
+| openSUSE Tumbleweed | CLI | 下载 45.8 MB 校验通过（zstd 压缩元数据的仓库），安装成功，`zypper install jq` 可用，SSH 正常，`info` 为 `opensuse/tumbleweed`、`family=zypper` |
+| Arch Linux rolling | CLI + 页面选择安装 | 下载 179.1 MB 校验通过，pacman 密钥环初始化、同步源与安装 openssh / iproute2 成功，rootfs 813 MB，`pacman -S jq` 可用，SSH 正常，`info` 为 `arch/rolling`、`family=pacman` |
+| 页面巡检 | 9 个系统卡片（3×3）+ 20 个版本卡 | openSUSE 显示 16.0 / 16.1 / tumbleweed，Arch 显示 rolling；图标、浅色 / 深色、16px 间距、无渐变、无页面报错均通过（原“更多系统”占位卡已移除，正好 3×3 排列） |
+| 回归 | 最终安装包升级 | `dist/linuxbox-0.2.6.run` 升级安装成功，`linuxbox version` 为 0.2.6，`catalog` 输出 9 系统 20 版本 |
+
+> 排查记录 1：openSUSE Leap 16 没有独立的 `update/leap/16.0` 仓库（镜像站只到 15.6），维护更新合并发布在 `repo/oss` 中；最初配置的 update 仓库返回 404 导致 `zypper refresh` 失败，去掉后正常。Tumbleweed 的 `repo/oss` 元数据位于仓库根目录，baseurl 不能带 `$basearch`。
+
+> 排查记录 2：openSUSE 16 的 zypper 1.14.101 不支持 `install --no-recommends`（报 `The flag --no-recommends is not known.`），移除该参数后安装成功。
+
+> 排查记录 3：Arch 的 LXC 镜像未初始化 pacman 密钥环，需先 `pacman-key --init` 并 `pacman-key --populate archlinux`；pacman 7 默认启用 Landlock 沙箱并切换到 `alpm` 用户下载，在 OpenWrt 内核 / chroot 下报 `restricting filesystem access failed because Landlock is not supported by the kernel!` 与 `switching to sandbox user 'alpm' failed!`，在 `pacman.conf` 中取消注释 `DisableSandboxFilesystem` / `DisableSandboxSyscalls` 后解决。
+
+> 排查记录 4：pacman 开启 `CheckSpace` 时报 `could not determine cachedir mount point /var/cache/pacman/pkg`（子系统 chroot 下缓存目录挂载点检测失败），将 `pacman.conf` 中 `CheckSpace` 注释后安装正常；另外 arm64 的 Arch 镜像实际为 Arch Linux ARM（`ID=archarm`），使用 `archlinuxarm` 仓库并需导入 `archlinuxarm` 密钥环。
+
 > 说明：在 Hyper-V 测试环境中，需要为虚拟机接入 `OWRT-LAN` 的网卡开启 **MAC 地址欺骗**，否则 Hyper-V 交换机会丢弃子系统独立 MAC 的帧。物理 OpenWrt 设备无此限制。
 
 ### OpenWrt 25.12.4 兼容性验证（`apk` 3.0.5 / apk-tools 3）
@@ -267,17 +296,18 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 - 内置目录在 `x86_64` / `aarch64` / `armv7l` / `armv6l` / `i686` 下逐一生成并校验 JSON；`riscv64` 等未知架构正确返回不支持。
 - 各架构镜像（Ubuntu 24.04/22.04 armhf、Alpine 3.22/3.20 的 armv7/armhf/x86）均已从实际使用的清华 / 阿里云镜像站下载并核对内置 SHA256 与文件大小，ELF 架构与 `os-release` 校验一致。
+- openSUSE（16.0 / 16.1 / Tumbleweed）的 arm64 镜像与 Arch Linux ARM（arm64）镜像已核对目录结构、`os-release` 与软件源可用性（openSUSE arm64 仓库、`archlinuxarm/aarch64` 的 `core.db` / `extra.db` 均返回 200），未在 ARM 实机安装。
 - 页面在“仅 Alpine 架构”（如 armv6）下自动只展示 Alpine、默认选中 Alpine，并显示不支持 Ubuntu 的原因提示。
 - 未在 ARM 实体路由器上做整机实测；架构相关代码路径通过镜像内容、目录映射与安装器逻辑验证。
 
 ## 系统要求
 
 - OpenWrt 24.x（opkg）或 25.x（apk）/ iStoreOS；需要 `br-lan` 网桥和 dnsmasq DHCP 服务器
-- 架构：`x86_64` / `aarch64`（Ubuntu / Debian / Alpine / Fedora / Rocky / openEuler / Anolis）、`armv7`（Ubuntu / Debian / Alpine）、`armv6` / 32 位 `x86`（仅 Alpine）
+- 架构：`x86_64` / `aarch64`（Ubuntu / Debian / Alpine / Fedora / Rocky / openEuler / Anolis / openSUSE / Arch）、`armv7`（Ubuntu / Debian / Alpine）、`armv6` / 32 位 `x86`（仅 Alpine）
 - 内核：支持 network namespace 与 veth（`kmod-veth` 可由安装器自动安装）
-- 存储：数据目录默认 `/opt/linuxbox`（内置存储），也可在页面/CLI 选择已插入的外置硬盘；所选盘建议 ≥ 700MB 可用（Alpine 约 250MB、Ubuntu / Debian 约 600MB、Fedora / Rocky 约 450MB、openEuler 约 550MB、Anolis OS 约 650MB），需要的数据盘文件系统为 `ext4` / `f2fs` / `xfs` / `btrfs`
+- 存储：数据目录默认 `/opt/linuxbox`（内置存储），也可在页面/CLI 选择已插入的外置硬盘；所选盘建议 ≥ 1GB 可用（Alpine 约 250MB、Ubuntu / Debian / openSUSE 约 600MB、Fedora / Rocky 约 450MB、openEuler 约 550MB、Anolis OS 约 650MB、Arch Linux 约 1GB），需要的数据盘文件系统为 `ext4` / `f2fs` / `xfs` / `btrfs`
 - 内存：建议 ≥ 1GB
-- 镜像源：Ubuntu（清华 / 官方）、Debian（清华 / 北外 LXC）、Alpine（清华 / 阿里云 / 官方）、Fedora（清华）、Rocky（阿里云 / 南京大学 / SJTUG / 官方）、openEuler（阿里云 / 清华）、Anolis OS（阿里云 / 南京大学 / 官方 OSS 或 openanolis），下载卡顿或校验失败自动切换下一源
+- 镜像源：Ubuntu（清华 / 官方）、Debian（清华 / 北外 LXC）、Alpine（清华 / 阿里云 / 官方）、Fedora（清华）、Rocky（阿里云 / 南京大学 / SJTUG / 官方）、openEuler（阿里云 / 清华）、Anolis OS（阿里云 / 南京大学 / 官方 OSS 或 openanolis）、openSUSE（清华 LXC / 官方 LXC）、Arch（清华 LXC / 官方 LXC；软件包用清华 / 阿里云），下载卡顿或校验失败自动切换下一源
 
 ## 构建
 
@@ -336,11 +366,14 @@ dist/                                # 构建产物
 - 共享 OpenWrt 内核：不能在子系统内加载内核模块或换内核；`uname -r` 显示 OpenWrt 内核版本；UTS 主机名暂与宿主共享。
 - 仅自动启动 `sshd`；其他服务可通过 `linuxbox exec` 手动启动（后续可加 supervisor / rc 脚本机制）。
 - 仅 IPv4 DHCP 状态展示。
-- 尚未在 ARM 实体路由器上整机实测（镜像校验、架构映射与目录/逻辑已验证）；v0.2.3 / v0.2.4 / v0.2.5 新增系统的 OpenWrt 25（apk）路径未单独复测（沿用 0.2.2 已验证的 apk 宿主逻辑与通用安装流程）；openEuler / Anolis / Rocky 的 ARM64 镜像仅校验了 SHA256（Rocky 来自官方 CHECKSUM，Anolis 8.10 ARM64 实算）与文件结构，未在 ARM 实机安装。
-- 已支持 Ubuntu / Debian / Alpine / Fedora / Rocky / openEuler / Anolis OS；规划中：openSUSE / Arch / Void 等（页面保留“更多系统”占位卡，欢迎反馈）、iStore 上架、opkg/apk 包构建、ARM 实体机实测。
+- 尚未在 ARM 实体路由器上整机实测（镜像校验、架构映射与目录/逻辑已验证）；v0.2.3 - v0.2.6 新增系统的 OpenWrt 25（apk）路径未单独复测（沿用 0.2.2 已验证的 apk 宿主逻辑与通用安装流程）；openEuler / Anolis / Rocky 的 ARM64 镜像仅校验了 SHA256（Rocky 来自官方 CHECKSUM，Anolis 8.10 ARM64 实算）与文件结构，openSUSE arm64 与 Arch Linux ARM（arm64）仅核对目录结构、`os-release` 与仓库可用性，均未在 ARM 实机安装。
+- 已支持 Ubuntu / Debian / Alpine / Fedora / Rocky / openEuler / Anolis OS / openSUSE / Arch Linux（9 个系统、20 个版本，页面 3×3 卡片）；后续可选：Void / Gentoo / NixOS、iStore 上架、opkg/apk 包构建、ARM 实体机实测。
 - Fedora / Rocky / openEuler / Anolis 为容器基础镜像，默认不含 systemd 运行环境与部分常用工具；子系统内需要时可用 `dnf` / `microdnf` 自行安装（`ps`、`hostname`、`iputils`、`procps-ng` 已随安装器装入）。
 - Anolis OS 镜像为完整基础 rootfs，下载体积较大（8.10 约 211 MB / ARM64 约 237 MB；23.5 约 317 MB / ARM64 约 407 MB），建议在带宽充足时安装；页面与 CLI 会按“下载体积”显示大小。
-- Fedora 官方采用约 13 个月滚动支持，不提供 LTS 版本，因此 Fedora 仅提供 45；需要长期支持时可选 Rocky Linux 或 openEuler。
+- Fedora 官方采用约 13 个月滚动支持，不提供 LTS 版本，因此 Fedora 仅提供 45；需要长期支持时可选 Rocky Linux、openEuler、openSUSE Leap 或 Debian / Ubuntu LTS。
+- Arch Linux 本身没有 LTS 版本，只有滚动更新（rolling），因此 Arch 仅提供 `rolling` 一个版本；滚动更新后软件包较新，但也可能出现上游破坏性变更。Arm64 设备上的 Arch 实际为 Arch Linux ARM（`ID=archarm`），软件源与 x86_64 官方源不同。
+- openSUSE Leap 16.0 支持至 2034 年、16.1 为 2026-11 发布的最新稳定版（24 个月支持）；Tumbleweed 为滚动版。openSUSE / Arch 与 Fedora / Rocky 类似为容器基础镜像，默认不含 systemd 运行环境，软件需用 `zypper` / `pacman` 自行安装。
+- Arch 镜像体积较大（下载约 179 MB，安装后约 850 MB），建议预留 1GB 以上空间。
 
 ## License
 
