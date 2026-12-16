@@ -4,6 +4,11 @@
 . ${IPKG_INSTROOT}/lib/functions.sh
 default_postinst $0 $@
 [ -n "${IPKG_INSTROOT}" ] && exit 0
+# iStore「已安装」扫描 /tmp/run/istore-meta/meta；opkg 宿主指向 /usr/lib/opkg
+rm -f /tmp/run/istore-meta 2>/dev/null || true
+mkdir -p /tmp/run 2>/dev/null || true
+ln -sf /usr/lib/opkg /tmp/run/istore-meta 2>/dev/null || true
+rm -f /tmp/cache/istore/installed.json 2>/dev/null || true
 rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
 [ -x /etc/init.d/rpcd ] && { /etc/init.d/rpcd reload >/dev/null 2>&1 || true; }
 exit 0

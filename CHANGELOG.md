@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.2.11 (2026-12-16)
+
+修复 `.run` 安装后在 iStore 卡片点击「卸载」失败的问题（`is-opkg remove` 报 `No such package`）：
+
+- 原因：此前 `.run` 直接解包文件，不写包管理器数据库，iStore 卸载调用 `opkg remove` / `apk del` 找不到 `luci-app-linuxbox` / `app-meta-linuxbox`
+- 改为包管理安装：`.run` 载荷内嵌标准 ipk（opkg/iStoreOS）与 apk（OpenWrt 25.12+），头部按 `/etc/apk/arch` 自动识别宿主并执行 `opkg install` / `apk add --allow-untrusted`，两个软件包登记进包数据库；iStore 卡片「卸载」「升级」、页面「卸载」与 `linuxbox uninstall` 均可正常工作
+- 卸载清理补齐：ipk `prerm`/`postrm` 与 apk `pre-deinstall`/`post-deinstall` 在卸载时停止安装任务与子系统、清理 netns/veth、删除数据目录（并恢复自动挂载的数据盘）、移除配置与启动项；升级时不清理数据目录
+- 元数据包安装后自动把 `/tmp/run/istore-meta` 指向宿主 meta 目录并清 iStore 缓存，保证 iStore「已安装」立即出现卡片
+- `build.sh` 改为收集 `dist/istore/` 的 ipk/apk 打包（构建顺序：`build-istore.sh` → `build-apk.sh` → `build.sh`）；README 同步更新
+- 实测（OpenWrt 24.10.8 x86_64）：`.run` 安装后 `opkg list-installed` 可见两个 0.2.11-1 包；`opkg --autoremove --force-removal-of-dependent-packages remove luci-app-linuxbox app-meta-linuxbox`（iStore 同款命令）卸载成功且无残留；含 Alpine 子系统运行时卸载会清理 netns/veth 与 `/opt/linuxbox`；apk 包在 Alpine 3.23 chroot（apk-tools 3.0.9）安装/卸载通过
+
 ## v0.2.10 (2026-12-16)
 
 页面细节修正：

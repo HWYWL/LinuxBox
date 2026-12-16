@@ -4,7 +4,7 @@
 
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
-> 安装包：`dist/linuxbox-0.2.10.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+> 安装包：`dist/linuxbox-0.2.11.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
 
 ## 支持的宿主环境
 
@@ -77,26 +77,26 @@
 
 ```sh
 # 安装 / 升级程序与 LuCI 页面（在 OpenWrt 上以 root 运行；全新设备不会自动装系统，随后打开页面选系统与硬盘）
-sh linuxbox-0.2.10.run
+sh linuxbox-0.2.11.run
 
 # 安装或切换到指定系统（命令行）
-sh linuxbox-0.2.10.run --os alpine --ver 3.22.8
-sh linuxbox-0.2.10.run --os ubuntu --ver 22.04.5 --reinstall
-sh linuxbox-0.2.10.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
-sh linuxbox-0.2.10.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
-sh linuxbox-0.2.10.run --os openeuler --ver 26.09     # openEuler 26.09 创新版（最新）
-sh linuxbox-0.2.10.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
-sh linuxbox-0.2.10.run --os anolis --ver 23.5         # Anolis OS 23.5
-sh linuxbox-0.2.10.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
-sh linuxbox-0.2.10.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
-sh linuxbox-0.2.10.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
+sh linuxbox-0.2.11.run --os alpine --ver 3.22.8
+sh linuxbox-0.2.11.run --os ubuntu --ver 22.04.5 --reinstall
+sh linuxbox-0.2.11.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
+sh linuxbox-0.2.11.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
+sh linuxbox-0.2.11.run --os openeuler --ver 26.09     # openEuler 26.09 创新版（最新）
+sh linuxbox-0.2.11.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
+sh linuxbox-0.2.11.run --os anolis --ver 23.5         # Anolis OS 23.5
+sh linuxbox-0.2.11.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
+sh linuxbox-0.2.11.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
+sh linuxbox-0.2.11.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
 
 # 查看自动识别到的硬盘（JSON，含容量/可用空间/是否已挂载/是否当前使用）
 linuxbox disks
 
 # 安装到指定硬盘（硬盘 ID 来自 linuxbox disks，也可以是页面下拉选择）
 linuxbox install alpine 3.22.8 '' 1 'dev:/dev/sdb'
-sh linuxbox-0.2.10.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
+sh linuxbox-0.2.11.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
 
 # 查看状态与 IP
 linuxbox status
@@ -123,7 +123,7 @@ linuxbox start
 linuxbox restart
 
 # 卸载并清理虚拟网络与数据目录
-sh linuxbox-0.2.10.run --uninstall
+sh linuxbox-0.2.11.run --uninstall
 # 或
 linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 ```
@@ -134,13 +134,12 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 ### 一个 `.run` 搞定 24 / 25 与 iStore 卡片
 
-`dist/linuxbox-0.2.10.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。安装时还会顺带完成 iStore 应用注册：
+`dist/linuxbox-0.2.11.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。`.run` 载荷内嵌标准软件包，安装时直接调用宿主包管理器安装（24.x 用 `opkg install` 安装 ipk，25.x 用 `apk add --allow-untrusted` 安装 apk）：
 
-- 在两处各放一份应用清单：`/usr/lib/opkg/meta/linuxbox.json`（24.x）与 `/lib/apk/meta/linuxbox.json`（25.x）；
-- 放入应用图标 `/www/luci-static/resources/app-icons/linuxbox.png`；
-- 把 `/tmp/run/istore-meta` 软链指向当前系统的 meta 目录，并清理 iStore 已安装缓存。
+- 软件包登记进系统包数据库（`opkg list-installed` / `apk info` 可见 `luci-app-linuxbox` 与 `app-meta-linuxbox`）；
+- iStore 应用清单与会图标随 `app-meta-linuxbox` 包安装，并自动把 `/tmp/run/istore-meta` 软链指向宿主 meta 目录、清 iStore 已安装缓存。
 
-因此装完后 **iStore → 已安装** 会直接出现「LinuxBox 子系统」卡片，点「打开」即可进入 LuCI 页面（与「运行环境安装器」同款机制）。离线 `.run` 不写包管理器数据库，iStore 卡片上的「卸载」按钮对它无效；卸载请用页面上的「卸载」按钮或执行 `linuxbox uninstall`，会同时清掉两处 meta JSON、图标与页面文件。
+因此装完后 **iStore → 已安装** 会直接出现「LinuxBox 子系统」卡片，点「打开」进入 LuCI 页面；卡片上的「卸载」也可以正常使用（会先停止子系统并清理虚拟网络与数据目录，再移除两个软件包）；页面上的「卸载」按钮和 `linuxbox uninstall` 同样可用。
 
 ### 软件包（上架 iStore 官方商店用）
 
@@ -148,22 +147,22 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 | 文件 | 适用宿主 | 安装方式 |
 |---|---|---|
-| `luci-app-linuxbox_0.2.10-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.2.10-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
-| `luci-app-linuxbox_0.2.10-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.2.10-r1.apk` | 同上 | 元数据包 |
+| `luci-app-linuxbox_0.2.11-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.2.11-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
+| `luci-app-linuxbox_0.2.11-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.2.11-r1.apk` | 同上 | 元数据包 |
 
 `SHA256SUMS` 包含以上 4 个文件的校验值。
 
 **iStore 本地手动安装**：
 
-- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.2.10.run`（一个文件通吃 24/25，并带卡片）。上传后只安装程序与 LuCI 页面，**不会自动下载/安装任何 Linux 系统**（避免默认落到空间不足的硬盘）：打开 LinuxBox 页面选择系统、版本和安装硬盘后再点「开始安装」；已装系统的设备重复运行只升级程序与页面、保留原有 rootfs。如需命令行一键直装，用 `sh linuxbox-0.2.10.run --os alpine --ver 3.22.8 [--disk dev:/dev/sdb1]`。
-- **从商店方式（ipk/apk）**：按顺序上传主包 `luci-app-linuxbox_...ipk`（apk 宿主为 `...apk`）再上传元数据包 `app-meta-linuxbox_...ipk`（或 `.apk`）；这种安装方式登记了系统包，iStore 卡片上的「卸载」「升级」可直接使用。
+- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.2.11.run`（一个文件通吃 24/25，并带卡片）。上传后只安装程序与 LuCI 页面，**不会自动下载/安装任何 Linux 系统**（避免默认落到空间不足的硬盘）：打开 LinuxBox 页面选择系统、版本和安装硬盘后再点「开始安装」；已装系统的设备重复运行只升级程序与页面、保留原有 rootfs。如需命令行一键直装，用 `sh linuxbox-0.2.11.run --os alpine --ver 3.22.8 [--disk dev:/dev/sdb1]`。
+- **从商店方式（ipk/apk）**：按顺序上传主包 `luci-app-linuxbox_...ipk`（apk 宿主为 `...apk`）再上传元数据包 `app-meta-linuxbox_...ipk`（或 `.apk`）；与 `.run` 效果相同（`.run` 本身就是这两个包的打包封装），都支持 iStore 卡片上的「卸载」「升级」。
 
 > 说明：
 > - 主包仅依赖 `luci-base`（系统已装 LuCI 时即满足），其余运行依赖（`ip-full`、`kmod-veth`、`curl`、`xz-utils` 等）仍由安装器在首次安装子系统时自动补齐。
 > - `.apk` 为未签名包，适用于 iStore 手动安装（iStore 使用 `apk add --allow-untrusted`）或手动 `apk add --allow-untrusted`；正式上架需由 iStore 仓库统一签名。
-> - `.run`、`.ipk`、`.apk` 安装的系统在页面上卸载时都会识别宿主包管理器并清理元数据；iStore 卸载则由 `app-meta-linuxbox` 的依赖列表驱动。
+> - `.run`、`.ipk`、`.apk` 都是包管理安装；无论从页面「卸载」、命令行 `linuxbox uninstall` 还是 iStore 卡片「卸载」，都会停止子系统、清理 netns/veth 与数据目录，再移除软件包（升级时不会清理数据目录）。
 
 **上架到 iStore 官方商店**（需向两个仓库提交 PR，可复用本仓库文件）：
 
@@ -321,7 +320,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 > 排查记录 4：pacman 开启 `CheckSpace` 时报 `could not determine cachedir mount point /var/cache/pacman/pkg`（子系统 chroot 下缓存目录挂载点检测失败），将 `pacman.conf` 中 `CheckSpace` 注释后安装正常；另外 arm64 的 Arch 镜像实际为 Arch Linux ARM（`ID=archarm`），使用 `archlinuxarm` 仓库并需导入 `archlinuxarm` 密钥环。
 
-#### 新增 openEuler 26.09 创新版实测（v0.2.10，同一台 OpenWrt 24.10.8 x86_64 测试机）
+#### 新增 openEuler 26.09 创新版实测（v0.2.11，同一台 OpenWrt 24.10.8 x86_64 测试机）
 
 | 项目 | 结果 |
 |---|---|
@@ -366,17 +365,14 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 ## 构建
 
 ```sh
-sh build.sh
-# 产物：dist/linuxbox-<VER>.run 与对应 .sha256
-# 同一个 .run 通吃 OpenWrt 24（opkg）/ 25（apk），内嵌两处 iStore 元数据与图标（装完 iStore 有应用卡片）
+# 按顺序构建（.run 载荷内嵌 ipk 与 apk 软件包，所以先出包再打 .run）
+sh build-istore.sh   # dist/istore/luci-app-linuxbox_<VER>-1_all.ipk、app-meta-linuxbox_<VER>-1_all.ipk
+sh build-apk.sh      # dist/istore/luci-app-linuxbox_<VER>-r1.apk、app-meta-linuxbox_<VER>-r1.apk
+sh build.sh          # dist/linuxbox-<VER>.run 与对应 .sha256（通吃 24 opkg / 25 apk）
 
-sh build-istore.sh
-# 产物（opkg / iStoreOS）：dist/istore/luci-app-linuxbox_<VER>-1_all.ipk、app-meta-linuxbox_<VER>-1_all.ipk
-
-sh build-apk.sh
-# 产物（OpenWrt 25.12+ apk）：dist/istore/luci-app-linuxbox_<VER>-r1.apk、app-meta-linuxbox_<VER>-r1.apk
-# 需在 Linux（WSL 也可）以 root 运行，脚本自带 Alpine minirootfs 提供 apk-tools 3.x 的 apk mkpkg；
+# build-apk.sh 需在 Linux（WSL 也可）以 root 运行，脚本自带 Alpine minirootfs 提供 apk-tools 3.x 的 apk mkpkg；
 # 若本机已有 apk 3.x 可设 APK_ROOT 跳过下载。生成的是未签名包（iStore 手动安装 / apk add --allow-untrusted 可用）。
+# build.sh 发现 ipk 缺失会自动运行 build-istore.sh；apk 缺失时会提示先运行 build-apk.sh。
 ```
 
 版本号在 `src/header.sh` 的 `VER=`，构建时自动同步到组件的 `VERSION=` 与 iStore 元数据版本号；每次构建会刷新 `dist/istore/SHA256SUMS`（同时包含 ipk 与 apk）。
@@ -402,7 +398,7 @@ src/
   istore/
     app-meta-linuxbox/               # iStore 元数据包内容：linuxbox.json、logo.png、Makefile（上架 openwrt-app-meta 用）
     control/                         # ipk 包维护脚本（postinst / prerm / postrm）
-build.sh                             # 构建 .run 自解压包（自动注入 24/25 双份 iStore meta 与 PNG 图标）
+build.sh                             # 构建 .run 自解压包（内嵌 ipk + apk 软件包，按宿主包管理器安装）
 build-istore.sh                      # 构建 ipk 包（主包 + 元数据包）并刷新 SHA256SUMS
 build-apk.sh                         # 构建 apk 包（OpenWrt 25.12+，未签名）
 dist/                                # 构建产物
@@ -436,7 +432,7 @@ dist/                                # 构建产物
 - 共享 OpenWrt 内核：不能在子系统内加载内核模块或换内核；`uname -r` 显示 OpenWrt 内核版本；UTS 主机名暂与宿主共享。
 - 仅自动启动 `sshd`；其他服务可通过 `linuxbox exec` 手动启动（后续可加 supervisor / rc 脚本机制）。
 - 仅 IPv4 DHCP 状态展示。
-- 尚未在 ARM 实体路由器上整机实测（镜像校验、架构映射与目录/逻辑已验证）；v0.2.3 - v0.2.10 新增系统的 OpenWrt 25（apk）路径未单独复测（沿用 0.2.2 已验证的 apk 宿主逻辑与通用安装流程）；openEuler / Anolis / Rocky 的 ARM64 镜像仅校验了 SHA256（Rocky 来自官方 CHECKSUM，Anolis 8.10 ARM64 实算，openEuler 26.09 aarch64 来自官方 sha256sum）与文件结构，openSUSE arm64 与 Arch Linux ARM（arm64）仅核对目录结构、`os-release` 与仓库可用性，均未在 ARM 实机安装。
+- 尚未在 ARM 实体路由器上整机实测（镜像校验、架构映射与目录/逻辑已验证）；v0.2.3 - v0.2.11 新增系统的 OpenWrt 25（apk）路径未单独复测（沿用 0.2.2 已验证的 apk 宿主逻辑与通用安装流程）；openEuler / Anolis / Rocky 的 ARM64 镜像仅校验了 SHA256（Rocky 来自官方 CHECKSUM，Anolis 8.10 ARM64 实算，openEuler 26.09 aarch64 来自官方 sha256sum）与文件结构，openSUSE arm64 与 Arch Linux ARM（arm64）仅核对目录结构、`os-release` 与仓库可用性，均未在 ARM 实机安装。
 - 已支持 Ubuntu / Debian / Alpine / Fedora / Rocky / openEuler / Anolis OS / openSUSE / Arch Linux（9 个系统、21 个版本，页面 3×3 卡片）；后续可选：Void / Gentoo / NixOS、向 iStore 官方商店提交上架 PR、ARM 实体机实测（ipk / apk 安装包已提供本地构建与安装）。
 - Fedora / Rocky / openEuler / Anolis 为容器基础镜像，默认不含 systemd 运行环境与部分常用工具；子系统内需要时可用 `dnf` / `microdnf` 自行安装（`ps`、`hostname`、`iputils`、`procps-ng` 已随安装器装入）。
 - Anolis OS 镜像为完整基础 rootfs，下载体积较大（8.10 约 211 MB / ARM64 约 237 MB；23.5 约 317 MB / ARM64 约 407 MB），建议在带宽充足时安装；页面与 CLI 会按“下载体积”显示大小。

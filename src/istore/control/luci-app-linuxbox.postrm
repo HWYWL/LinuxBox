@@ -1,6 +1,11 @@
 #!/bin/sh
 [ -n "${IPKG_INSTROOT}" ] && exit 0
-rm -rf /tmp/run/linuxbox /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
+# 升级时 opkg 也会调用旧包的 postrm（参数为 upgrade），不能删配置与运行数据
+if [ "$1" = "upgrade" ] || [ "$1" = "failed-upgrade" ]; then
+	exit 0
+fi
+rm -f /etc/config/linuxbox /etc/config/linuxbox-opkg 2>/dev/null || true
+rm -rf /tmp/run/linuxbox /tmp/luci-indexcache* /tmp/luci-modulecache /tmp/cache/istore/installed.json 2>/dev/null || true
 rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true
 if [ -x /etc/init.d/rpcd ]; then
 	/etc/init.d/rpcd reload >/dev/null 2>&1 || true

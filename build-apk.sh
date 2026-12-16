@@ -106,14 +106,30 @@ export root="${IPKG_INSTROOT}"
 export pkgname="luci-app-linuxbox"
 default_prerm
 [ -n "${IPKG_INSTROOT}" ] && exit 0
-[ -x /usr/sbin/linuxbox ] && /usr/sbin/linuxbox stop >/dev/null 2>&1 || true
+# 结束安装任务与子系统，清理虚拟网络与数据目录（与页面「卸载」一致）
+if [ -x /usr/sbin/linuxbox ]; then
+	/usr/sbin/linuxbox install-stop >/dev/null 2>&1 || true
+	/usr/sbin/linuxbox stop >/dev/null 2>&1 || true
+fi
+DATA_DIR=$(uci -q get linuxbox.main.data_dir 2>/dev/null)
+[ -n "$DATA_DIR" ] || DATA_DIR=/opt/linuxbox
+DISK_MNT=$(uci -q get linuxbox.main.disk_mnt 2>/dev/null)
+DISK_MANAGED=$(uci -q get linuxbox.main.disk_managed 2>/dev/null)
+[ -n "$DISK_MANAGED" ] || DISK_MANAGED=0
+[ "$DATA_DIR" = "/" ] || rm -rf "$DATA_DIR"
+if [ "$DISK_MANAGED" = "1" ] && [ -n "$DISK_MNT" ] && [ "$DISK_MNT" != "/" ]; then
+	umount "$DISK_MNT" 2>/dev/null || true
+	rmdir "$DISK_MNT" 2>/dev/null || true
+fi
 [ -x /etc/init.d/linuxbox ] && /etc/init.d/linuxbox disable >/dev/null 2>&1 || true
+rm -f /etc/rc.d/S*linuxbox /etc/rc.d/K*linuxbox 2>/dev/null || true
 exit 0
 EOF
 cat > "$WORK/scripts/post-deinstall" <<'EOF'
 #!/bin/sh
 [ -n "${IPKG_INSTROOT}" ] && exit 0
-rm -rf /tmp/run/linuxbox /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
+rm -f /etc/config/linuxbox /etc/config/linuxbox-opkg 2>/dev/null || true
+rm -rf /tmp/run/linuxbox /tmp/luci-indexcache* /tmp/luci-modulecache /tmp/cache/istore/installed.json 2>/dev/null || true
 rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true
 [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 exit 0
@@ -145,6 +161,11 @@ export root="${IPKG_INSTROOT}"
 export pkgname="app-meta-linuxbox"
 default_postinst
 [ -n "${IPKG_INSTROOT}" ] && exit 0
+# iStore「已安装」扫描 /tmp/run/istore-meta/meta；apk 宿主指向 /lib/apk
+rm -f /tmp/run/istore-meta 2>/dev/null || true
+mkdir -p /tmp/run 2>/dev/null || true
+ln -sf /lib/apk /tmp/run/istore-meta 2>/dev/null || true
+rm -f /tmp/cache/istore/installed.json 2>/dev/null || true
 rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
 [ -x /etc/init.d/rpcd ] && { /etc/init.d/rpcd reload >/dev/null 2>&1 || true; }
 exit 0
