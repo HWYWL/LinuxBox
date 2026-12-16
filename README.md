@@ -4,7 +4,7 @@
 
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
-> 安装包：`dist/linuxbox-0.2.6.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+> 安装包：`dist/linuxbox-0.2.7.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
 
 ## 支持的宿主环境
 
@@ -76,25 +76,25 @@
 
 ```sh
 # 安装 / 升级（在 OpenWrt 上以 root 运行）
-sh linuxbox-0.2.6.run
+sh linuxbox-0.2.7.run
 
 # 安装或切换到指定系统（命令行）
-sh linuxbox-0.2.6.run --os alpine --ver 3.22.8
-sh linuxbox-0.2.6.run --os ubuntu --ver 22.04.5 --reinstall
-sh linuxbox-0.2.6.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
-sh linuxbox-0.2.6.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
-sh linuxbox-0.2.6.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
-sh linuxbox-0.2.6.run --os anolis --ver 23.5         # Anolis OS 23.5
-sh linuxbox-0.2.6.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
-sh linuxbox-0.2.6.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
-sh linuxbox-0.2.6.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
+sh linuxbox-0.2.7.run --os alpine --ver 3.22.8
+sh linuxbox-0.2.7.run --os ubuntu --ver 22.04.5 --reinstall
+sh linuxbox-0.2.7.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
+sh linuxbox-0.2.7.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
+sh linuxbox-0.2.7.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
+sh linuxbox-0.2.7.run --os anolis --ver 23.5         # Anolis OS 23.5
+sh linuxbox-0.2.7.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
+sh linuxbox-0.2.7.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
+sh linuxbox-0.2.7.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
 
 # 查看自动识别到的硬盘（JSON，含容量/可用空间/是否已挂载/是否当前使用）
 linuxbox disks
 
 # 安装到指定硬盘（硬盘 ID 来自 linuxbox disks，也可以是页面下拉选择）
 linuxbox install alpine 3.22.8 '' 1 'dev:/dev/sdb'
-sh linuxbox-0.2.6.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
+sh linuxbox-0.2.7.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
 
 # 查看状态与 IP
 linuxbox status
@@ -121,7 +121,7 @@ linuxbox start
 linuxbox restart
 
 # 卸载并清理虚拟网络与数据目录
-sh linuxbox-0.2.6.run --uninstall
+sh linuxbox-0.2.7.run --uninstall
 # 或
 linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 ```

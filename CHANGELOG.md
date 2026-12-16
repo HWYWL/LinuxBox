@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.7 (2026-12-16)
+
+修复页面控件被主题固定高度裁切的问题：
+
+- 安装硬盘下拉框（`.lbx-select`）：Maofan 主题 / LuCI 样式将 `select` 高度固定为 34px，而自定义样式设置了 11px 上下内边距，导致文字下半部被裁切、只露出上半截。显式设置 `height: auto; min-height: 44px`（并补充 `line-height: 1.4`），下拉框恢复完整显示
+- root 密码输入框（`.lbx-input`）：主题对 `input[type=password]` 同样固定 34px 高度，一并设置 `height: auto; min-height: 42px`，避免占位文字与输入内容被裁切
+- 浅色 / 深色模式均实测通过，下拉框与密码框高度分别为 44px / 42px，文字完整显示
+
 ## v0.2.6 (2026-12-16)
 
 新增 openSUSE 与 Arch Linux 支持（LTS 版本优先：openSUSE Leap 16.0 LTS 为推荐版本；Arch 无 LTS，仅提供滚动版）。
