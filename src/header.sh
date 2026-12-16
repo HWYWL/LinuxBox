@@ -54,6 +54,24 @@ chmod 644 /usr/libexec/linuxbox/config.default /usr/share/luci/menu.d/luci-app-l
 chown -R root:root /usr/sbin/linuxbox /etc/init.d/linuxbox /usr/libexec/linuxbox 2>/dev/null || true
 chown -R root:root /usr/share/luci/menu.d/luci-app-linuxbox.json /usr/share/rpcd/acl.d/luci-app-linuxbox.json /www/luci-static/resources/view/linuxbox /www/luci-static/resources/app-icons/linuxbox.svg 2>/dev/null || true
 
+# iStore 应用卡片：iStore「已安装」就是扫描 meta 目录里的 <name>.json，24.x（opkg）读
+# /usr/lib/opkg/meta，25.x（apk）读 /lib/apk/meta；两处各有一份，不分包、自动识别
+META_DIR=/usr/lib/opkg
+if [ -s /etc/apk/arch ]; then META_DIR=/lib/apk; fi
+for f in /usr/lib/opkg/meta/linuxbox.json /lib/apk/meta/linuxbox.json; do
+	[ -f "$f" ] || continue
+	sed -i 's/"version": *"[^"]*"/"version": "'"$VER"'"/' "$f" 2>/dev/null || true
+	chmod 644 "$f" 2>/dev/null || true
+	chown root:root "$f" 2>/dev/null || true
+done
+chmod 644 /www/luci-static/resources/app-icons/linuxbox.png 2>/dev/null || true
+chown root:root /www/luci-static/resources/app-icons/linuxbox.png 2>/dev/null || true
+[ -d "$META_DIR/meta" ] || mkdir -p "$META_DIR/meta" 2>/dev/null || true
+mkdir -p /tmp/run 2>/dev/null || true
+rm -f /tmp/run/istore-meta 2>/dev/null || true
+ln -sf "$META_DIR" /tmp/run/istore-meta 2>/dev/null || true
+rm -f /tmp/cache/istore/installed.json 2>/dev/null || true
+
 # 让 LuCI 重新加载菜单与 ACL（旧会话需重新登录后生效）
 rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
 if [ -x /etc/init.d/rpcd ]; then

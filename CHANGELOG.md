@@ -17,6 +17,11 @@
   - `build-apk.sh`：借助 Alpine minirootfs 的 apk-tools 3.x（`apk mkpkg`）生成 OpenWrt 25.12+ 的 ADB 容器包 `luci-app-linuxbox-0.2.8-r1.apk` / `app-meta-linuxbox-0.2.8-r1.apk`（未签名），包含 `/lib/apk/packages/*.list` / `.conffiles` / `.conffiles_static` 与 OpenWrt 约定的 `post-install` / `post-upgrade` / `pre-deinstall` / `post-deinstall` 脚本，元数据 JSON 位于 `/lib/apk/meta/linuxbox.json`（与 apk 版 iStore 的 `META_DIR=/lib/apk` 一致）
   - `linuxbox uninstall` 新增 apk 宿主识别（存在 `/lib/apk/packages/luci-app-linuxbox.list` 时调用 `apk del` 移除元数据包与主包），opkg 宿主行为不变；两种宿主下页面卸载均保持包数据库一致
   - 实测：OpenWrt 24.10.8（opkg）纯 `opkg install` 两个 ipk 后 `linuxbox version` 为 0.2.8、`linuxbox uninstall` 清理干净无残留（此前已验证页面端到端安装 Alpine、meta JSON 内容正确、`linuxbox` 页面加载无报错）；生成的 apk 包在 Alpine 3.23 chroot 的 apk-tools 3.0.9 中用 `apk add --allow-untrusted` 安装、`apk info -R` 校验依赖、`apk del -r` 与 `linuxbox uninstall` 卸载均正常；apk 包未在 OpenWrt 25.12 实机（无可用设备）直接安装验证
+- `.run` 也支持 iStore 应用卡片（单文件通吃 24/25）：
+  - `build.sh` 构建时自动把 `src/istore/app-meta-linuxbox/linuxbox.json`（版本号同步为当前版本）写入 payload 的 `/usr/lib/opkg/meta/linuxbox.json`（24.x）与 `/lib/apk/meta/linuxbox.json`（25.x），并放入 256×256 图标 `/www/luci-static/resources/app-icons/linuxbox.png`
+  - `src/header.sh` 解包后按 `/etc/apk/arch` 自动判断宿主 meta 目录，规范化两份 meta 的版本号/权限，把 `/tmp/run/istore-meta` 软链指到宿主对应目录并清 iStore 已安装缓存；iStore「已安装」因此直接出现 LinuxBox 卡片，与「运行环境安装器」机制相同
+  - `linuxbox uninstall` 会同时清理两处 meta JSON、PNG 图标与 iStore 缓存（包管理安装分支同样兜底清理）；实测 OpenWrt 24.10.8 上 `.run` 安装后两处 meta 与图标齐全、`/tmp/run/istore-meta → /usr/lib/opkg`，卸载后全部移除无残留
+  - 离线 `.run` 不写系统包数据库，iStore 卡片上的「卸载」按钮无法调用本应用清理脚本，请使用页面「卸载」按钮或 `linuxbox uninstall`；若需从 iStore 卡片直接卸载/升级，请使用商店或 ipk/apk 方式安装
 
 ## v0.2.7 (2026-12-16)
 

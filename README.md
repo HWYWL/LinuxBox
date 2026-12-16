@@ -130,9 +130,21 @@ linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 
 LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/services/linuxbox`）。安装/升级后首次访问需重新登录 LuCI 以刷新菜单与 ACL。
 
-## iStore 软件商店安装包
+## iStore 软件商店与 .run 安装包
 
-除 `.run` 自解压包外，仓库同时提供 iStore 应用包（`dist/istore/`）：
+### 一个 `.run` 搞定 24 / 25 与 iStore 卡片
+
+`dist/linuxbox-0.2.8.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。安装时还会顺带完成 iStore 应用注册：
+
+- 在两处各放一份应用清单：`/usr/lib/opkg/meta/linuxbox.json`（24.x）与 `/lib/apk/meta/linuxbox.json`（25.x）；
+- 放入应用图标 `/www/luci-static/resources/app-icons/linuxbox.png`；
+- 把 `/tmp/run/istore-meta` 软链指向当前系统的 meta 目录，并清理 iStore 已安装缓存。
+
+因此装完后 **iStore → 已安装** 会直接出现「LinuxBox 子系统」卡片，点「打开」即可进入 LuCI 页面（与「运行环境安装器」同款机制）。离线 `.run` 不写包管理器数据库，iStore 卡片上的「卸载」按钮对它无效；卸载请用页面上的「卸载」按钮或执行 `linuxbox uninstall`，会同时清掉两处 meta JSON、图标与页面文件。
+
+### 软件包（上架 iStore 官方商店用）
+
+除 `.run` 外，仓库同时提供标准 iStore 应用包（`dist/istore/`），供 iStore 服务器分发与上架官方商店使用：
 
 | 文件 | 适用宿主 | 安装方式 |
 |---|---|---|
@@ -143,16 +155,15 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 `SHA256SUMS` 包含以上 4 个文件的校验值。
 
-**iStore 本地手动安装**（iStore → 手动安装 / 上传安装包，一次一个文件，按顺序上传）：
+**iStore 本地手动安装**：
 
-1. 先上传主包 `luci-app-linuxbox_...ipk`（apk 宿主为 `...apk`），由 iStore 调用 `opkg install` / `apk add --allow-untrusted` 安装；
-2. 再上传元数据包 `app-meta-linuxbox_...ipk`（或 `.apk`），安装后 LinuxBox 会出现在 iStore 的已安装应用列表中，支持从 iStore 一键卸载（会连同主包与数据目录一起清理）；
-3. 也可以直接上传 `.run` 自解压包（iStore 会执行它），但不会生成 iStore 应用卡片，卸载请用页面按钮或 `linuxbox uninstall`。
+- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.2.8.run`（一个文件通吃 24/25，并带卡片）。上传后安装器会自动开始安装：全新设备默认装 Ubuntu 26.04.1，已装系统的设备只升级程序与页面；如需指定系统/版本，请用命令行 `sh linuxbox-0.2.8.run --os alpine --ver 3.22.8`，装完后再打开页面切换或卸载。
+- **从商店方式（ipk/apk）**：按顺序上传主包 `luci-app-linuxbox_...ipk`（apk 宿主为 `...apk`）再上传元数据包 `app-meta-linuxbox_...ipk`（或 `.apk`）；这种安装方式登记了系统包，iStore 卡片上的「卸载」「升级」可直接使用。
 
 > 说明：
 > - 主包仅依赖 `luci-base`（系统已装 LuCI 时即满足），其余运行依赖（`ip-full`、`kmod-veth`、`curl`、`xz-utils` 等）仍由安装器在首次安装子系统时自动补齐。
 > - `.apk` 为未签名包，适用于 iStore 手动安装（iStore 使用 `apk add --allow-untrusted`）或手动 `apk add --allow-untrusted`；正式上架需由 iStore 仓库统一签名。
-> - `.run`、`.ipk`、`.apk` 三种安装方式在页面上卸载时都会识别宿主包管理器（`opkg` / `apk`）并调用对应命令移除软件包，保持包数据库一致；iStore 卸载则由 `app-meta-linuxbox` 的依赖列表驱动。
+> - `.run`、`.ipk`、`.apk` 安装的系统在页面上卸载时都会识别宿主包管理器并清理元数据；iStore 卸载则由 `app-meta-linuxbox` 的依赖列表驱动。
 
 **上架到 iStore 官方商店**（需向两个仓库提交 PR，可复用本仓库文件）：
 
@@ -357,6 +368,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 ```sh
 sh build.sh
 # 产物：dist/linuxbox-<VER>.run 与对应 .sha256
+# 同一个 .run 通吃 OpenWrt 24（opkg）/ 25（apk），内嵌两处 iStore 元数据与图标（装完 iStore 有应用卡片）
 
 sh build-istore.sh
 # 产物（opkg / iStoreOS）：dist/istore/luci-app-linuxbox_<VER>-1_all.ipk、app-meta-linuxbox_<VER>-1_all.ipk
@@ -390,7 +402,7 @@ src/
   istore/
     app-meta-linuxbox/               # iStore 元数据包内容：linuxbox.json、logo.png、Makefile（上架 openwrt-app-meta 用）
     control/                         # ipk 包维护脚本（postinst / prerm / postrm）
-build.sh                             # 构建 .run 自解压包
+build.sh                             # 构建 .run 自解压包（自动注入 24/25 双份 iStore meta 与 PNG 图标）
 build-istore.sh                      # 构建 ipk 包（主包 + 元数据包）并刷新 SHA256SUMS
 build-apk.sh                         # 构建 apk 包（OpenWrt 25.12+，未签名）
 dist/                                # 构建产物

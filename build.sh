@@ -29,6 +29,20 @@ chmod 755 "$BUILD/payload/usr/sbin/linuxbox" \
 	"$BUILD/payload/usr/libexec/linuxbox/disks.sh" 2>/dev/null || true
 chmod 644 "$BUILD/payload/usr/libexec/linuxbox/config.default" 2>/dev/null || true
 
+# iStore 应用元数据：24.x（opkg）读 /usr/lib/opkg/meta，25.x（apk）读 /lib/apk/meta；
+# 同一个 .run 里两处各放一份 linuxbox.json + 应用图标 linuxbox.png，
+# 装完 iStore「已安装」即可看到 LinuxBox 卡片，无需按 24/25 分不同包
+mkdir -p "$BUILD/payload/usr/lib/opkg/meta" "$BUILD/payload/lib/apk/meta" \
+	"$BUILD/payload/www/luci-static/resources/app-icons"
+sed -e 's/"version": "[^"]*"/"version": "'"$VER"'"/' \
+	-e 's/"release": [0-9]*/"release": 1/' \
+	src/istore/app-meta-linuxbox/linuxbox.json > "$BUILD/payload/usr/lib/opkg/meta/linuxbox.json"
+cp "$BUILD/payload/usr/lib/opkg/meta/linuxbox.json" "$BUILD/payload/lib/apk/meta/linuxbox.json"
+cp src/istore/app-meta-linuxbox/logo.png "$BUILD/payload/www/luci-static/resources/app-icons/linuxbox.png"
+chmod 644 "$BUILD/payload/usr/lib/opkg/meta/linuxbox.json" \
+	"$BUILD/payload/lib/apk/meta/linuxbox.json" \
+	"$BUILD/payload/www/luci-static/resources/app-icons/linuxbox.png"
+
 tar -czf "$BUILD/payload.tgz" --owner=0 --group=0 --numeric-owner --sort=name \
 	-C "$BUILD/payload" .
 
