@@ -8,6 +8,16 @@
 >
 > 开源地址：<https://github.com/HWYWL/LinuxBox> · 下载发布页：<https://github.com/HWYWL/LinuxBox/releases>
 
+## 界面预览
+
+| 未安装（选择系统与安装硬盘）· 浅色 | 未安装 · 深色 |
+|---|---|
+| ![未安装 · 浅色](docs/screenshots/main-light.png) | ![未安装 · 深色](docs/screenshots/main-dark.png) |
+| **已安装运行（独立 IP + 实时仪表盘）· 浅色** | **已安装运行 · 深色** |
+| ![已安装运行 · 浅色](docs/screenshots/installed-light.png) | ![已安装运行 · 深色](docs/screenshots/installed-dark.png) |
+
+> 截图来自 OpenWrt 24.10.8（x86_64）实测环境，页面为 `服务 → LinuxBox 子系统`：顶部显示运行状态、独立 IP、SSH 命令与「开源地址」入口，中部为 CPU / 内存 / 磁盘 / rootfs 实时仪表盘与 9 个发行版卡片，下方可选择版本、安装硬盘与 root 密码，并管理电源、网络与卸载。
+
 ## 支持的宿主环境
 
 | 宿主 | 包管理 | 说明 |
@@ -403,6 +413,7 @@ src/
 build.sh                             # 构建 .run 自解压包（内嵌 ipk + apk 软件包，按宿主包管理器安装）
 build-istore.sh                      # 构建 ipk 包（主包 + 元数据包）并刷新 SHA256SUMS
 build-apk.sh                         # 构建 apk 包（OpenWrt 25.12+，未签名）
+docs/screenshots/                    # README 界面预览截图（浅色 / 深色 × 未安装 / 已安装）
 dist/                                # 构建产物
   linuxbox-<VER>.run / .sha256
   istore/                            # iStore 安装包（ipk ×2、apk ×2、SHA256SUMS）
