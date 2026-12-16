@@ -5,7 +5,8 @@
   "entry": "/cgi-bin/luci/admin/services/linuxbox",
   "author": "HWYWL",
   "website": "https://github.com/HWYWL/LinuxBox",
-  "version": "0.2.8",
+  "tutorial": "https://github.com/HWYWL/LinuxBox/blob/main/README.md",
+  "version": "0.2.12",
   "release": 1,
   "arch": [
     "all"

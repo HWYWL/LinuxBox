@@ -4,7 +4,7 @@
 
 include $(TOPDIR)/rules.mk
 
-PKG_VERSION:=0.2.8
+PKG_VERSION:=0.2.12
 PKG_RELEASE:=1
 
 META_TITLE:=LinuxBox 子系统
@@ -16,5 +16,6 @@ META_AUTHOR:=HWYWL
 META_TAGS:=tool net
 META_LUCI_ENTRY:=/cgi-bin/luci/admin/services/linuxbox
 META_WEBSITE:=https://github.com/HWYWL/LinuxBox
+META_TUTORIAL:=https://github.com/HWYWL/LinuxBox/blob/main/README.md
 
 include ../../meta.mk
