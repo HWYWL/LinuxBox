@@ -2,10 +2,12 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.2.14
+VERSION=0.2.15
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
+TERM_DIR="$STATE_DIR/term"
+TERM_IDLE=300
 CFG_FILE=/etc/config/linuxbox
 DEFAULT_CFG=/usr/libexec/linuxbox/config.default
 CATALOG=/usr/libexec/linuxbox/catalog.sh
@@ -305,6 +307,7 @@ cmd_start() {
 
 cmd_stop() {
 	require_root
+	term_cleanup
 	kill_ns_procs
 	unmount_rootfs
 	cleanup_net
@@ -375,6 +378,167 @@ cmd_ip() {
 	echo "$IP"
 }
 
+# ---------- 页面「打开终端」：子系统内的常驻交互会话 ----------
+# 会话是一个常驻 chroot /bin/sh：命令写入 FIFO，输出追加到 out 文件，页面轮询增量读取；
+# 每条命令后打印完成标记（含当前 $PWD），页面据此更新提示符与“执行中”状态。
+term_kill_tree() {
+	local root="$1" list p d pp changed
+	case "$root" in ''|*[!0-9]*) return 0 ;; esac
+	list="$root"
+	changed=1
+	while [ "$changed" = 1 ]; do
+		changed=0
+		for d in /proc/[0-9]*; do
+			p=${d#/proc/}
+			case " $list " in *" $p "*) continue ;; esac
+			pp=$(awk '{sub(/^.*\) /,""); print $2}' "$d/stat" 2>/dev/null)
+			case "$pp" in ''|*[!0-9]*) continue ;; esac
+			case " $list " in *" $pp "*) list="$list $p"; changed=1 ;; esac
+		done
+	done
+	for p in $list; do
+		[ "$p" = "$root" ] || kill -KILL "$p" 2>/dev/null || true
+	done
+	kill -KILL "$root" 2>/dev/null || true
+}
+
+term_cleanup() {
+	local dir="$TERM_DIR" pid wd
+	[ -d "$dir" ] || return 0
+	pid=$(cat "$dir/pid" 2>/dev/null)
+	wd=$(cat "$dir/wd.pid" 2>/dev/null)
+	case "$wd" in ''|*[!0-9]*) ;; *) term_kill_tree "$wd" ;; esac
+	case "$pid" in ''|*[!0-9]*) ;; *) term_kill_tree "$pid" ;; esac
+	rm -rf "$dir"
+}
+
+term_watch() {
+	local dir="$1" pid="$2" last now
+	(
+		while kill -0 "$pid" 2>/dev/null; do
+			sleep 30
+			last=$(cat "$dir/last" 2>/dev/null)
+			case "$last" in ''|*[!0-9]*) last=0 ;; esac
+			now=$(date +%s)
+			if [ $((now - last)) -gt "$TERM_IDLE" ]; then
+				term_kill_tree "$pid"
+				rm -rf "$dir"
+				break
+			fi
+		done
+	) >/dev/null 2>&1 &
+	echo $! > "$dir/wd.pid"
+}
+
+term_check() {
+	local token="$1" dir="$TERM_DIR"
+	case "$token" in ''|*[!0-9a-f]*) err "终端会话无效"; exit 1 ;; esac
+	[ -d "$dir" ] || { err "终端会话已结束，请关闭后重新打开"; exit 1; }
+	[ "$(cat "$dir/token" 2>/dev/null)" = "$token" ] || { err "终端会话已失效，请关闭后重新打开"; exit 1; }
+	return 0
+}
+
+cmd_term_start() {
+	require_root
+	is_running || { err "LinuxBox 未运行，请先启动子系统"; exit 1; }
+	[ -x "$ROOTFS/bin/sh" ] || { err "未安装子系统根文件系统"; exit 1; }
+	term_cleanup
+	mkdir -p "$TERM_DIR" || { err "无法创建终端会话目录"; exit 1; }
+	chmod 700 "$TERM_DIR" 2>/dev/null || true
+	token=$( { date +%s%N 2>/dev/null; cat /proc/sys/kernel/random/uuid 2>/dev/null; echo "$$"; } | md5sum 2>/dev/null | cut -c1-24 )
+	case "$token" in ''|*[!0-9a-f]*) token="$(date +%s)$$" ;; esac
+	printf '%s' "$token" > "$TERM_DIR/token"
+	mkfifo "$TERM_DIR/in" || { rm -rf "$TERM_DIR"; err "无法创建终端会话管道"; exit 1; }
+	: > "$TERM_DIR/out"
+	printf '0' > "$TERM_DIR/pos"
+	printf '%s' "$(date +%s)" > "$TERM_DIR/last"
+	(
+		exec 3<>"$TERM_DIR/in"
+		exec ip netns exec "$NS" chroot "$ROOTFS" /usr/bin/env -i \
+			HOME=/root TERM=dumb PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+			/bin/sh -c 'cd /root 2>/dev/null || cd /; exec /bin/sh' <&3 >"$TERM_DIR/out" 2>&1
+	) &
+	printf '%s' "$!" > "$TERM_DIR/pid"
+	term_watch "$TERM_DIR" "$!"
+	printf '%s\n' "$token"
+}
+
+cmd_term_send() {
+	require_root
+	token="$1"; cmd="$2"
+	term_check "$token"
+	dir="$TERM_DIR"
+	pid=$(cat "$dir/pid" 2>/dev/null)
+	case "$pid" in ''|*[!0-9]*) err "终端会话已结束"; exit 1 ;; esac
+	kill -0 "$pid" 2>/dev/null || { err "终端会话已结束"; exit 1; }
+	[ "${#cmd}" -le 8192 ] || { err "命令过长（最多 8192 字节）"; exit 1; }
+	mkdir -p "$ROOTFS/tmp" 2>/dev/null || true
+	printf '%s\n' "$cmd" > "$ROOTFS/tmp/.lbx_term_cmd" || { err "无法写入命令"; exit 1; }
+	chmod 600 "$ROOTFS/tmp/.lbx_term_cmd" 2>/dev/null || true
+	printf '%s' "$(date +%s)" > "$dir/last"
+	if ! printf '. /tmp/.lbx_term_cmd\nprintf "\\036LBXDONE:%%s\\036\\n" "$PWD"\n' > "$dir/in" 2>/dev/null; then
+		err "写入终端会话失败"
+		exit 1
+	fi
+	info "ok"
+}
+
+cmd_term_read() {
+	require_root
+	token="$1"
+	term_check "$token"
+	dir="$TERM_DIR"
+	pos=$(cat "$dir/pos" 2>/dev/null)
+	case "$pos" in ''|*[!0-9]*) pos=0 ;; esac
+	pid=$(cat "$dir/pid" 2>/dev/null)
+	alive=0
+	case "$pid" in ''|*[!0-9]*) alive=0 ;; *) kill -0 "$pid" 2>/dev/null && alive=1 ;; esac
+	printf '%s' "$(date +%s)" > "$dir/last"
+	: > "$dir/chunk"
+	if [ -f "$dir/out" ]; then
+		tail -c +$((pos + 1)) "$dir/out" > "$dir/chunk" 2>/dev/null || true
+	fi
+	n=$(wc -c < "$dir/chunk" 2>/dev/null | tr -d ' ')
+	case "$n" in ''|*[!0-9]*) n=0 ;; esac
+	pos=$((pos + n))
+	printf '%s' "$pos" > "$dir/pos"
+	printf '#LBXTERM %s %s\n' "$pos" "$alive"
+	cat "$dir/chunk" 2>/dev/null || true
+	rm -f "$dir/chunk"
+}
+
+cmd_term_kill() {
+	require_root
+	token="$1"
+	term_check "$token"
+	dir="$TERM_DIR"
+	pid=$(cat "$dir/pid" 2>/dev/null)
+	if [ -n "$pid" ]; then
+		for d in /proc/[0-9]*; do
+			p=${d#/proc/}
+			[ "$p" = "$pid" ] && continue
+			pp=$(awk '{sub(/^.*\) /,""); print $2}' "$d/stat" 2>/dev/null)
+			# 非交互 shell 的子进程默认忽略 SIGINT，用 SIGTERM 中断正在运行的命令
+			[ "$pp" = "$pid" ] && { kill -TERM "$p" 2>/dev/null || true; }
+		done
+	fi
+	printf '%s' "$(date +%s)" > "$dir/last"
+	info "ok"
+}
+
+cmd_term_stop() {
+	require_root
+	token="$1"
+	dir="$TERM_DIR"
+	[ -d "$dir" ] || { info "ok"; return 0; }
+	if [ -n "$token" ] && [ "$(cat "$dir/token" 2>/dev/null)" != "$token" ]; then
+		err "终端会话已失效"
+		exit 1
+	fi
+	term_cleanup
+	info "ok"
+}
+
 # ---------- root 密码 ----------
 set_guest_password() {
 	_pw="$1"
@@ -427,6 +591,7 @@ job_running() {
 
 cmd_install() {
 	require_root
+	term_cleanup
 	os="$1"; ver="$2"; pw="${3:-}"; force="${4:-0}"; disk="${5:-}"
 	[ -n "$os" ] && [ -n "$ver" ] || { err "用法: linuxbox install <系统> <版本> [密码] [强制重装=1] [硬盘ID]"; exit 1; }
 	[ -f "$CATALOG" ] || { err "缺少镜像目录 $CATALOG"; exit 1; }
@@ -731,6 +896,7 @@ cmd_disks() {
 
 cmd_uninstall() {
 	require_root
+	term_cleanup
 	keep=0
 	for a in "$@"; do
 		[ "$a" = "--keep-data" ] && keep=1
@@ -813,6 +979,11 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
   ip                            仅输出 IP 地址
   shell                         进入子系统终端
   exec <命令...>                在子系统内执行命令
+  term-start                    创建页面「打开终端」会话（输出会话令牌）
+  term-send <令牌> <命令>        向终端会话发送命令
+  term-read <令牌>               读取终端新增输出
+  term-kill <令牌>               中断终端内正在运行的命令
+  term-stop <令牌>               结束终端会话
   passwd <新密码>               设置子系统 root 密码
   catalog                       输出可安装的系统/版本（JSON）
   disks                         输出自动识别的硬盘列表（JSON）
@@ -834,6 +1005,11 @@ case "$1" in
 	ip) shift; cmd_ip "$@" ;;
 	shell) shift; cmd_shell "$@" ;;
 	exec) shift; cmd_exec "$@" ;;
+	term-start) cmd_term_start ;;
+	term-send) shift; cmd_term_send "$@" ;;
+	term-read) shift; cmd_term_read "$@" ;;
+	term-kill) shift; cmd_term_kill "$@" ;;
+	term-stop) shift; cmd_term_stop "$@" ;;
 	passwd) shift; cmd_passwd "$@" ;;
 	catalog) shift; cmd_catalog "$@" ;;
 	disks) shift; cmd_disks "$@" ;;

@@ -183,6 +183,23 @@ function closeSVG() {
 	return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 }
 
+function termSVG() {
+	return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+		'<rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M7 9.5l3 2.5-3 2.5M12.5 14.5h4.5"/></svg>';
+}
+
+/* 终端输出清洗：去掉 ANSI/OSC 控制序列与其余控制字符，仅保留换行与制表符 */
+function termClean(s) {
+	s = String(s == null ? '' : s);
+	s = s.replace(/\r\n/g, '\n');
+	s = s.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
+	s = s.replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, '');
+	s = s.replace(/\x1b[()][A-Za-z0-9]/g, '');
+	s = s.replace(/\r/g, '');
+	s = s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
+	return s;
+}
+
 function noteIconSVG(warn) {
 	if (warn) {
 		return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -339,6 +356,10 @@ return view.extend({
 		el.copySsh = E('button', { 'class': 'lbx-copy', type: 'button', id: 'lbx-copy-ssh', 'aria-label': '复制 SSH 登录命令' }, [
 			el.copyIco, el.copyTxt
 		]);
+		el.termIco = E('span', { 'class': 'lbx-copy-ico', 'aria-hidden': 'true' });
+		el.termBtn = E('button', { 'class': 'lbx-copy lbx-term-open', type: 'button', id: 'lbx-open-term', 'aria-label': '打开子系统 SSH 终端' }, [
+			el.termIco, E('span', { id: 'lbx-open-term-txt' }, '打开终端')
+		]);
 		el.heroInstalled = E('div', { 'class': 'lbx-hero-installed' }, [
 			E('div', { 'class': 'lbx-hero-ip-label' }, [
 				E('span', { 'class': 'lbx-pulse-dot', 'aria-hidden': 'true' }),
@@ -346,7 +367,7 @@ return view.extend({
 			]),
 			el.heroIp,
 			el.heroSub,
-			E('div', { 'class': 'lbx-hero-actions' }, [ el.copySsh ])
+			E('div', { 'class': 'lbx-hero-actions' }, [ el.copySsh, el.termBtn ])
 		]);
 		el.heroEmpty = E('div', { 'class': 'lbx-hero-empty' }, [
 			E('div', { 'class': 'lbx-hero-empty-title' }, '还没有安装系统'),
@@ -644,6 +665,7 @@ return view.extend({
 		/* 图标（用 innerHTML 注入 SVG） */
 		root.querySelector('.lbx-brand-icon').innerHTML = brandLogoSVG(46);
 		el.copyIco.innerHTML = copySVG();
+		el.termIco.innerHTML = termSVG();
 
 		/* 页面可见性 / 离开时：暂停轮询并保存快照 */
 		if (document.__lbxVisHandler) document.removeEventListener('visibilitychange', document.__lbxVisHandler);
@@ -659,7 +681,10 @@ return view.extend({
 		document.__lbxVisHandler = this._vis;
 		document.addEventListener('visibilitychange', this._vis);
 		if (window.__lbxPageHide) window.removeEventListener('pagehide', window.__lbxPageHide);
-		window.__lbxPageHide = function() { self._saveSnap(true); };
+		window.__lbxPageHide = function() {
+			self._saveSnap(true);
+			if (self._term) self._termClose(self._term);
+		};
 		window.addEventListener('pagehide', window.__lbxPageHide);
 
 		/* 绑定事件 */
@@ -839,6 +864,9 @@ return view.extend({
 			});
 		});
 
+		/* 打开子系统 SSH 终端 */
+		this.el.termBtn.addEventListener('click', function() { self.openTerminal(); });
+
 		/* 可选密码显示切换 */
 		this.el.pwOptEye.addEventListener('click', function() {
 			self.togglePwField(self.el.pwOpt, self.el.pwOptEye);
@@ -897,7 +925,9 @@ return view.extend({
 		this.el.modal.addEventListener('pointerdown', function(ev) { self._modalDown = (ev.target === self.el.modal); });
 		this.el.modal.addEventListener('pointerup', function(ev) { self._modalUp = (ev.target === self.el.modal); });
 		this.el.modal.addEventListener('click', function(ev) {
-			if (ev.target === self.el.modal && self._modalDown && self._modalUp) self.closeModal();
+			/* 终端等 persistent 弹窗只能通过右上角关闭按钮关闭，点遮罩无效 */
+			if (ev.target === self.el.modal && self._modalDown && self._modalUp &&
+				!(self.state.modal && self.state.modal.persistent)) self.closeModal();
 			self._modalDown = false;
 			self._modalUp = false;
 		});
@@ -1310,6 +1340,7 @@ return view.extend({
 		el.btnRefresh.disabled = false;
 		setText(el.btnRefresh, this.state.refreshing ? '刷新中…' : '刷新');
 		el.copySsh.disabled = !running || !info.ip;
+		el.termBtn.disabled = lock || !installed || !running || !info.sshd || !info.ip;
 
 		var cancelBtn = this.rootQ('#lbx-job-cancel');
 		if (cancelBtn) {
@@ -1757,6 +1788,7 @@ return view.extend({
 
 	_teardown: function() {
 		this.stopPoll();
+		if (this._term) this._termClose(this._term);
 		if (this.state && this.state.ageTimer) { clearInterval(this.state.ageTimer); this.state.ageTimer = null; }
 		if (document.__lbxVisHandler) { document.removeEventListener('visibilitychange', document.__lbxVisHandler); document.__lbxVisHandler = null; }
 		if (window.__lbxPageHide) { window.removeEventListener('pagehide', window.__lbxPageHide); window.__lbxPageHide = null; }
@@ -2238,19 +2270,26 @@ return view.extend({
 		var modal = this.el && this.el.modal;
 		if (!modal) return;
 		if (this.state.modalCloseTimer) { clearTimeout(this.state.modalCloseTimer); this.state.modalCloseTimer = null; }
+		/* 若前一个弹窗仍打开（异常切换），先关闭以触发其清理（例如终端会话） */
+		if (this.state.modal) { try { this.state.modal.close(); } catch (e) { /* ignore */ } }
 		this._modalSeq = (this._modalSeq || 0) + 1;
 		var token = this._modalSeq;
 		var lastFocus = document.activeElement;
+		var persistent = !!opt.persistent;
 
 		while (modal.firstChild) modal.removeChild(modal.firstChild);
-		var okBtn = E('button', { 'class': 'lbx-btn ' + (opt.tone === 'danger' ? 'lbx-btn-danger' : 'lbx-btn-primary'), type: 'button', id: 'lbx-modal-ok' }, opt.okText || '确认');
-		var cancelBtn = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-modal-cancel' }, opt.cancelText || '取消');
-		var closeBtn = E('button', { 'class': 'lbx-modal-x', type: 'button', 'aria-label': '关闭对话框' }, closeSVG());
+		var okBtn = null, cancelBtn = null;
+		if (!persistent) {
+			okBtn = E('button', { 'class': 'lbx-btn ' + (opt.tone === 'danger' ? 'lbx-btn-danger' : 'lbx-btn-primary'), type: 'button', id: 'lbx-modal-ok' }, opt.okText || '确认');
+			cancelBtn = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-modal-cancel' }, opt.cancelText || '取消');
+		}
+		var closeBtn = E('button', { 'class': 'lbx-modal-x', type: 'button', id: 'lbx-modal-x', 'aria-label': opt.closeLabel || '关闭对话框' }, closeSVG());
 
 		var closed = false;
 		var close = function() {
 			if (closed) return;
 			closed = true;
+			if (opt.onClose) { try { opt.onClose(); } catch (e) { /* ignore */ } }
 			modal.classList.remove('lbx-modal-show');
 			self.state.modal = null;
 			self.state.modalCloseTimer = setTimeout(function() {
@@ -2263,9 +2302,9 @@ return view.extend({
 			}, prefersReduced() ? 0 : 190);
 		};
 
-		cancelBtn.addEventListener('click', close);
+		if (cancelBtn) cancelBtn.addEventListener('click', close);
 		closeBtn.addEventListener('click', close);
-		okBtn.addEventListener('click', function() {
+		if (okBtn) okBtn.addEventListener('click', function() {
 			if (okBtn.disabled) return;
 			okBtn.disabled = true;
 			var fn = opt.onOk;
@@ -2273,17 +2312,19 @@ return view.extend({
 			if (fn) fn();
 		});
 
-		var card = E('div', {
-			'class': 'lbx-modal-card lbx-tone-' + (opt.tone || 'primary'),
-			role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'lbx-modal-title', 'aria-describedby': 'lbx-modal-body'
-		}, [
+		var children = [
 			E('div', { 'class': 'lbx-modal-head' }, [
 				E('div', { 'class': 'lbx-modal-title', id: 'lbx-modal-title' }, opt.title || '确认操作'),
 				closeBtn
 			]),
-			E('div', { 'class': 'lbx-modal-body', id: 'lbx-modal-body' }, opt.body || []),
-			E('div', { 'class': 'lbx-modal-foot' }, [ cancelBtn, okBtn ])
-		]);
+			E('div', { 'class': 'lbx-modal-body', id: 'lbx-modal-body' }, opt.body || [])
+		];
+		if (!persistent) children.push(E('div', { 'class': 'lbx-modal-foot' }, [ cancelBtn, okBtn ]));
+
+		var card = E('div', {
+			'class': 'lbx-modal-card lbx-tone-' + (opt.tone || 'primary') + (opt.cardClass ? ' ' + opt.cardClass : ''),
+			role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'lbx-modal-title', 'aria-describedby': 'lbx-modal-body'
+		}, children);
 		modal.appendChild(card);
 		modal.style.display = 'flex';
 		modal.setAttribute('aria-hidden', 'false');
@@ -2292,10 +2333,11 @@ return view.extend({
 		requestAnimationFrame(function() {
 			if (token === self._modalSeq && !closed) modal.classList.add('lbx-modal-show');
 		});
-		this.state.modal = { close: close, token: token, card: card };
-		var focusTarget = (opt.tone === 'danger' || opt.tone === 'warn') ? cancelBtn : okBtn;
+		this.state.modal = { close: close, token: token, card: card, persistent: persistent };
+		if (opt.onOpen) { try { opt.onOpen(card, close); } catch (e) { /* ignore */ } }
+		var focusTarget = opt.focusEl || (persistent ? closeBtn : ((opt.tone === 'danger' || opt.tone === 'warn') ? cancelBtn : okBtn));
 		requestAnimationFrame(function() {
-			if (token === self._modalSeq && !closed) { try { focusTarget.focus(); } catch (e) { /* ignore */ } }
+			if (token === self._modalSeq && !closed && focusTarget && focusTarget.focus) { try { focusTarget.focus(); } catch (e) { /* ignore */ } }
 		});
 	},
 
@@ -2308,7 +2350,8 @@ return view.extend({
 		if (ev.key === 'Escape' || ev.key === 'Esc') {
 			ev.preventDefault();
 			ev.stopPropagation();
-			this.closeModal();
+			/* 终端等 persistent 弹窗忽略 Esc：只能点击右上角关闭按钮 */
+			if (!this.state.modal.persistent) this.closeModal();
 			return;
 		}
 		if (ev.key !== 'Tab') return;
@@ -2335,6 +2378,386 @@ return view.extend({
 			E('div', { 'class': 'lbx-mhint' }, '点击确认后立即执行。')
 		];
 		this.openModal({ title: title, tone: tone, body: body, okText: okText, cancelText: cancelText || '取消', onOk: onOk });
+	},
+
+	/* ---------- 子系统 SSH 终端弹窗 ---------- */
+	openTerminal: function() {
+		var self = this;
+		var info = this.state && this.state.info;
+		if (!info || !info.installed || !info.running || !info.ip) {
+			this.toast('子系统未运行，无法打开终端', 'warn', 2500);
+			return;
+		}
+		if (!info.sshd) {
+			this.toast('SSH 服务尚未就绪，请稍后再试', 'warn', 2500);
+			return;
+		}
+		if (this._term) return;
+
+		var host = (info.os && info.os.id) ? String(info.os.id) : 'linuxbox';
+		var osName = (info.os && info.os.name) ? info.os.name : host;
+		var outEl = E('pre', { 'class': 'lbx-ssh-out', id: 'lbx-ssh-out', tabindex: '0', 'aria-label': '终端输出' }, '');
+		var input = E('input', {
+			'class': 'lbx-ssh-in', id: 'lbx-ssh-in', type: 'text',
+			autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false',
+			'aria-label': '输入终端命令，回车执行'
+		});
+		var promptEl = E('span', { 'class': 'lbx-ssh-prompt', id: 'lbx-ssh-prompt' }, '');
+		var statusDot = E('i', { 'aria-hidden': 'true' });
+		var statusTxt = E('span', { id: 'lbx-ssh-status-txt' }, '正在连接…');
+		var statusEl = E('span', { 'class': 'lbx-ssh-status', id: 'lbx-ssh-status' }, [ statusDot, statusTxt ]);
+		var reconnectBtn = E('button', { 'class': 'lbx-ssh-reconnect', id: 'lbx-ssh-reconnect', type: 'button' }, '重新连接');
+		reconnectBtn.hidden = true;
+
+		var screen = E('div', { 'class': 'lbx-ssh-screen', id: 'lbx-ssh-screen' }, [
+			E('div', { 'class': 'lbx-ssh-bar' }, [
+				E('span', { 'class': 'lbx-ssh-dots', 'aria-hidden': 'true' }, [ E('i'), E('i'), E('i') ]),
+				E('code', { 'class': 'lbx-ssh-target' }, 'root@' + info.ip),
+				statusEl,
+				reconnectBtn
+			]),
+			E('div', { 'class': 'lbx-ssh-body' }, [
+				outEl,
+				E('div', { 'class': 'lbx-ssh-inputline' }, [ promptEl, input ])
+			])
+		]);
+
+		var t = {
+			token: '', timer: null, stopped: false, alive: true, started: false,
+			busyCmd: false, path: '/root', host: host, osName: osName, ip: info.ip,
+			history: [], hIdx: 0, hDraft: '', rawPending: '', chars: 0, promptStr: '',
+			outEl: outEl, input: input, promptEl: promptEl,
+			statusEl: statusEl, statusTxt: statusTxt, reconnectBtn: reconnectBtn, screen: screen
+		};
+		this._term = t;
+		this._termUpdatePrompt(t);
+
+		this.openModal({
+			title: 'SSH 终端',
+			body: [ screen ],
+			persistent: true,
+			cardClass: 'lbx-modal-ssh-card',
+			closeLabel: '关闭终端',
+			focusEl: input,
+			onOpen: function() {
+				self._termBind(t);
+				self._termStart(t);
+			},
+			onClose: function() { self._termClose(t); }
+		});
+	},
+
+	_termBind: function(t) {
+		var self = this;
+		t.screen.addEventListener('click', function(ev) {
+			if (t.stopped) return;
+			var tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : '';
+			if (tag === 'button' || tag === 'input') return;
+			var sel = '';
+			try { sel = window.getSelection ? String(window.getSelection()) : ''; } catch (e) { sel = ''; }
+			if (sel) return;
+			try { t.input.focus({ preventScroll: true }); } catch (e) { t.input.focus(); }
+		});
+		t.reconnectBtn.addEventListener('click', function() {
+			if (t.stopped || t.alive) return;
+			self._termReconnect(t);
+		});
+		t.input.addEventListener('keydown', function(ev) {
+			if (t.stopped) return;
+			if (ev.key === 'Enter') {
+				ev.preventDefault();
+				self._termSubmit(t);
+				return;
+			}
+			if (ev.key === 'ArrowUp') {
+				ev.preventDefault();
+				if (!t.history.length) return;
+				if (t.hIdx === t.history.length) t.hDraft = t.input.value;
+				if (t.hIdx > 0) t.hIdx--;
+				t.input.value = t.history[t.hIdx] || '';
+				self._termCaretEnd(t.input);
+				return;
+			}
+			if (ev.key === 'ArrowDown') {
+				ev.preventDefault();
+				if (t.hIdx >= t.history.length) return;
+				t.hIdx++;
+				t.input.value = t.hIdx >= t.history.length ? t.hDraft : (t.history[t.hIdx] || '');
+				self._termCaretEnd(t.input);
+				return;
+			}
+			if (ev.ctrlKey && (ev.key === 'c' || ev.key === 'C')) {
+				ev.preventDefault();
+				self._termInterrupt(t);
+				return;
+			}
+			if (ev.ctrlKey && (ev.key === 'l' || ev.key === 'L')) {
+				ev.preventDefault();
+				t.outEl.textContent = '';
+				t.chars = 0;
+				return;
+			}
+		});
+	},
+
+	_termCaretEnd: function(input) {
+		try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) { /* ignore */ }
+	},
+
+	_termSetStatus: function(t, kind, txt) {
+		var cls = 'lbx-ssh-status' + (kind ? ' ' + kind : '');
+		if (t.statusEl.className !== cls) t.statusEl.className = cls;
+		setText(t.statusTxt, txt);
+	},
+
+	_termUpdatePrompt: function(t) {
+		var p = t.path || '/root';
+		if (p === '/root') p = '~';
+		else if (p.indexOf('/root/') === 0) p = '~' + p.slice(5);
+		t.promptStr = 'root@' + t.host + ':' + p + '# ';
+		setText(t.promptEl, t.promptStr);
+	},
+
+	_termWrite: function(t, txt) {
+		if (!txt || !t.outEl) return;
+		var out = t.outEl;
+		var stick = (out.scrollHeight - out.scrollTop - out.clientHeight) <= 28;
+		out.appendChild(document.createTextNode(txt));
+		t.chars += txt.length;
+		if (t.chars > 160000) {
+			var keep = out.textContent.slice(-80000);
+			out.textContent = keep;
+			t.chars = keep.length;
+			stick = true;
+		}
+		if (stick) out.scrollTop = out.scrollHeight;
+	},
+
+	_termStart: function(t) {
+		var self = this;
+		if (!t || t.stopped || this._term !== t) return;
+		t.started = true;
+		t.alive = true;
+		t.busyCmd = false;
+		t.token = '';
+		t.rawPending = '';
+		t.path = '/root';
+		t.outEl.textContent = '';
+		t.chars = 0;
+		t.reconnectBtn.hidden = true;
+		t.input.value = '';
+		t.input.placeholder = '';
+		t.input.readOnly = true;
+		this._termUpdatePrompt(t);
+		this._termSetStatus(t, 'warn', '正在连接…');
+		fs.exec('/usr/sbin/linuxbox', ['term-start']).then(function(res) {
+			if (self._term !== t || t.stopped) return;
+			var outTxt = (res && res.stdout ? res.stdout : '').trim();
+			var errTxt = (res && res.stderr ? res.stderr : '').trim();
+			if (!res || res.code !== 0 || !/^[0-9a-f]{8,64}$/.test(outTxt)) {
+				self._termFail(t, (errTxt || outTxt || '无法创建终端会话').split('\n').pop(), false);
+				return;
+			}
+			t.token = outTxt;
+			t.input.readOnly = false;
+			self._termSetStatus(t, 'ok', '已连接');
+			self._termWrite(t, '已连接到 root@' + t.ip + '（' + t.osName + '）\n' +
+				'SSH 终端已自动登录，可直接输入命令后回车执行。\n' +
+				'↑/↓ 历史命令 · Ctrl+C 中断命令 · Ctrl+L 清屏 · 仅右上角关闭按钮可关闭\n\n');
+			self._termUpdatePrompt(t);
+			try { t.input.focus({ preventScroll: true }); } catch (e) { t.input.focus(); }
+			self._termPoll(t);
+		}).catch(function(err) {
+			if (self._term !== t || t.stopped) return;
+			self._termFail(t, String(err && err.message ? err.message : err), false);
+		});
+	},
+
+	_termFail: function(t, msg, canReconnect) {
+		if (!t || t.stopped) return;
+		t.alive = false;
+		t.busyCmd = false;
+		t.token = '';
+		if (t.timer) { clearTimeout(t.timer); t.timer = null; }
+		t.input.readOnly = true;
+		t.input.placeholder = '会话未连接';
+		this._termSetStatus(t, 'err', '连接失败');
+		this._termWrite(t, '连接失败：' + (msg || '未知错误') + '\n');
+		t.reconnectBtn.hidden = !canReconnect;
+	},
+
+	_termDead: function(t, msg) {
+		if (!t || t.stopped || t.alive === false) return;
+		t.alive = false;
+		t.busyCmd = false;
+		t.token = '';
+		if (t.timer) { clearTimeout(t.timer); t.timer = null; }
+		t.input.readOnly = true;
+		t.input.value = '';
+		t.input.placeholder = '会话已结束';
+		this._termSetStatus(t, 'err', '已断开');
+		this._termWrite(t, '\n[终端会话已结束' + (msg ? '：' + msg : '') + ']\n');
+		t.reconnectBtn.hidden = false;
+	},
+
+	_termReconnect: function(t) {
+		if (!t || t.stopped) return;
+		if (t.timer) { clearTimeout(t.timer); t.timer = null; }
+		t.input.placeholder = '';
+		this._termStart(t);
+	},
+
+	_termPoll: function(t) {
+		var self = this;
+		var tick = function() {
+			if (self._term !== t || t.stopped || !t.token) return;
+			fs.exec('/usr/sbin/linuxbox', ['term-read', t.token]).then(function(res) {
+				if (self._term !== t || t.stopped) return;
+				if (!res || res.code !== 0) {
+					var errTxt = (res && (res.stderr || res.stdout)) ? String(res.stderr || res.stdout) : '';
+					if (errTxt.indexOf('会话') >= 0) {
+						self._termDead(t, errTxt.trim().split('\n').pop());
+					} else {
+						t.timer = setTimeout(tick, 700);
+					}
+					return;
+				}
+				var raw = res.stdout || '';
+				var alive = 1;
+				var body = '';
+				var nl = raw.indexOf('\n');
+				var meta = nl >= 0 ? raw.slice(0, nl) : raw;
+				var m = /^#LBXTERM \d+ ([01])$/.exec(meta);
+				if (m) {
+					alive = Number(m[1]);
+					body = nl >= 0 ? raw.slice(nl + 1) : '';
+				} else if (nl < 0 && raw.indexOf('#LBXTERM') === 0) {
+					body = '';
+				} else {
+					body = raw;
+				}
+				if (body) self._termConsume(t, body);
+				if (!alive) {
+					self._termDead(t, '');
+					return;
+				}
+				t.timer = setTimeout(tick, 250);
+			}).catch(function() {
+				if (self._term !== t || t.stopped) return;
+				t.timer = setTimeout(tick, 700);
+			});
+		};
+		if (t.timer) { clearTimeout(t.timer); t.timer = null; }
+		tick();
+	},
+
+	_termConsume: function(t, chunk) {
+		t.rawPending += chunk;
+		var guard = 0;
+		while (t.rawPending.length && guard++ < 20000) {
+			var idx = t.rawPending.indexOf('\x1e');
+			if (idx < 0) {
+				this._termWrite(t, termClean(t.rawPending));
+				t.rawPending = '';
+				break;
+			}
+			if (idx > 0) {
+				this._termWrite(t, termClean(t.rawPending.slice(0, idx)));
+				t.rawPending = t.rawPending.slice(idx);
+				continue;
+			}
+			var end = t.rawPending.indexOf('\x1e', 1);
+			if (end < 0) {
+				/* 完成标记可能被拆成两块到达：保留等待下一块 */
+				if (t.rawPending.indexOf('\x1eLBXDONE:') === 0 || '\x1eLBXDONE:'.indexOf(t.rawPending) === 0) break;
+				t.rawPending = t.rawPending.slice(1);
+				continue;
+			}
+			var marker = t.rawPending.slice(1, end);
+			if (marker.indexOf('LBXDONE:') === 0) {
+				var pwd = marker.slice(8);
+				if (pwd) { t.path = pwd; this._termUpdatePrompt(t); }
+				t.busyCmd = false;
+				t.input.readOnly = false;
+				this._termSetStatus(t, 'ok', '已连接');
+				t.rawPending = t.rawPending.slice(end + 1);
+				if (t.rawPending.charAt(0) === '\n') t.rawPending = t.rawPending.slice(1);
+				continue;
+			}
+			t.rawPending = t.rawPending.slice(1);
+		}
+	},
+
+	_termSubmit: function(t) {
+		var self = this;
+		if (!t || t.stopped) return;
+		if (!t.token || !t.alive) return;
+		if (t.busyCmd) return;
+		var cmd = t.input.value;
+		if (!cmd.trim()) {
+			this._termWrite(t, t.promptStr + '\n');
+			t.input.value = '';
+			return;
+		}
+		if (cmd.trim() === 'clear') {
+			t.outEl.textContent = '';
+			t.chars = 0;
+			t.input.value = '';
+			return;
+		}
+		t.input.value = '';
+		if (t.history[t.history.length - 1] !== cmd) t.history.push(cmd);
+		if (t.history.length > 100) t.history.shift();
+		t.hIdx = t.history.length;
+		t.hDraft = '';
+		this._termWrite(t, t.promptStr + cmd + '\n');
+		t.busyCmd = true;
+		t.input.readOnly = true;
+		this._termSetStatus(t, 'warn', '执行中…');
+		fs.exec('/usr/sbin/linuxbox', ['term-send', t.token, cmd]).then(function(res) {
+			if (self._term !== t || t.stopped) return;
+			if (!res || res.code !== 0) {
+				var msg = ((res && (res.stderr || res.stdout)) || '发送失败').trim().split('\n').pop();
+				self._termWrite(t, '发送失败：' + msg + '\n');
+				self._termFail(t, msg, true);
+			}
+		}).catch(function(err) {
+			if (self._term !== t || t.stopped) return;
+			self._termWrite(t, '发送失败：' + String(err && err.message ? err.message : err) + '\n');
+			self._termSetStatus(t, 'err', '连接中断');
+		});
+	},
+
+	_termInterrupt: function(t) {
+		if (!t || t.stopped) return;
+		if (!t.token || !t.alive) return;
+		if (t.busyCmd) {
+			try {
+				var p = fs.exec('/usr/sbin/linuxbox', ['term-kill', t.token]);
+				if (p && p.catch) p.catch(function() { /* ignore */ });
+			} catch (e) { /* ignore */ }
+			return;
+		}
+		if (t.input.value) {
+			t.input.value = '';
+			return;
+		}
+		this._termWrite(t, t.promptStr + '^C\n');
+	},
+
+	_termClose: function(t) {
+		if (!t || t.stopped) return;
+		t.stopped = true;
+		if (t.timer) { clearTimeout(t.timer); t.timer = null; }
+		if (this._term === t) this._term = null;
+		var token = t.token;
+		t.token = '';
+		if (token) {
+			try {
+				var p = fs.exec('/usr/sbin/linuxbox', ['term-stop', token]);
+				if (p && p.catch) p.catch(function() { /* ignore */ });
+			} catch (e) { /* ignore */ }
+		}
 	},
 
 	/* ---------- 样式 ---------- */
@@ -2689,6 +3112,42 @@ return view.extend({
 #lbx-root .lbx-mtext { font-size: 13.5px; line-height: 1.75; }
 #lbx-root .lbx-modal-foot { display: flex; justify-content: flex-end; gap: 9px; margin-top: 16px; }
 
+/* ---------- SSH 终端弹窗 ---------- */
+#lbx-root .lbx-modal-card.lbx-modal-ssh-card { width: min(880px, 100%); height: min(76vh, 620px); max-height: min(88vh, 760px); padding: 0; overflow: hidden; display: flex; flex-direction: column; background: #0d141c; color: #dbe7ef; border-color: rgba(255,255,255,.12); }
+#lbx-root .lbx-modal-ssh-card .lbx-modal-head { flex: 0 0 auto; margin: 0; padding: 11px 12px 11px 16px; background: #111b26; border-bottom: 1px solid rgba(255,255,255,.08); }
+#lbx-root .lbx-modal-ssh-card .lbx-modal-title { font-size: 14px; font-weight: 700; color: #e8f1f7; letter-spacing: .3px; }
+#lbx-root .lbx-modal-ssh-card .lbx-modal-x { background: rgba(255,255,255,.08); color: #a9bccd; }
+#lbx-root .lbx-modal-ssh-card .lbx-modal-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; }
+#lbx-root .lbx-ssh-screen { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+#lbx-root .lbx-ssh-bar { flex: 0 0 auto; display: flex; align-items: center; gap: 9px; padding: 8px 14px; background: #0f1822; border-bottom: 1px solid rgba(255,255,255,.07); font-size: 12px; color: #93a7b9; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; min-width: 0; }
+#lbx-root .lbx-ssh-dots { display: inline-flex; gap: 5px; flex: 0 0 auto; }
+#lbx-root .lbx-ssh-dots i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: #435366; }
+#lbx-root .lbx-ssh-dots i:nth-child(1) { background: #ff5f57; }
+#lbx-root .lbx-ssh-dots i:nth-child(2) { background: #febc2e; }
+#lbx-root .lbx-ssh-dots i:nth-child(3) { background: #28c840; }
+#lbx-root .lbx-ssh-target { font-family: inherit; color: #c9deee; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); padding: 2px 8px; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#lbx-root .lbx-ssh-status { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: #8fa5b8; white-space: nowrap; flex: 0 0 auto; }
+#lbx-root .lbx-ssh-status i { width: 8px; height: 8px; border-radius: 50%; background: #64748b; display: inline-block; flex: 0 0 auto; }
+#lbx-root .lbx-ssh-status.ok { color: #8ce6b0; }
+#lbx-root .lbx-ssh-status.ok i { background: #34d399; }
+#lbx-root .lbx-ssh-status.warn { color: #f5d98a; }
+#lbx-root .lbx-ssh-status.warn i { background: #f5cd64; }
+#lbx-root .lbx-ssh-status.err { color: #ff9aa0; }
+#lbx-root .lbx-ssh-status.err i { background: #ff7b82; }
+#lbx-root .lbx-ssh-reconnect { flex: 0 0 auto; min-height: 28px; padding: 3px 10px; border-radius: 8px; border: 1px solid rgba(60, 202, 224, .45); background: rgba(60, 202, 224, .12); color: #8fe6f5; font-size: 12px; font-weight: 700; }
+#lbx-root .lbx-ssh-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: #0a1017; }
+#lbx-root .lbx-ssh-out { flex: 1 1 auto; min-height: 0; margin: 0; padding: 12px 14px 8px; overflow-y: auto; overscroll-behavior: contain; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 13px; line-height: 1.6; color: #d5e3ee; white-space: pre-wrap; word-break: break-word; background: transparent; border: 0; }
+#lbx-root .lbx-ssh-out:focus-visible { outline: 2px solid rgba(60, 202, 224, .55); outline-offset: -2px; }
+#lbx-root .lbx-ssh-out::-webkit-scrollbar { width: 9px; }
+#lbx-root .lbx-ssh-out::-webkit-scrollbar-thumb { background: #2b3948; border-radius: 9px; }
+#lbx-root .lbx-ssh-inputline { flex: 0 0 auto; display: flex; align-items: center; padding: 7px 14px 11px; border-top: 1px solid rgba(255,255,255,.05); }
+#lbx-root .lbx-ssh-prompt { flex: 0 0 auto; color: #5fe3c0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 13px; line-height: 1.6; white-space: pre; }
+#lbx-root .lbx-ssh-in { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0 0 0 2px; border: 0; outline: 0; background: transparent; color: #f3f8fc; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 13px; line-height: 1.6; caret-color: #5fe3c0; }
+#lbx-root .lbx-modal-ssh-card input.lbx-ssh-in { height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 0 0 2px !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; outline: 0 !important; line-height: 1.6 !important; -webkit-appearance: none; appearance: none; }
+#lbx-root .lbx-modal-ssh-card input.lbx-ssh-in:focus, #lbx-root .lbx-modal-ssh-card input.lbx-ssh-in:focus-visible { border: 0 !important; box-shadow: none !important; outline: 0 !important; }
+#lbx-root .lbx-ssh-in::placeholder { color: #6f8396; }
+#lbx-root .lbx-ssh-in:read-only { color: #9fb2c4; }
+
 /* ---------- 悬停效果（仅支持悬停的设备启用，避免触摸粘滞） ---------- */
 @media (hover: hover) {
 	#lbx-root .lbx-badge-src:hover { background: rgba(24, 163, 186, .12); border-color: rgba(24, 163, 186, .55); }
@@ -2705,6 +3164,8 @@ return view.extend({
 	#lbx-root .lbx-btn-danger:hover:not(:disabled) { background: #c42b30; border-color: transparent; }
 	#lbx-root .lbx-btn-danger-ghost:hover:not(:disabled) { border-color: var(--lbx-danger); background: var(--lbx-danger-bg); color: var(--lbx-danger); }
 	#lbx-root .lbx-modal-x:hover { color: var(--lbx-ink); background: var(--lbx-border); }
+	#lbx-root .lbx-modal-ssh-card .lbx-modal-x:hover { color: #ffffff; background: rgba(255,255,255,.16); }
+	#lbx-root .lbx-ssh-reconnect:hover { background: rgba(60, 202, 224, .22); border-color: rgba(60, 202, 224, .7); }
 	#lbx-root .lbx-linkbtn:hover { border-color: rgba(24, 163, 186, .5); }
 	#lbx-root [data-tip]:hover::after { opacity: 1; transform: translateY(0); transition-delay: .35s; }
 }
@@ -2796,6 +3257,10 @@ html[data-darkmode="true"] #lbx-root .lbx-job-actions .lbx-btn-danger-ghost { ba
 	#lbx-root .lbx-install-btns .lbx-btn { flex: 1 1 auto; min-height: 46px; }
 	#lbx-root .lbx-modal-foot { flex-direction: column-reverse; }
 	#lbx-root .lbx-modal-foot .lbx-btn { width: 100%; min-height: 46px; }
+	#lbx-root .lbx-modal-card.lbx-modal-ssh-card { width: 100%; height: min(80vh, 640px); max-height: 86vh; border-radius: 16px; }
+	#lbx-root .lbx-ssh-bar { gap: 7px; padding: 8px 10px; }
+	#lbx-root .lbx-ssh-out, #lbx-root .lbx-ssh-prompt { font-size: 13px; }
+	#lbx-root .lbx-ssh-in { font-size: 16px; }
 	#lbx-root .lbx-btn { min-height: 44px; }
 }
 @media (pointer: coarse) {
