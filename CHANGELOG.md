@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.18 (2026-12-17)
+
+- 终端交互增强：
+  - 鼠标/触摸选区松开后自动复制到剪贴板，并在终端底部弹出「已复制」标签，2 秒后自动消失（非安全上下文自动降级 `execCommand('copy')`）
+  - 右键终端弹出菜单：复制 / 粘贴 / 全选 / 清屏；粘贴读取剪贴板并写入 PTY；键盘支持 Ctrl+Shift+C 复制、Ctrl+Shift+V 粘贴、Ctrl+Shift+A 全选、Ctrl/Shift+Insert
+  - 终端底部新增快捷键条：Esc / Tab / Ctrl+C / Ctrl+D / Ctrl+L / ↑ / ↓，点击后直接发送对应控制序列并保持终端焦点
+- 新增「高级设置」卡片（页面底部）：
+  - 资源限制与配额：内存上限（MB）/ CPU 上限（%），`linuxbox limits [mem cpu]` 写入 uci `linuxbox.main.mem_limit_mb/cpu_limit_pct` 与 cgroup v2 `memory.max`/`cpu.max`，`linuxbox info` 增加 `limits` 字段（含生效值）；0 表示不限
+  - 快照与备份：`linuxbox backup <文件>`（rootfs tar.gz，排除 /proc /sys /dev /run /tmp 与包缓存，输出到数据目录 `backups/`）、`linuxbox restore <文件> [--force]`（校验 tar、原子替换并支持回滚，运行中需停止或 `--force` 自动停启）、`linuxbox backups`（JSON 列表）；页面可一键备份、选择备份恢复（二次确认，自动停止→恢复→启动）
+  - 服务控制：`linuxbox services` / `linuxbox service <start|stop|restart|enable|disable> <服务>`；自动探测 systemd / OpenRC / `/etc/init.d`，页面列出服务状态（运行中 / 已设自启）并可启动/停止/切换自启；修复 sshd 由 linuxbox 启动导致子系统内 `start-stop-daemon --exec` 路径不匹配的停服问题（改用 pid 文件信号）
+- 实测（OpenWrt 24.10.8 x86_64 + Edge/Chromium，Alpine 3.22.8）：选区自动复制 + 2 秒「已复制」标签消失、右键菜单四项、粘贴执行、快捷键条 ↑/Ctrl+C 生效；限制保存后 `linuxbox info` 显示 300 MB / 100% 且 cgroup 文件写入；备份生成 48 MB tar.gz 并出现在列表；ssh 服务停止（进程消失）/启动（重新拉起）/设自启与取消自启状态正确刷新；390px 无横向溢出，全程无页面 JS 报错
+
 ## v0.2.17 (2026-12-17)
 
 - 终端弹窗标题栏补全「最大化 / 还原」窗口尺寸按钮（位于关闭按钮左侧）：

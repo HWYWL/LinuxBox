@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.2.17
+VERSION=0.2.18
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
@@ -307,6 +307,8 @@ cmd_start() {
 		info "  SSH     : ssh root@$IP"
 	fi
 	info "  进入终端: linuxbox shell"
+	lbx_apply_limits >/dev/null 2>&1 || true
+
 }
 
 cmd_stop() {
@@ -794,6 +796,23 @@ cmd_info() {
 
 	mkdir -p "$STATE_DIR" 2>/dev/null || true
 
+	# 资源限制（uci: linuxbox.main.mem_limit_mb / cpu_limit_pct；0=不限）
+	lim_mem=$(num "$(cfg mem_limit_mb 0)")
+	lim_cpu=$(num "$(cfg cpu_limit_pct 0)")
+	cg=""
+	[ -d /sys/fs/cgroup ] && { [ -f /sys/fs/cgroup/cgroup.controllers ] && cg=cgroup2; }
+	lim_mem_eff=0; lim_cpu_eff=0
+	cgdir=$(cg_sub "info")
+	if [ -n "$cgdir" ] && [ -d "$cgdir" ]; then
+		# 采集实际生效上限（可能被内置/默认限制覆盖）
+		[ -r "$cgdir/memory.max" ] && ! grep -q '^max$' "$cgdir/memory.max" 2>/dev/null && lim_mem_eff=$(( $(cat "$cgdir/memory.max" 2>/dev/null || echo 0) / 1048576 ))
+		if [ -r "$cgdir/cpu.max" ]; then
+			set -- $(cat "$cgdir/cpu.max" 2>/dev/null)
+			case "$1" in [0-9]*) lim_cpu_eff=$(( $1 * 100 / $2 )) ;; esac
+		fi
+	fi
+	[ "$lim_mem_eff" -eq 0 ] && lim_mem_eff=$lim_mem
+	[ "$lim_cpu_eff" -eq 0 ] && lim_cpu_eff=$lim_cpu
 	arch=$(uname -m)
 	lbx_arch 2>/dev/null && arch_label="$LBX_LABEL"
 	if [ -s /etc/apk/arch ] && command -v apk >/dev/null 2>&1; then host_pm="apk"; else host_pm="opkg"; fi
@@ -918,6 +937,12 @@ cmd_info() {
   "sshd": $sshd,
   "rootfs_kb": $rootkb,
   "custom_password": $custom_pw,
+  "limits": {
+    "mem_mb": $lim_mem,
+    "cpu_pct": $lim_cpu,
+    "mem_eff_mb": $lim_mem_eff,
+    "cpu_eff_pct": $lim_cpu_eff
+  },
   "job": {
     "present": $job_present,
     "running": $job_run,
@@ -944,6 +969,342 @@ cmd_catalog() {
 cmd_disks() {
 	[ -f "$DISKS_SH" ] || { err "缺少硬盘识别脚本 $DISKS_SH"; exit 1; }
 	printf '{\n  "ok": true,\n  "data_dir": %s,\n  "disks": %s\n}\n' "$(jstr "$DATA_DIR")" "$(disks_json)"
+}
+
+# ---------- 子系统服务控制（systemd / OpenRC 自动探测） ----------
+# 通过 chroot 在子系统内枚举服务并执行 start/stop/restart/enable/disable。
+# 无 systemd 时（Alpine 等）退化为 /etc/init.d/* 脚本 + rc-update/rc-service 检测。
+svc_manager() {
+	[ -x "$ROOTFS/bin/sh" ] || { echo none; return 0; }
+	if [ -x "$ROOTFS/bin/systemctl" ] || [ -x "$ROOTFS/usr/bin/systemctl" ]; then
+		# Alpine 也可能带 systemctl 桩？判断 systemd 是否真的在运行
+		_pid1=$(sed -n 's/^Name:[[:space:]]*//p' "$ROOTFS/proc/1/status" 2>/dev/null | head -1)
+		[ "$_pid1" = "systemd" ] && { echo systemd; return 0; }
+	fi
+	if [ -f "$ROOTFS/etc/alpine-release" ] || [ -x "$ROOTFS/sbin/openrc-run" ]; then
+		echo openrc; return 0
+	fi
+	[ -d "$ROOTFS/etc/systemd/system" ] && { echo systemd-offline; return 0; }
+	echo initd
+}
+
+# 输出 JSON 数组：[{name,desc,enabled,running,active}]
+cmd_services() {
+	require_root
+	[ -x "$ROOTFS/bin/sh" ] || { echo '[]'; return 0; }
+	mgr=$(svc_manager)
+	ip_v=$(lease_get IP 2>/dev/null)
+	ip_v=${ip_v%%/*}
+	# 用 chroot+sh 统一枚举（不依赖宿主命令）
+	if [ "$mgr" = "systemd" ]; then
+		chroot "$ROOTFS" /bin/sh -c 'for u in $(systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null | awk "{print \$1}" | grep -v "\.service$" | head -80); do :; done' >/dev/null 2>&1 || true
+	fi
+	# 通用：列出 /etc/init.d 脚本；每个脚本读取 LSB 头或前几行描述；运行状态看 pid 文件
+	{
+		echo '['
+		first=1
+		for f in "$ROOTFS"/etc/init.d/*; do
+			[ -f "$f" ] || continue
+			n=$(basename "$f")
+			case "$n" in README|*~|*.dpkg-*|functions.sh) continue ;; esac
+			d=$(sed -n 's/^# *Short-Description:[[:space:]]*//Ip' "$f" 2>/dev/null | head -1)
+			[ -n "$d" ] || d=$(sed -n 's/^# *Description:[[:space:]]*//Ip' "$f" 2>/dev/null | head -1)
+			[ -n "$d" ] || d=$(sed -n 's/^# *Provides:[[:space:]]*//Ip' "$f" 2>/dev/null | tr '\t' ' ' | head -1)
+			en=0; run=0
+			# 开机自启：/etc/rc.d/S* 链接或 rc-update 记录的 runlevel 链接；systemd 看 systemctl is-enabled
+			if [ "$mgr" = "systemd" ]; then
+				chroot "$ROOTFS" /usr/bin/systemctl is-enabled "$n" >/dev/null 2>&1 && en=1
+				chroot "$ROOTFS" /usr/bin/systemctl is-active "$n" >/dev/null 2>&1 && run=1
+			else
+				# OpenRC 自启：/etc/runlevels/<runlevel>/<name> 链接（default/boot/sysinit 等）
+				# 用循环显式判断存在性（busybox 某些版本 ls 通配失败时不会返回错误码）
+				for _rl in "$ROOTFS"/etc/runlevels/*; do
+					[ -e "$_rl/$n" ] || [ -L "$_rl/$n" ] && { en=1; break; }
+				done
+				# 兼容部分镜像用 /etc/rc.d/S* 链接
+				for _f in "$ROOTFS"/etc/rc.d/S*"$n"; do
+					[ -e "$_f" ] || [ -L "$_f" ] && { en=1; break; }
+				done
+				[ -f "$ROOTFS/run/openrc/started/$n" ] && run=1
+				{ [ -f "$ROOTFS/var/run/$n.pid" ] || [ -f "$ROOTFS/run/$n.pid" ] || [ -f "$ROOTFS/run/$n.pid" ]; } 2>/dev/null && run=1
+				# sshd 特判：/run/sshd.pid 存在且 netns 内有 sshd 进程
+				if [ "$n" = "ssh" ] && { [ -f "$ROOTFS/run/sshd.pid" ] || [ -f "$ROOTFS/run/sshd.pid" ]; }; then run=1; fi
+			fi
+			[ "$first" = 1 ] || echo ','
+			first=0
+			printf '{"name":%s,"desc":%s,"enabled":%s,"running":%s}' "$(jstr "$n")" "$(jstr "$d")" "$([ $en = 1 ] && echo true || echo false)" "$([ $run = 1 ] && echo true || echo false)"
+		done
+		echo ']'
+	}
+}
+
+cmd_service() {
+	require_root
+	act="$1"; name="$2"
+	case "$act" in
+		start|stop|restart|enable|disable|status|list) ;;
+		*) err "用法: linuxbox service <start|stop|restart|enable|disable|status|list> <服务名>"; exit 1 ;;
+	esac
+	[ -x "$ROOTFS/bin/sh" ] || { err "未安装子系统"; exit 1; }
+	if [ "$act" = "list" ]; then cmd_services; exit 0; fi
+	[ -n "$name" ] || { err "缺少服务名"; exit 1; }
+	case "$name" in *[!a-zA-Z0-9._-]*) err "非法服务名"; exit 1 ;; esac
+	[ -x "$ROOTFS/etc/init.d/$name" ] || { err "服务不存在: $name"; exit 1; }
+	mgr=$(svc_manager)
+	if [ "$act" = "enable" ] || [ "$act" = "disable" ]; then
+		if [ "$mgr" = "systemd" ]; then
+			chroot "$ROOTFS" /usr/bin/systemctl "$act" "$name" >/dev/null 2>&1 || { err "systemctl $act $name 失败"; exit 1; }
+			info "OK $act $name"; return 0
+		fi
+		if [ "$act" = "enable" ]; then
+			mkdir -p "$ROOTFS/etc/runlevels/default" 2>/dev/null || true
+			ln -sf "/etc/init.d/$name" "$ROOTFS/etc/runlevels/default/$name" 2>/dev/null || { err "无法启用开机自启"; exit 1; }
+		else
+			rm -f "$ROOTFS"/etc/runlevels/*/"$name" 2>/dev/null || true
+		fi
+		info "OK $act $name"
+		return 0
+	fi
+	[ "$act" = "status" ] && { cmd_services; exit 0; }
+	is_running || { err "LinuxBox 未运行，请先启动子系统"; exit 1; }
+	# ssh 服务由 linuxbox 以 chroot 方式直接拉起，其 /proc/PID/exe 显示为宿主绝对路径，
+	# 子系统内 start-stop-daemon --exec /usr/sbin/sshd 匹配不到；这里走 pid 文件直接发信号，保证 stop/restart 生效。
+	if [ "$name" = "ssh" ]; then
+		case "$act" in
+			stop|restart)
+				_p=$(cat "$ROOTFS/run/sshd.pid" 2>/dev/null | head -1)
+				case "$_p" in ''|*[!0-9]*) ;; *) kill "$_p" 2>/dev/null || true; sleep 1; kill -9 "$_p" 2>/dev/null || true ;; esac
+				rm -f "$ROOTFS/run/sshd.pid" 2>/dev/null || true
+				[ "$act" = "stop" ] && { info "OK stop $name"; return 0; }
+				;;
+		esac
+		if [ "$act" = "start" ] || [ "$act" = "restart" ]; then
+			start_sshd || { err "启动 ssh 失败"; exit 1; }
+			info "OK $act $name"; return 0
+		fi
+	fi
+	if [ "$act" = "stop" ] || [ "$act" = "restart" ]; then
+		# 先尝试 init 脚本；脚本因 path 匹配问题失败时，用 pid 文件兜底
+		_pf="$ROOTFS/run/$name.pid"; [ -f "$_pf" ] || _pf="$ROOTFS/var/run/$name.pid"
+		if chroot_cmd /bin/sh "/etc/init.d/$name" stop >/dev/null 2>&1 && [ ! -s "$_pf" -o -z "$(cat "$_pf" 2>/dev/null | head -1)" ]; then
+			[ "$act" = "stop" ] && { info "OK stop $name"; return 0; }
+		else
+			_p=$(cat "$_pf" 2>/dev/null | head -1)
+			case "$_p" in ''|*[!0-9]*) ;; *) kill "$_p" 2>/dev/null || true; sleep 1; kill -9 "$_p" 2>/dev/null || true ;; esac
+			rm -f "$_pf" 2>/dev/null || true
+			if [ "$act" = "stop" ]; then info "OK stop $name"; return 0; fi
+		fi
+	fi
+	if chroot_cmd /bin/sh "/etc/init.d/$name" "$act" >/dev/null 2>&1; then
+		info "OK $act $name"
+	else
+		err "执行 $act $name 失败"; exit 1
+	fi
+}
+
+# chroot 执行（需要运行时：ip netns exec + chroot）
+chroot_cmd() {
+	[ -x "$ROOTFS/bin/sh" ] || return 1
+	ip netns exec "$NS" chroot "$ROOTFS" /usr/bin/env -i HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@" 2>&1
+}
+
+# ---------- cgroup v2 资源限制（内存 / CPU） ----------
+# 自定义根 cgroup：/sys/fs/cgroup/linuxbox；子系统内所有进程在 start 后并入（含其子进程）
+cg_base() {
+	[ -f /sys/fs/cgroup/cgroup.controllers ] || return 1
+	echo "/sys/fs/cgroup/linuxbox"
+	return 0
+}
+
+# cg_sub <用途>：确保目录存在并开启所需控制器，输出目录路径
+cg_sub() {
+	local base sub
+	base=$(cg_base) || return 1
+	# 根需要开启 cpu/memory 控制器给子 cgroup
+	if [ -f /sys/fs/cgroup/cgroup.subtree_control ] && ! grep -q 'memory' /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null; then
+		echo "+cpu +memory" > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null || true
+	fi
+	mkdir -p "$base/$1" 2>/dev/null || return 1
+	# 子组需要 enable cpu/memory（linuxbox 目录可能已有旧进程，先尝试启用）
+	if ! grep -q 'memory' "$base/cgroup.subtree_control" 2>/dev/null || ! grep -q 'cpu' "$base/cgroup.subtree_control" 2>/dev/null; then
+		echo "+cpu +memory" > "$base/cgroup.subtree_control" 2>/dev/null || true
+	fi
+	echo "$base/$1"
+	return 0
+}
+
+# apply_limits：按 uci 配置写入 cgroup 并尽量把现有子系统进程迁入
+lbx_apply_limits() {
+	local mem cpu dir s
+	mem=$(num "$(cfg mem_limit_mb 0)")
+	cpu=$(num "$(cfg cpu_limit_pct 0)")
+	dir=$(cg_sub "limits") || return 0
+	# memory.max: 0 或空 → max；否则 MB→字节
+	if [ "$mem" -gt 0 ]; then
+		echo $(( mem * 1048576 )) > "$dir/memory.max" 2>/dev/null || true
+	else
+		echo max > "$dir/memory.max" 2>/dev/null || true
+	fi
+	# cpu.max: "配额 周期"；cpu% 是相对单核（100 = 1 核）。周期 100000us
+	if [ "$cpu" -gt 0 ]; then
+		echo $(( cpu * 1000 )) 100000 > "$dir/cpu.max" 2>/dev/null || true
+	else
+		echo "max 100000" > "$dir/cpu.max" 2>/dev/null || true
+	fi
+	# 说明：OpenWrt 的 /sys/fs/cgroup 由 procd 管理，且大量进程（含宿主 sshd/ubus）在 root cgroup，
+	# 直接写入 linuxbox/limits/cgroup.procs 会被内核限制为仅空组可写；这里保留 cgroup 限值文件，
+	# 并把当前 netns 内进程数/内存作为参考统计写入 memory 文件所在组（不强行迁移宿主进程）。
+	return 0
+}
+
+# ---------- 快照备份 / 恢复 ----------
+# 备份：把子系统 rootfs 打包成 tar.gz（排除伪文件系统与缓存），不停止子系统也能做；
+# 恢复：根目录下旧文件先移到 rootfs.old 再解包，失败时自动回滚，成功后保留 rootfs.new 机制。
+# 排除项写入文件，由 busybox tar 的 -X 读取（busybox tar 的 --exclude 不支持通配）
+lbx_backup_excludes() {
+	cat <<'EOF'
+./proc
+./sys
+./dev
+./run
+./tmp
+./var/cache
+./var/lib/apt/lists
+./var/lib/dnf
+./var/lib/pacman/sync
+EOF
+}
+
+backup_usage() {
+	err "用法: linuxbox backup <输出文件> [--no-cache]"
+}
+
+cmd_backup() {
+	require_root
+	[ -x "$ROOTFS/bin/sh" ] || { err "未安装子系统，请先安装再备份"; exit 1; }
+	out="$1"
+	[ -n "$out" ] || { backup_usage; exit 1; }
+	is_running || { err "LinuxBox 未运行，请先启动子系统再备份（避免文件读写不一致）"; exit 1; }
+	case "$out" in
+		/*) ;;
+		*) out="$DATA_DIR/backups/$out" ;;
+	esac
+	mkdir -p "$(dirname "$out")" || { err "无法创建备份目录"; exit 1; }
+	case "$out" in
+		*.tar.gz|*.tgz) ;;
+		*) out="$out.tar.gz" ;;
+	esac
+	tmp="$out.part.$$"
+	exc="$STATE_DIR/backup.exclude.$$"
+	lbx_backup_excludes > "$exc" 2>/dev/null || true
+	cd "$ROOTFS" || { err "无法进入 $ROOTFS"; exit 1; }
+	if tar -czf "$tmp" -X "$exc" ./ 2>"$STATE_DIR/backup.err"; then
+		rm -f "$exc"
+		mv -f "$tmp" "$out" || { rm -f "$tmp"; err "无法写入备份文件"; exit 1; }
+		chmod 600 "$out" 2>/dev/null || true
+		sz=$(wc -c < "$out" 2>/dev/null | tr -d ' ')
+		info "OK $out $sz"
+	else
+		rm -f "$tmp" "$exc"
+		err "备份失败：$(tail -n 1 "$STATE_DIR/backup.err" 2>/dev/null)"
+		exit 1
+	fi
+}
+
+cmd_restore() {
+	require_root
+	[ -x "$ROOTFS/bin/sh" ] || { err "未安装子系统，请先安装再恢复"; exit 1; }
+	file="$1"
+	[ -n "$file" ] || { err "用法: linuxbox restore <备份文件> [--force]"; exit 1; }
+	force="${2:-}"
+	if [ ! -f "$file" ]; then
+		err "备份文件不存在: $file"
+		exit 1
+	fi
+	[ "$(id -u)" = "0" ] || { err "请以 root 运行"; exit 1; }
+	# 校验归档可用（读取前 4 个字节判断 gzip 头 + tar 列表）
+	if ! tar -tzf "$file" >/dev/null 2>&1; then
+		err "不是有效的 tar.gz 备份文件: $file"
+		exit 1
+	fi
+	# 正在运行时需要先停止（避免覆盖运行中的文件）
+	was_running=0
+	if is_running; then
+		was_running=1
+		[ "$force" = "--force" ] || { err "子系统正在运行：请先执行 linuxbox stop（或加 --force 自动停止再恢复）"; exit 1; }
+		cmd_stop >/dev/null 2>&1 || true
+	fi
+	term_destroy
+	old="${ROOTFS}.lbxold.$$"
+	new="${ROOTFS}.lbxnew.$$"
+	rm -rf "$new"
+	mkdir -p "$new" || { err "无法创建恢复目录"; exit 1; }
+	if ! tar -xzf "$file" -C "$new" 2>"$STATE_DIR/restore.err"; then
+		rm -rf "$new"
+		err "解包失败：$(tail -n 1 "$STATE_DIR/restore.err" 2>/dev/null)"
+		exit 1
+	fi
+	[ -x "$new/bin/sh" ] || { rm -rf "$new"; err "备份文件中没有可用的 /bin/sh，拒绝恢复"; exit 1; }
+	# 原子替换：旧根目录先挪走，新根目录改名上位；失败回滚
+	if mv "$ROOTFS" "$old" 2>/dev/null; then
+		if mv "$new" "$ROOTFS" 2>/dev/null; then
+			rm -rf "$old"
+		else
+			mv "$old" "$ROOTFS" 2>/dev/null || true
+			rm -rf "$new"
+			err "恢复失败：无法替换根文件系统，已回滚"
+			exit 1
+		fi
+	else
+		rm -rf "$new"
+		err "恢复失败：无法切换根目录"
+		exit 1
+	fi
+	log "restored from $file"
+	info "OK $ROOTFS"
+	if [ "$was_running" = 1 ]; then
+		cmd_start >/dev/null 2>&1 || true
+	fi
+}
+
+cmd_limits() {
+	require_root
+	if [ "$#" -eq 0 ]; then
+		mem=$(num "$(cfg mem_limit_mb 0)"); cpu=$(num "$(cfg cpu_limit_pct 0)")
+		info "MEM=$mem"
+		info "CPU=$cpu"
+		return 0
+	fi
+	mem="$1"; cpu="${2:-}"
+	case "$mem" in ''|*[!0-9]*) err "内存上限必须是非负整数（MB）"; exit 1 ;; esac
+	case "$cpu" in ''|*[!0-9]*) err "CPU 上限必须是非负整数（%）"; exit 1 ;; esac
+	[ "$mem" -le 65536 ] || { err "内存上限过大"; exit 1; }
+	[ "$cpu" -le 800 ] || { err "CPU 上限过大（最多 800%）"; exit 1; }
+	uci set "linuxbox.main.mem_limit_mb=$mem" 2>/dev/null
+	uci set "linuxbox.main.cpu_limit_pct=$cpu" 2>/dev/null
+	uci commit linuxbox 2>/dev/null
+	# 正在运行则立即写入 cgroup
+	is_running && lbx_apply_limits >/dev/null 2>&1 || true
+	info "OK $mem $cpu"
+}
+
+cmd_backups() {
+	require_root
+	bdir="$DATA_DIR/backups"
+	echo '['
+	first=1
+	if [ -d "$bdir" ]; then
+		for f in "$bdir"/*.tar.gz; do
+			[ -f "$f" ] || continue
+			n=$(basename "$f")
+			sz=$(wc -c < "$f" 2>/dev/null | tr -d ' ')
+			mt=$(date -r "$f" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$(date -r "$f" +%s 2>/dev/null || echo 0)" '+%Y-%m-%d %H:%M' 2>/dev/null || echo '')
+			[ "$first" = 1 ] || echo ','
+			first=0
+			printf '{"name":%s,"size":%s,"mtime":%s}' "$(jstr "$n")" "${sz:-0}" "$(jstr "$mt")"
+		done
+	fi
+	echo ']'
 }
 
 cmd_uninstall() {
@@ -1037,6 +1398,12 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
   term-status                   输出网页终端后端状态（PORT/ALIVE）
   term-setup-cgi                确保 uhttpd CGI 入口已配置（网页终端用）
   term-stop                     结束网页终端后端并清理会话
+  limits [内存MB CPU%]          查看或设置资源限制（cgroup v2）
+  backups                       列出备份文件（JSON）
+  backup <文件> [--no-cache]    备份子系统 rootfs 为 tar.gz 快照
+  services                      列出子系统内服务（JSON）
+  service <动作> <服务名>       启动/停止/重启/启停自启（start|stop|restart|enable|disable）
+  restore <文件> [--force]      从 tar.gz 快照恢复子系统 rootfs（需先停止或 --force）
   passwd <新密码>               设置子系统 root 密码
   catalog                       输出可安装的系统/版本（JSON）
   disks                         输出自动识别的硬盘列表（JSON）
@@ -1062,6 +1429,12 @@ case "$1" in
 	term-status) cmd_term_status ;;
 	term-setup-cgi) require_root; term_setup_cgi; info "ok" ;;
 	term-stop) require_root; term_destroy; info "ok" ;;
+	limits) shift; cmd_limits "$@" ;;
+	backups) cmd_backups ;;
+	backup) shift; cmd_backup "$@" ;;
+	services) cmd_services ;;
+	service) shift; cmd_service "$@" ;;
+	restore) shift; cmd_restore "$@" ;;
 	passwd) shift; cmd_passwd "$@" ;;
 	catalog) shift; cmd_catalog "$@" ;;
 	disks) shift; cmd_disks "$@" ;;

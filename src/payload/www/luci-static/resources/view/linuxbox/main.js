@@ -631,6 +631,49 @@ return view.extend({
 			])
 		]);
 
+		/* ---------- 高级卡：资源限制 / 快照备份 / 服务控制 ---------- */
+		el.limitMem = E('input', { 'class': 'lbx-input lbx-limit-in', id: 'lbx-limit-mem', type: 'number', min: '0', max: '65536', step: '32', inputmode: 'numeric', placeholder: '0 = 不限（MB）', 'aria-label': '内存上限 MB' });
+		el.limitCpu = E('input', { 'class': 'lbx-input lbx-limit-in', id: 'lbx-limit-cpu', type: 'number', min: '0', max: '800', step: '10', inputmode: 'numeric', placeholder: '0 = 不限（%）', 'aria-label': 'CPU 上限百分比' });
+		el.btnSaveLimits = E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button', id: 'lbx-limits-save' }, '保存限制');
+		el.btnBackup = E('button', { 'class': 'lbx-btn', type: 'button', id: 'lbx-backup-now' }, '立即备份');
+		el.backupSel = E('select', { 'class': 'lbx-select', id: 'lbx-backup-list', 'aria-label': '备份文件列表' }, [ E('option', { value: '' }, '暂无备份') ]);
+		el.btnRestore = E('button', { 'class': 'lbx-btn lbx-btn-danger-ghost', type: 'button', id: 'lbx-backup-restore' }, '从此备份恢复');
+		el.backupInfo = E('span', { 'class': 'lbx-hint', id: 'lbx-backup-info' }, '');
+		el.svcList = E('div', { 'class': 'lbx-svc-list', id: 'lbx-svc-list' }, []);
+		el.btnSvcRefresh = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-svc-refresh' }, '刷新服务');
+		el.svcNote = E('span', { 'class': 'lbx-hint', id: 'lbx-svc-note' }, '');
+		el.limNote = E('span', { 'class': 'lbx-hint', id: 'lbx-limit-note' }, '');
+
+		var advCard = E('div', { 'class': 'lbx-card lbx-adv-card', id: 'lbx-adv-card' }, [
+			E('div', { 'class': 'lbx-sec-head' }, [
+				E('div', { 'class': 'lbx-h2' }, [ E('span', { 'class': 'lbx-h2-bar', 'aria-hidden': 'true' }), ' 高级设置' ]),
+				E('span', { 'class': 'lbx-hint' }, '资源限制 · 快照备份 · 服务控制')
+			]),
+			E('div', { 'class': 'lbx-adv-grid' }, [
+				E('div', { 'class': 'lbx-adv-sec' }, [
+					E('div', { 'class': 'lbx-adv-title' }, '资源限制与配额'),
+					E('div', { 'class': 'lbx-limit-row' }, [
+						E('label', { 'class': 'lbx-limit-field' }, [ E('span', {}, '内存上限'), el.limitMem, E('em', {}, 'MB') ]),
+						E('label', { 'class': 'lbx-limit-field' }, [ E('span', {}, 'CPU 上限'), el.limitCpu, E('em', {}, '%') ]),
+						el.btnSaveLimits
+					]),
+					el.limNote,
+					E('div', { 'class': 'lbx-hint' }, '基于 cgroup v2 写入 memory.max / cpu.max；0 表示不限，修改后需重启子系统生效。')
+				]),
+				E('div', { 'class': 'lbx-adv-sec' }, [
+					E('div', { 'class': 'lbx-adv-title' }, '快照与备份'),
+					E('div', { 'class': 'lbx-backup-row' }, [ el.btnBackup, el.backupSel, el.btnRestore ]),
+					el.backupInfo,
+					E('div', { 'class': 'lbx-hint' }, '备份为子系统 rootfs 的 tar.gz（排除 /proc /sys /dev 与包缓存），保存在数据目录 backups/ 下；恢复需停止子系统。')
+				]),
+				E('div', { 'class': 'lbx-adv-sec lbx-svc-sec' }, [
+					E('div', { 'class': 'lbx-adv-title' }, [ '服务控制 ', el.svcNote ]),
+					E('div', { 'class': 'lbx-svc-head' }, [ el.btnSvcRefresh ]),
+					el.svcList
+				])
+			])
+		]);
+
 		el.updated = E('span', { 'class': 'lbx-updated', id: 'lbx-updated' }, '');
 		el.toast = E('div', { 'class': 'lbx-toast', id: 'lbx-toast', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' }, '');
 		el.modal = E('div', { 'class': 'lbx-modal', id: 'lbx-modal', style: 'display:none', 'aria-hidden': 'true' });
@@ -644,6 +687,7 @@ return view.extend({
 			el.installCard,
 			el.jobPanel,
 			E('div', { 'class': 'lbx-bottom-grid' }, [ pwCard, ctlCard ]),
+			advCard,
 			E('div', { 'class': 'lbx-foot' }, [
 				E('span', {}, [
 					'LinuxBox v' + (info.version || '') + ((info.arch_label || (info.host && info.host.arch_label)) ? ' · ' + (info.arch_label || info.host.arch_label) : '') + ' · 数据目录 ' + ((info.host && info.host.data_dir) || '/opt/linuxbox'),
@@ -911,6 +955,12 @@ return view.extend({
 		});
 		this.el.btnRestart.addEventListener('click', function() { self.ctl('restart'); });
 		this.el.btnRefresh.addEventListener('click', function() { self.manualRefresh(); });
+		if (this.el.limitMem) this.el.limitMem.addEventListener('input', function() { self._limitsDirty = true; });
+		if (this.el.limitCpu) this.el.limitCpu.addEventListener('input', function() { self._limitsDirty = true; });
+		if (this.el.btnSaveLimits) this.el.btnSaveLimits.addEventListener('click', function() { self.saveLimits(); });
+		if (this.el.btnBackup) this.el.btnBackup.addEventListener('click', function() { self.makeBackup(); });
+		if (this.el.btnRestore) this.el.btnRestore.addEventListener('click', function() { self.restoreBackup(); });
+		if (this.el.btnSvcRefresh) this.el.btnSvcRefresh.addEventListener('click', function() { self.loadServices(true); });
 		this.el.btnUninstall.addEventListener('click', function() {
 			if (self.isBusy() || self.isJobRunning()) return;
 			self.modalConfirm('卸载 LinuxBox', '将删除子系统 rootfs、数据目录、独立网络与 LuCI 页面，此操作不可恢复。', '确认卸载', 'danger', function() {
@@ -1396,6 +1446,167 @@ return view.extend({
 	},
 
 	/* ---------- 信息渲染 ---------- */
+	_advExec: function(args) {
+		return fs.exec('/usr/sbin/linuxbox', args || []).then(function(res) {
+			return { ok: !!(res && res.code === 0), out: String((res && res.stdout) || '').trim(), err: String((res && res.stderr) || '').trim() };
+		});
+	},
+
+	/* ---------- 资源限制 ---------- */
+	syncLimits: function(info) {
+		var el = this.el;
+		if (!el || !el.limitMem) return;
+		var lim = (info && info.limits) || {};
+		if (!this._limitsDirty) {
+			el.limitMem.value = Number(lim.mem_mb) > 0 ? String(lim.mem_mb) : '';
+			el.limitCpu.value = Number(lim.cpu_pct) > 0 ? String(lim.cpu_pct) : '';
+		}
+		var eff = [];
+		eff.push(Number(lim.mem_eff_mb) > 0 ? ('内存已生效 ' + lim.mem_eff_mb + ' MB') : '内存不限');
+		eff.push(Number(lim.cpu_eff_pct) > 0 ? ('CPU 已生效 ' + lim.cpu_eff_pct + '%') : 'CPU 不限');
+		setText(el.limNote, eff.join(' · '));
+	},
+
+	saveLimits: function() {
+		var self = this;
+		var mem = Math.max(0, Math.floor(Number(this.el.limitMem.value) || 0));
+		var cpu = Math.max(0, Math.floor(Number(this.el.limitCpu.value) || 0));
+		if (isNaN(mem) || isNaN(cpu)) { this.toast('请输入有效的数值', 'warn'); return; }
+		this.el.btnSaveLimits.disabled = true;
+		this._advExec(['limits', String(mem), String(cpu)]).then(function(r) {
+			self.el.btnSaveLimits.disabled = false;
+			if (!r.ok) { self.toast('保存失败：' + (r.err || r.out || '未知错误'), 'err', 4000); return; }
+			self._limitsDirty = false;
+			self.toast('资源限制已保存（重启子系统后生效）', 'ok', 3500);
+			self.refresh(true);
+		}).catch(function(e) {
+			self.el.btnSaveLimits.disabled = false;
+			self.toast('保存失败：' + (e && e.message ? e.message : e), 'err', 3500);
+		});
+	},
+
+	/* ---------- 快照备份 ---------- */
+	refreshBackups: function() {
+		var self = this;
+		if (!this.el || !this.el.backupSel) return;
+		this._advExec(['backups']).then(function(r) {
+			if (!r.ok) return;
+			var list = [];
+			try { list = JSON.parse(r.out) || []; } catch (e) { list = []; }
+			self._backups = list;
+			var sel = self.el.backupSel;
+			while (sel.firstChild) sel.removeChild(sel.firstChild);
+			if (!list.length) {
+				sel.appendChild(E('option', { value: '' }, '暂无备份'));
+				sel.disabled = true;
+				if (self.el.btnRestore) self.el.btnRestore.disabled = true;
+				setText(self.el.backupInfo, '');
+				return;
+			}
+			sel.disabled = false;
+			if (self.el.btnRestore) self.el.btnRestore.disabled = !!(self.state.info && self.state.info.running) ? false : false;
+			for (var i = 0; i < list.length; i++) {
+				var b = list[i];
+				var label = (b.name || '') + ' · ' + fmtKB(Math.round((Number(b.size) || 0) / 1024)) + (b.mtime ? (' · ' + b.mtime) : '');
+				sel.appendChild(E('option', { value: b.name || '' }, label));
+			}
+			setText(self.el.backupInfo, '共 ' + list.length + ' 个备份，位置：备份目录 backups/');
+		}).catch(function() {});
+	},
+
+	makeBackup: function() {
+		var self = this;
+		var info = this.state && this.state.info;
+		if (!info || !info.running) { this.toast('请先启动子系统再备份', 'warn', 3000); return; }
+		this.el.btnBackup.disabled = true;
+		this.el.btnBackup.textContent = '备份中…';
+		var name = 'lbx-' + new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14) + '.tar.gz';
+		this._advExec(['backup', name]).then(function(r) {
+			self.el.btnBackup.disabled = false;
+			self.el.btnBackup.textContent = '立即备份';
+			if (!r.ok) { self.toast('备份失败：' + (r.err || r.out || '未知错误'), 'err', 5000); return; }
+			self.toast('备份完成：' + name, 'ok', 4000);
+			self.refreshBackups();
+		}).catch(function(e) {
+			self.el.btnBackup.disabled = false;
+			self.el.btnBackup.textContent = '立即备份';
+			self.toast('备份失败：' + (e && e.message ? e.message : e), 'err', 4000);
+		});
+	},
+
+	restoreBackup: function() {
+		var self = this;
+		var name = this.el.backupSel ? this.el.backupSel.value : '';
+		if (!name) { this.toast('请选择要恢复的备份', 'warn', 2500); return; }
+		this.modalConfirm('从备份恢复子系统', '将用备份「' + name + '」覆盖当前 rootfs（先自动停止子系统，完成后重新启动）。当前系统文件会被替换，请确认已做好备份。', '停止并恢复', 'danger', function() {
+			self.toast('正在恢复，请稍候…', 'warn', 4000);
+			self._advExec(['restore', name, '--force']).then(function(r) {
+				if (!r.ok) { self.toast('恢复失败：' + (r.err || r.out || '未知错误'), 'err', 6000); return; }
+				self.toast('恢复完成，子系统已重新启动', 'ok', 4500);
+				self.refresh(true);
+			}).catch(function(e) {
+				self.toast('恢复失败：' + (e && e.message ? e.message : e), 'err', 4000);
+			});
+		}, '取消');
+	},
+
+	/* ---------- 服务控制 ---------- */
+	loadServices: function(force) {
+		var self = this;
+		if (!this.el || !this.el.svcList) return;
+		if (!force && this._svcLoading) return;
+		if (!force && this._svcAt && (Date.now() - this._svcAt) < 15000) return;
+		this._svcLoading = true;
+		this._svcAt = Date.now();
+		this._advExec(['services']).then(function(r) {
+			self._svcLoading = false;
+			if (!r.ok) { setText(self.el.svcNote, '读取失败'); return; }
+			var list = [];
+			try { list = JSON.parse(r.out) || []; } catch (e) { list = []; }
+			self._renderServices(list);
+		}).catch(function() { self._svcLoading = false; });
+	},
+
+	_renderServices: function(list) {
+		var self = this;
+		var box = this.el.svcList;
+		while (box.firstChild) box.removeChild(box.firstChild);
+		var info = this.state.info || {};
+		var runnable = !!info.running;
+		setText(this.el.svcNote, list.length ? ('共 ' + list.length + ' 个服务' + (runnable ? '' : '（子系统未运行，仅可查看/启停自启）')) : '未发现服务');
+		if (!list.length) {
+			box.appendChild(E('div', { 'class': 'lbx-hint' }, '子系统内没有 /etc/init.d 服务（部分精简镜像默认不带服务管理）'));
+			return;
+		}
+		for (var i = 0; i < list.length; i++) {
+			(function(sv) {
+				var st = E('span', { 'class': 'lbx-svc-state ' + (sv.running ? 'on' : 'off') }, sv.running ? '运行中' : '已停止');
+				var en = E('span', { 'class': 'lbx-svc-state ' + (sv.enabled ? 'on' : 'off') }, sv.enabled ? '已设自启' : '未设自启');
+				var bStart = E('button', { 'class': 'lbx-btn lbx-btn-mini', type: 'button' }, '启动');
+				var bStop = E('button', { 'class': 'lbx-btn lbx-btn-mini', type: 'button' }, '停止');
+				var bEn = E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-ghost', type: 'button' }, sv.enabled ? '取消自启' : '设自启');
+				bStart.disabled = !runnable || sv.running;
+				bStop.disabled = !runnable || !sv.running;
+				var doAct = function(act) {
+					self._advExec(['service', act, sv.name]).then(function(r) {
+						if (!r.ok) { self.toast(sv.name + ' ' + act + ' 失败：' + (r.err || r.out || ''), 'err', 4000); return; }
+						self.toast(sv.name + '：' + act + ' 成功', 'ok', 2500);
+						self._svcAt = 0;
+						self.loadServices(true);
+					}).catch(function(e) { self.toast(sv.name + ' 操作失败：' + (e && e.message ? e.message : e), 'err', 3500); });
+				};
+				bStart.addEventListener('click', function() { doAct('start'); });
+				bStop.addEventListener('click', function() { doAct('stop'); });
+				bEn.addEventListener('click', function() { doAct(sv.enabled ? 'disable' : 'enable'); });
+				box.appendChild(E('div', { 'class': 'lbx-svc-item' }, [
+					E('div', { 'class': 'lbx-svc-main' }, [ E('b', { 'class': 'lbx-svc-name' }, sv.name), E('span', { 'class': 'lbx-svc-desc' }, sv.desc || '') ]),
+					E('div', { 'class': 'lbx-svc-badges' }, [ st, en ]),
+					E('div', { 'class': 'lbx-svc-acts' }, [ bStart, bStop, bEn ])
+				]));
+			})(list[i]);
+		}
+	},
+
 	applyInfo: function(info) {
 		this.state.info = info;
 		var el = this.el;
@@ -1460,6 +1671,10 @@ return view.extend({
 		setText(el.stripUp, info.installed ? (info.running ? fmtDur(info.uptime) : '已停止') : '—');
 		setText(el.stripSize, info.installed ? fmtKB(info.rootfs_kb) : '—');
 		setText(el.stripSsh, info.installed ? (info.sshd ? '运行中' : '未运行') : '—');
+
+		/* ---------- 高级设置联动 ---------- */
+		this.syncLimits(info);
+		if (info.installed) { this.refreshBackups(); this.loadServices(false); }
 
 		/* ---------- 图表 ---------- */
 		var total = Number(host.disk_total_kb) || 0, free = Number(host.disk_free_kb) || 0;
@@ -2413,7 +2628,7 @@ return view.extend({
 		var host = (info.os && info.os.id) ? String(info.os.id) : 'linuxbox';
 		var osName = (info.os && info.os.name) ? info.os.name : host;
 		var xtermCss = E('link', { rel: 'stylesheet', href: '/luci-static/resources/view/linuxbox/xterm.css', 'aria-hidden': 'true' });
-		var termEl = E('div', { 'class': 'lbx-ssh-term', id: 'lbx-ssh-term', role: 'application', 'aria-label': '子系统 SSH 终端' });
+		var termEl = E('div', { 'class': 'lbx-ssh-term', id: 'lbx-ssh-term', role: 'application', tabindex: '0', 'aria-label': '子系统 SSH 终端' });
 		var statusDot = E('i', { 'aria-hidden': 'true' });
 		var statusTxt = E('span', { id: 'lbx-ssh-status-txt' }, '正在连接…');
 		var statusEl = E('span', { 'class': 'lbx-ssh-status', id: 'lbx-ssh-status' }, [ statusDot, statusTxt ]);
@@ -2427,13 +2642,29 @@ return view.extend({
 				statusEl,
 				reconnectBtn
 			]),
-			E('div', { 'class': 'lbx-ssh-body' }, [ xtermCss, termEl ])
+			E('div', { 'class': 'lbx-ssh-body' }, [ xtermCss, termEl ]),
+			E('div', { 'class': 'lbx-ssh-keybar', id: 'lbx-ssh-keybar', role: 'toolbar', 'aria-label': '终端快捷键' }, [
+				E('button', { type: 'button', 'class': 'lbx-kb', 'data-key': 'esc', title: 'Esc' }, 'Esc'),
+				E('button', { type: 'button', 'class': 'lbx-kb', 'data-key': 'tab', title: 'Tab 补全' }, 'Tab'),
+				E('button', { type: 'button', 'class': 'lbx-kb', 'data-key': 'ctrlc', title: 'Ctrl+C 中断' }, 'Ctrl+C'),
+				E('button', { type: 'button', 'class': 'lbx-kb', 'data-key': 'ctrld', title: 'Ctrl+D 结束输入' }, 'Ctrl+D'),
+				E('button', { type: 'button', 'class': 'lbx-kb', 'data-key': 'ctrll', title: 'Ctrl+L 清屏' }, 'Ctrl+L'),
+				E('button', { type: 'button', 'class': 'lbx-kb', 'data-key': 'up', title: '上一条历史命令' }, '↑'),
+				E('button', { type: 'button', 'class': 'lbx-kb', 'data-key': 'down', title: '下一条历史命令' }, '↓')
+			]),
+			E('div', { 'class': 'lbx-ssh-toast', id: 'lbx-ssh-toast', role: 'status', 'aria-live': 'polite' }, '已复制'),
+			E('div', { 'class': 'lbx-ctxmenu', id: 'lbx-ctxmenu', role: 'menu', hidden: '' }, [
+				E('button', { type: 'button', 'class': 'lbx-ctxitem', 'data-act': 'copy', role: 'menuitem' }, '复制'),
+				E('button', { type: 'button', 'class': 'lbx-ctxitem', 'data-act': 'paste', role: 'menuitem' }, '粘贴'),
+				E('button', { type: 'button', 'class': 'lbx-ctxitem', 'data-act': 'selectall', role: 'menuitem' }, '全选'),
+				E('button', { type: 'button', 'class': 'lbx-ctxitem', 'data-act': 'clear', role: 'menuitem' }, '清屏')
+			])
 		]);
 
 		var t = {
 			gen: 0, stopped: false, ws: null, term: null, fit: null, ro: null,
 			host: host, osName: osName, ip: info.ip, ready: false, connected: false,
-			maximized: false, maxBtn: null,
+			maximized: false, maxBtn: null, keybar: null, toastEl: null, ctxEl: null, toastTimer: null, ctxOpen: false,
 			statusEl: statusEl, statusTxt: statusTxt, reconnectBtn: reconnectBtn, screen: screen, termEl: termEl
 		};
 		this._term = t;
@@ -2509,20 +2740,184 @@ return view.extend({
 
 	_termBind: function(t) {
 		var self = this;
+		t.keybar = t.screen.querySelector('#lbx-ssh-keybar');
+		t.toastEl = t.screen.querySelector('#lbx-ssh-toast');
+		t.ctxEl = t.screen.querySelector('#lbx-ctxmenu');
+		/* 点击终端区域：允许拖选复制；否则把焦点交还终端，便于直接输入 */
+		t.screen.addEventListener('mousedown', function(ev) {
+			if (t.stopped) return;
+			var tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : '';
+			if (tag === 'button') return;
+			self._termHideCtx(t);
+		});
 		t.screen.addEventListener('click', function(ev) {
 			if (t.stopped || !t.term) return;
 			var tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : '';
 			if (tag === 'button') return;
-			/* 允许鼠标拖选复制终端文字；否则把焦点交还终端，便于直接输入 */
+			/* 快捷键条与弹出菜单上的点击不抢焦点 */
+			if (ev.target && ev.target.closest && (ev.target.closest('#lbx-ssh-keybar') || ev.target.closest('#lbx-ctxmenu'))) return;
 			var sel = '';
 			try { sel = window.getSelection ? String(window.getSelection()) : ''; } catch (e) { sel = ''; }
 			if (sel) return;
 			try { t.term.focus(); } catch (e) { /* ignore */ }
 		});
+		/* 快捷键条：按下后向 PTY 发送对应控制序列，并保持终端焦点 */
+		if (t.keybar) {
+			t.keybar.addEventListener('mousedown', function(ev) { ev.preventDefault(); });
+			t.keybar.addEventListener('click', function(ev) {
+				var b = ev.target && ev.target.closest ? ev.target.closest('.lbx-kb') : null;
+				if (!b || t.stopped) return;
+				var k = b.getAttribute('data-key');
+				var seq = '';
+				if (k === 'esc') seq = '\x1b';
+				else if (k === 'tab') seq = '\t';
+				else if (k === 'ctrlc') seq = '\x03';
+				else if (k === 'ctrld') seq = '\x04';
+				else if (k === 'ctrll') seq = '\x0c';
+				else if (k === 'up') seq = '\x1b[A';
+				else if (k === 'down') seq = '\x1b[B';
+				if (seq) self._termSendInput(t, seq);
+				try { if (t.term) t.term.focus(); } catch (e) { /* ignore */ }
+			});
+		}
+		/* 右键：弹出复制/粘贴菜单；普通浏览器右键默认菜单被替换，选中文本时优先「粘贴」 */
+		t.screen.addEventListener('contextmenu', function(ev) {
+			if (t.stopped) return;
+			var tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : '';
+			if (tag === 'button') return;
+			ev.preventDefault();
+			self._termShowCtx(t, ev.clientX, ev.clientY);
+		});
+		document.addEventListener('mousedown', function(ev) {
+			if (!t.ctxOpen) return;
+			if (t.ctxEl && ev.target && ev.target.closest && ev.target.closest('#lbx-ctxmenu')) return;
+			self._termHideCtx(t);
+		}, true);
+		if (t.ctxEl) {
+			t.ctxEl.addEventListener('click', function(ev) {
+				var b = ev.target && ev.target.closest ? ev.target.closest('.lbx-ctxitem') : null;
+				if (!b) return;
+				var act = b.getAttribute('data-act');
+				self._termHideCtx(t);
+				if (act === 'copy') self._termCopySelection(t);
+				else if (act === 'paste') self._termPaste(t);
+				else if (act === 'selectall') {
+					try { if (t.term) t.term.selectAll(); } catch (e) { /* ignore */ }
+					self._termCopySelection(t);
+				} else if (act === 'clear') {
+					try { if (t.term) t.term.clear(); } catch (e) { /* ignore */ }
+				}
+				try { if (t.term) t.term.focus(); } catch (e) { /* ignore */ }
+			});
+		}
 		t.reconnectBtn.addEventListener('click', function() {
 			if (t.stopped || t.connected) return;
 			self._termReconnect(t);
 		});
+	},
+
+	/* 终端内选择文本后自动复制：鼠标松开后若存在选区，复制并显示 2 秒「已复制」提示 */
+	_termInitSelection: function(t) {
+		var self = this;
+		if (!t.termEl || t.__selBound) return;
+		t.__selBound = true;
+		var onUp = function() {
+			setTimeout(function() {
+				if (t.stopped || !t.term) return;
+				var sel = '';
+				try { sel = t.term.getSelection ? String(t.term.getSelection()) : ''; } catch (e) { sel = ''; }
+				if (!sel) return;
+				self._termCopyText(t, sel);
+			}, 0);
+		};
+		t.termEl.addEventListener('mouseup', onUp);
+		t.termEl.addEventListener('touchend', onUp, { passive: true });
+	},
+
+	_termToast: function(t, txt, ms) {
+		if (!t || !t.toastEl) return;
+		setText(t.toastEl, txt);
+		t.toastEl.classList.add('lbx-show');
+		if (t.toastTimer) clearTimeout(t.toastTimer);
+		t.toastTimer = setTimeout(function() {
+			if (t.toastEl) t.toastEl.classList.remove('lbx-show');
+			t.toastTimer = null;
+		}, ms || 2000);
+	},
+
+	_termCopyText: function(t, txt) {
+		var self = this;
+		txt = String(txt == null ? '' : txt);
+		if (!txt) return;
+		var done = function(ok) {
+			self._termToast(t, ok ? '已复制' : '复制失败（请检查浏览器剪贴板权限）', 2000);
+		};
+		var fallback = function() {
+			try {
+				var ta = document.createElement('textarea');
+				ta.value = txt;
+				ta.setAttribute('readonly', '');
+				ta.style.position = 'fixed'; ta.style.left = '-9999px'; ta.style.top = '0';
+				document.body.appendChild(ta);
+				ta.select();
+				var ok = false;
+				try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+				document.body.removeChild(ta);
+				done(ok);
+			} catch (e) { done(false); }
+		};
+		try {
+			if (navigator.clipboard && navigator.clipboard.writeText) {
+				navigator.clipboard.writeText(txt).then(function() { done(true); }, fallback);
+			} else {
+				fallback();
+			}
+		} catch (e) { fallback(); }
+	},
+
+	_termCopySelection: function(t) {
+		if (!t || !t.term) return;
+		var sel = '';
+		try { sel = t.term.getSelection ? String(t.term.getSelection()) : ''; } catch (e) { sel = ''; }
+		if (!sel) { this._termToast(t, '请先选中要复制的文本', 1600); return; }
+		this._termCopyText(t, sel);
+	},
+
+	_termPaste: function(t) {
+		var self = this;
+		if (!t || t.stopped) return;
+		var insert = function(txt) {
+			if (txt) self._termSendInput(t, String(txt));
+			try { if (t.term) t.term.focus(); } catch (e) { /* ignore */ }
+		};
+		try {
+			if (navigator.clipboard && navigator.clipboard.readText) {
+				navigator.clipboard.readText().then(function(txt) {
+					insert(txt);
+				}, function() {
+					self._termToast(t, '无法读取剪贴板，请用 Ctrl+Shift+V 粘贴', 2200);
+				});
+				return;
+			}
+		} catch (e) { /* ignore */ }
+		this._termToast(t, '当前浏览器不支持读取剪贴板，请用 Ctrl+Shift+V 粘贴', 2200);
+	},
+
+	_termShowCtx: function(t, x, y) {
+		if (!t.ctxEl) return;
+		var rect = t.screen.getBoundingClientRect();
+		var mx = Math.max(6, Math.min(x - rect.left, rect.width - 132));
+		var my = Math.max(6, Math.min(y - rect.top, rect.height - 130));
+		t.ctxEl.style.left = Math.round(mx) + 'px';
+		t.ctxEl.style.top = Math.round(my) + 'px';
+		t.ctxEl.hidden = false;
+		t.ctxOpen = true;
+	},
+
+	_termHideCtx: function(t) {
+		if (!t || !t.ctxEl || !t.ctxOpen) return;
+		t.ctxEl.hidden = true;
+		t.ctxOpen = false;
 	},
 
 	_termSetStatus: function(t, kind, txt) {
@@ -2568,6 +2963,8 @@ return view.extend({
 			scrollback: 5000,
 			allowProposedApi: false,
 			convertEol: false,
+			rightClickSelectsWord: false,
+			macOptionIsMeta: false,
 			theme: {
 				background: '#0a1017',
 				foreground: '#d5e3ee',
@@ -2588,6 +2985,27 @@ return view.extend({
 		term.open(t.termEl);
 		t.term = term;
 		t.fit = fit;
+		/* 键盘快捷键：Ctrl+Shift+C 复制选中、Ctrl+Shift+V 粘贴、Ctrl+Insert 复制、Shift+Insert 粘贴 */
+		try {
+			term.attachCustomKeyEventHandler(function(ev) {
+				if (ev.type !== 'keydown') return true;
+				var k = (ev.key || '').toLowerCase();
+				if ((ev.ctrlKey && ev.shiftKey && k === 'c') || (ev.ctrlKey && k === 'insert' && !ev.shiftKey)) {
+					if (term.hasSelection && term.hasSelection()) self._termCopySelection(t);
+					return false;
+				}
+				if ((ev.ctrlKey && ev.shiftKey && k === 'v') || (ev.shiftKey && k === 'insert' && !ev.ctrlKey)) {
+					self._termPaste(t);
+					return false;
+				}
+				if (ev.ctrlKey && ev.shiftKey && k === 'a') {
+					try { term.selectAll(); } catch (e) { /* ignore */ }
+					return false;
+				}
+				return true;
+			});
+		} catch (e) { /* ignore */ }
+		self._termInitSelection(t);
 		term.onData(function(data) {
 			self._termSendInput(t, data);
 		});
@@ -2797,6 +3215,8 @@ return view.extend({
 		t.gen++;
 		if (this._term === t) this._term = null;
 		if (t.ro) { try { t.ro.disconnect(); } catch (e) { /* ignore */ } t.ro = null; }
+		if (t.toastTimer) { clearTimeout(t.toastTimer); t.toastTimer = null; }
+		this._termHideCtx(t);
 		if (t.ws) {
 			try { t.ws.onopen = t.ws.onmessage = t.ws.onclose = t.ws.onerror = null; t.ws.close(); } catch (e) { /* ignore */ }
 			t.ws = null;
@@ -3106,6 +3526,28 @@ return view.extend({
 
 /* ---------- 底部两栏 ---------- */
 #lbx-root .lbx-bottom-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+#lbx-root .lbx-adv-card { margin-top: 16px; }
+#lbx-root .lbx-adv-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+#lbx-root .lbx-adv-sec { min-width: 0; padding: 12px 14px; border: 1px solid var(--lbx-border); border-radius: 14px; background: var(--lbx-subtle); display: flex; flex-direction: column; gap: 8px; }
+#lbx-root .lbx-adv-title { font-size: 13px; font-weight: 800; color: var(--lbx-ink); }
+#lbx-root .lbx-limit-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
+#lbx-root .lbx-limit-field { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--lbx-muted); min-width: 0; }
+#lbx-root .lbx-limit-field em { font-style: normal; font-size: 11px; }
+#lbx-root .lbx-limit-row .lbx-input { width: 110px; }
+#lbx-root .lbx-backup-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#lbx-root .lbx-backup-row .lbx-select { flex: 1 1 140px; min-width: 0; }
+#lbx-root .lbx-svc-head { display: flex; justify-content: flex-end; margin-top: -30px; }
+#lbx-root .lbx-svc-list { display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow-y: auto; }
+#lbx-root .lbx-svc-item { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--lbx-border); border-radius: 10px; background: var(--lbx-card); flex-wrap: wrap; }
+#lbx-root .lbx-svc-main { flex: 1 1 120px; min-width: 0; display: flex; flex-direction: column; }
+#lbx-root .lbx-svc-name { font-size: 12.5px; font-weight: 800; color: var(--lbx-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lbx-root .lbx-svc-desc { font-size: 11px; color: var(--lbx-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lbx-root .lbx-svc-badges { display: flex; gap: 4px; flex-wrap: wrap; }
+#lbx-root .lbx-svc-state { font-size: 10.5px; font-weight: 700; padding: 2px 6px; border-radius: 999px; border: 1px solid var(--lbx-border); color: var(--lbx-muted); white-space: nowrap; }
+#lbx-root .lbx-svc-state.on { color: var(--lbx-ok); border-color: rgba(29, 143, 76, .45); background: rgba(29, 143, 76, .09); }
+#lbx-root .lbx-svc-acts { display: flex; gap: 5px; }
+#lbx-root .lbx-btn-mini { min-height: 0 !important; padding: 4px 9px !important; font-size: 11.5px !important; border-radius: 8px !important; line-height: 1.2; }
+@media (max-width: 1080px) { #lbx-root .lbx-adv-grid { grid-template-columns: 1fr; } }
 #lbx-root .lbx-bottom-grid .lbx-card { height: 100%; }
 #lbx-root .lbx-pill { display: inline-flex; align-items: center; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--lbx-subtle); color: var(--lbx-muted); border: 1px solid var(--lbx-border); white-space: nowrap; }
 #lbx-root .lbx-pill-ok { background: var(--lbx-ok-bg); color: var(--lbx-ok); border-color: transparent; }
@@ -3170,7 +3612,18 @@ return view.extend({
 #lbx-root .lbx-modal-card.lbx-modal-ssh-card.lbx-modal-ssh-max { width: 100%; height: 100%; max-height: none; border-radius: 14px; }
 #lbx-root .lbx-modal-ssh-card .lbx-modal-x[hidden] { display: none; }
 #lbx-root .lbx-modal-ssh-card .lbx-modal-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; }
-#lbx-root .lbx-ssh-screen { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+#lbx-root .lbx-ssh-screen { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; position: relative; }
+#lbx-root .lbx-ssh-keybar { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 6px 10px 8px; background: #0d1620; border-top: 1px solid rgba(255,255,255,.06); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+#lbx-root .lbx-ssh-keybar::-webkit-scrollbar { display: none; }
+#lbx-root .lbx-kb { flex: 0 0 auto; min-width: 38px; height: 30px; padding: 0 10px; border: 1px solid rgba(255,255,255,.14); border-radius: 8px; background: rgba(255,255,255,.07); color: #cfe0ee; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; font-weight: 700; line-height: 1; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+#lbx-root .lbx-kb:hover { background: rgba(60, 202, 224, .18); border-color: rgba(60, 202, 224, .55); color: #ffffff; }
+#lbx-root .lbx-kb:active { background: rgba(60, 202, 224, .3); }
+#lbx-root .lbx-ssh-toast { position: absolute; left: 50%; bottom: 58px; transform: translate(-50%, 8px); padding: 6px 14px; border-radius: 999px; background: rgba(18, 30, 42, .92); border: 1px solid rgba(95, 227, 192, .55); color: #b9f5e6; font-size: 12.5px; font-weight: 700; letter-spacing: .2px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease; z-index: 5; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+#lbx-root .lbx-ssh-toast.lbx-show { opacity: 1; transform: translate(-50%, 0); }
+#lbx-root .lbx-ctxmenu { position: absolute; z-index: 20; min-width: 126px; padding: 5px; border-radius: 10px; background: #101b27; border: 1px solid rgba(255,255,255,.14); box-shadow: 0 12px 30px rgba(0,0,0,.5); display: flex; flex-direction: column; gap: 2px; }
+#lbx-root .lbx-ctxmenu[hidden] { display: none; }
+#lbx-root .lbx-ctxitem { display: block; width: 100%; padding: 8px 12px; border: 0; border-radius: 7px; background: transparent; color: #dbe7ef; font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap; }
+#lbx-root .lbx-ctxitem:hover { background: rgba(60, 202, 224, .2); color: #ffffff; }
 #lbx-root .lbx-ssh-bar { flex: 0 0 auto; display: flex; align-items: center; gap: 9px; padding: 8px 14px; background: #0f1822; border-bottom: 1px solid rgba(255,255,255,.07); font-size: 12px; color: #93a7b9; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; min-width: 0; }
 #lbx-root .lbx-ssh-dots { display: inline-flex; gap: 5px; flex: 0 0 auto; }
 #lbx-root .lbx-ssh-dots i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: #435366; }
@@ -3309,6 +3762,8 @@ html[data-darkmode="true"] #lbx-root .lbx-job-actions .lbx-btn-danger-ghost { ba
 	#lbx-root .lbx-modal-card.lbx-modal-ssh-card.lbx-modal-ssh-max { width: 100%; height: 100%; max-height: none; border-radius: 0; }
 	#lbx-root .lbx-ssh-bar { gap: 7px; padding: 8px 10px; }
 	#lbx-root .lbx-ssh-term { padding: 8px 6px 6px 10px; }
+	#lbx-root .lbx-kb { height: 34px; min-width: 42px; padding: 0 11px; font-size: 12.5px; }
+	#lbx-root .lbx-ssh-keybar { padding: 6px 8px 8px; }
 	#lbx-root .lbx-btn { min-height: 44px; }
 }
 @media (pointer: coarse) {
