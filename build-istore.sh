@@ -34,7 +34,7 @@ sync_payload() {
 		"$_dst/usr/libexec/linuxbox/udhcpc.script" \
 		"$_dst/usr/libexec/linuxbox/catalog.sh" \
 		"$_dst/usr/libexec/linuxbox/disks.sh" 2>/dev/null || true
-	chmod 755 "$_dst/www/linuxbox-term-cgi" "$_dst/usr/libexec/linuxbox/lbx-term-py.py" 2>/dev/null || true
+	chmod 755 "$_dst/www/linuxbox-term-cgi" "$_dst/www/linuxbox-backup-cgi" "$_dst/www/linuxbox-files-cgi" "$_dst/usr/libexec/linuxbox/lbx-term-py.py" 2>/dev/null || true
 	chmod 644 "$_dst/usr/libexec/linuxbox/config.default" \
 		"$_dst/usr/share/luci/menu.d/luci-app-linuxbox.json" \
 		"$_dst/usr/share/rpcd/acl.d/luci-app-linuxbox.json" \
