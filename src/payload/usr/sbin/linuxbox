@@ -2,12 +2,13 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.2.15
+VERSION=0.2.16
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
 TERM_DIR="$STATE_DIR/term"
-TERM_IDLE=300
+TERM_IDLE=120
+TERM_SRV=/usr/libexec/linuxbox/lbx-term-py.py
 CFG_FILE=/etc/config/linuxbox
 DEFAULT_CFG=/usr/libexec/linuxbox/config.default
 CATALOG=/usr/libexec/linuxbox/catalog.sh
@@ -166,7 +167,10 @@ mount_rootfs() {
 	ln -sf /proc/self/fd/1 "$ROOTFS/dev/stdout" 2>/dev/null || true
 	ln -sf /proc/self/fd/2 "$ROOTFS/dev/stderr" 2>/dev/null || true
 	ln -sf pts/ptmx "$ROOTFS/dev/ptmx" 2>/dev/null || true
-	mount -t devpts -o mode=0620,ptmxmode=0666 devpts "$ROOTFS/dev/pts" || return 1
+	# rootfs 的 devpts 必须与宿主 /dev/pts 共用同一个 devpts 实例（bind /dev/pts），不能用独立挂载/newinstance：
+	# 只有这样，宿主侧打开的 PTY（网页终端、ssh 登录等）的 slave 节点才能在子系统内打开，tty/isatty 才为真；
+	# 另外在 chroot 之后由启动器对同一 slave 重新 TIOCSCTTY，使子系统 shell 获得真正的控制终端（作业控制、Ctrl+C、vim/htop 均正常）。
+	mount --bind /dev/pts "$ROOTFS/dev/pts" || return 1
 	# 挂载自检：路径确实生效（设备节点可见、/proc 可读），否则回滚
 	if [ ! -c "$ROOTFS/dev/null" ] || [ ! -c "$ROOTFS/dev/urandom" ] || [ ! -r "$ROOTFS/proc/self/mounts" ] || [ ! -d "$ROOTFS/sys/class" ]; then
 		unmount_rootfs
@@ -307,7 +311,7 @@ cmd_start() {
 
 cmd_stop() {
 	require_root
-	term_cleanup
+	term_destroy
 	kill_ns_procs
 	unmount_rootfs
 	cleanup_net
@@ -378,9 +382,43 @@ cmd_ip() {
 	echo "$IP"
 }
 
-# ---------- 页面「打开终端」：子系统内的常驻交互会话 ----------
-# 会话是一个常驻 chroot /bin/sh：命令写入 FIFO，输出追加到 out 文件，页面轮询增量读取；
-# 每条命令后打印完成标记（含当前 $PWD），页面据此更新提示符与“执行中”状态。
+# ---------- 页面「打开终端」：PTY WebSocket 终端后端 ----------
+# 页面点击「打开终端」时由 LuCI CGI 调用 term-serve：按需启动 /usr/libexec/linuxbox/lbx-term-py.py
+# （纯 Python3 标准库，零第三方依赖），在 127.0.0.1 随机端口提供真实 PTY 终端；浏览器经 uhttpd 同源
+# WebSocket 中转脚本转发字节流。会话目录权限 700、随机端口、随机令牌，URL 中不含任何密码。
+# 确保 uhttpd 能以 CGI 方式执行 /cgi-bin/lbx-term（网页终端 WebSocket 中转）：
+#   - 如果 /etc/config/uhttpd 的 main 段没有 cgi_prefix，则补上 option cgi_prefix '/cgi-bin'
+#   - 若 cgi_prefix 已有其它值（如 /cgi-bin），保持不动
+#   - /www/cgi-bin/lbx-term 软链到 /www/linuxbox-term-cgi（由 postinst/install 建立）
+term_setup_cgi() {
+	local cur=0
+	[ -f /www/linuxbox-term-cgi ] || return 0
+	chmod 755 /www/linuxbox-term-cgi 2>/dev/null || true
+	mkdir -p /www/cgi-bin 2>/dev/null || true
+	ln -sf ../linuxbox-term-cgi /www/cgi-bin/lbx-term 2>/dev/null || true
+	[ -f /etc/config/uhttpd ] || return 0
+	command -v uci >/dev/null 2>&1 || return 0
+	cur=$(uci -q get uhttpd.main.cgi_prefix 2>/dev/null)
+	if [ -z "$cur" ]; then
+		uci set uhttpd.main.cgi_prefix='/cgi-bin' 2>/dev/null || true
+		uci commit uhttpd 2>/dev/null || true
+		if [ -x /etc/init.d/uhttpd ]; then
+			/etc/init.d/uhttpd reload >/dev/null 2>&1 || /etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+			sleep 1
+		fi
+	fi
+	# 正在运行的 uhttpd 若尚未带 -x <前缀>，重载一次让它生效
+	if command -v pgrep >/dev/null 2>&1 && [ -x /etc/init.d/uhttpd ]; then
+		_up=$(pgrep -f '/usr/sbin/uhttpd' 2>/dev/null | head -n 1)
+		if [ -n "$_up" ] && ! tr '\0' ' ' < "/proc/$_up/cmdline" 2>/dev/null | grep -q ' -x '; then
+			/etc/init.d/uhttpd reload >/dev/null 2>&1 || /etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+		fi
+	fi
+	return 0
+}
+
+term_setup_cgi
+
 term_kill_tree() {
 	local root="$1" list p d pp changed
 	case "$root" in ''|*[!0-9]*) return 0 ;; esac
@@ -403,140 +441,154 @@ term_kill_tree() {
 }
 
 term_cleanup() {
-	local dir="$TERM_DIR" pid wd
+	# 只结束后端进程并清理进程相关文件；token/key/config 由 cmd_term_serve 管理，避免重启后丢令牌
+	local dir="$TERM_DIR" pid
 	[ -d "$dir" ] || return 0
-	pid=$(cat "$dir/pid" 2>/dev/null)
-	wd=$(cat "$dir/wd.pid" 2>/dev/null)
-	case "$wd" in ''|*[!0-9]*) ;; *) term_kill_tree "$wd" ;; esac
+	pid=$(cat "$dir/server.pid" 2>/dev/null)
 	case "$pid" in ''|*[!0-9]*) ;; *) term_kill_tree "$pid" ;; esac
-	rm -rf "$dir"
+	rm -f "$dir/server.pid" "$dir/ready" "$dir/port" "$dir/start.sh" "$dir/server.log" "$dir/argv.log" 2>/dev/null || true
 }
 
-term_watch() {
-	local dir="$1" pid="$2" last now
-	(
-		while kill -0 "$pid" 2>/dev/null; do
-			sleep 30
-			last=$(cat "$dir/last" 2>/dev/null)
-			case "$last" in ''|*[!0-9]*) last=0 ;; esac
-			now=$(date +%s)
-			if [ $((now - last)) -gt "$TERM_IDLE" ]; then
-				term_kill_tree "$pid"
-				rm -rf "$dir"
-				break
-			fi
-		done
-	) >/dev/null 2>&1 &
-	echo $! > "$dir/wd.pid"
+term_destroy() {
+	term_cleanup
+	rm -rf "$TERM_DIR" 2>/dev/null || true
 }
 
-term_check() {
-	local token="$1" dir="$TERM_DIR"
-	case "$token" in ''|*[!0-9a-f]*) err "终端会话无效"; exit 1 ;; esac
-	[ -d "$dir" ] || { err "终端会话已结束，请关闭后重新打开"; exit 1; }
-	[ "$(cat "$dir/token" 2>/dev/null)" = "$token" ] || { err "终端会话已失效，请关闭后重新打开"; exit 1; }
+term_gen_hex() {
+	local n="$1" h
+	h=$( { head -c "$n" /dev/urandom 2>/dev/null | hexdump -v -e '1/1 "%02x"'; } 2>/dev/null | tr -cd '0-9a-f' )
+	if [ "${#h}" -lt "$n" ]; then
+		h=$( { date +%s%N 2>/dev/null; cat /proc/sys/kernel/random/uuid 2>/dev/null; echo "$$"; } | sha256sum 2>/dev/null | cut -c1-64 )
+	fi
+	case "$h" in *[!0-9a-f]*|'') h=$(date +%s | sha256sum | cut -c1-64) ;; esac
+	printf '%s' "$h" | cut -c1-"$n"
+}
+
+term_py() {
+	for _py in /opt/dev-env/python/bin/python3 /usr/bin/python3 /usr/local/bin/python3; do
+		[ -x "$_py" ] && { echo "$_py"; return 0; }
+	done
+	return 1
+}
+
+term_srv_alive() {
+	local dir="$TERM_DIR" pid port
+	port=$(cat "$dir/port" 2>/dev/null)
+	case "$port" in ''|*[!0-9]*) return 1 ;; esac
+	pid=$(cat "$dir/server.pid" 2>/dev/null)
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	[ -d "/proc/$pid" ] || return 1
+	[ -f "$dir/ready" ] || return 1
+	[ -f "$dir/token" ] || return 1
 	return 0
 }
 
-cmd_term_start() {
+term_shell_for() {
+	if [ -x "$ROOTFS/bin/bash" ]; then echo /bin/bash
+	elif [ -x "$ROOTFS/bin/sh" ]; then echo /bin/sh
+	else return 1; fi
+}
+
+_start_term_srv() {
+	# argv: <cfg> <port> <ready_file> <idle>
+	# 生成 TERM_DIR/start.sh：把路径写死在里面（无参数依赖），再后台启动它
+	TERM_SCFG="$1"; TERM_SPORT="$2"; TERM_SRDY="$3"; TERM_SIDLE="$4"
+	TERM_SLOG="$TERM_DIR/server.log"
+	TERM_SH="$TERM_DIR/start.sh"
+	{
+		echo '#!/bin/sh'
+		echo "CFG='$TERM_SCFG'"
+		echo "PORT='$TERM_SPORT'"
+		echo "RDY='$TERM_SRDY'"
+		echo "IDLE='$TERM_SIDLE'"
+		echo "LOG='$TERM_SLOG'"
+		echo 'exec >"$LOG" 2>&1 </dev/null'
+		echo 'for _p in /opt/dev-env/python/bin/python3 /usr/bin/python3 /usr/local/bin/python3; do'
+		echo '  [ -x "$_p" ] && exec "$_p" -B /usr/libexec/linuxbox/lbx-term-py.py "$CFG" "$PORT" "$RDY" "$IDLE" 0'
+		echo 'done'
+		echo 'exit 127'
+	} > "$TERM_SH"
+	chmod 755 "$TERM_SH" 2>/dev/null || true
+	( "/bin/sh" "$TERM_SH" >/dev/null 2>&1 </dev/null & echo $! > "$TERM_DIR/server.pid" )
+}
+
+term_server_start() {
+	local py port ready i pid sh
+	is_running || { err "LinuxBox 未运行，请先启动子系统"; exit 1; }
+	sh=$(term_shell_for) || { err "未安装子系统根文件系统"; exit 1; }
+	py=$(term_py) || { err "缺少 Python3，无法提供网页终端（opkg install python3）"; exit 1; }
+	mkdir -p "$TERM_DIR" || { err "无法创建终端运行目录"; exit 1; }
+	chmod 700 "$TERM_DIR" 2>/dev/null || true
+	port=$(term_gen_hex 6)
+	case "$port" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) port="$(( ($$ % 20000) + 20000 ))" ;; esac
+	port=$(( (0x$port & 0x7fff) + 20000 ))
+	rm -f "$TERM_DIR/ready" "$TERM_DIR/port" "$TERM_DIR/server.pid" "$TERM_DIR/server.log"
+	# TLS：为终端后端准备独立 PEM 证书（/tmp/run/linuxbox/term/tls.crt|key，0600，不落盘到 rootfs）。
+	# 已有的 /etc/uhttpd.crt 是 DER 格式，Python ssl 不认；用 px5g 生成一对自签名 PEM（浏览器在 HTTPS 页面里
+	# 对 wss 会先校验证书失败，前端检测到 wss 失败后自动回退 ws——在 HTTP 页面下 ws 直接可用）。
+	tls_cert=""; tls_key=""
+	if [ ! -s "$TERM_DIR/tls.crt" ] || [ ! -s "$TERM_DIR/tls.key" ]; then
+		if command -v px5g >/dev/null 2>&1; then
+			px5g selfsigned -newkey ec -keyout "$TERM_DIR/tls.key" -out "$TERM_DIR/tls.crt" -days 3650 -subj "/CN=LinuxBox Terminal" >/dev/null 2>&1 || true
+		fi
+		[ -s "$TERM_DIR/tls.crt" ] && [ -s "$TERM_DIR/tls.key" ] && chmod 600 "$TERM_DIR/tls.crt" "$TERM_DIR/tls.key" 2>/dev/null || true
+	fi
+	[ -s "$TERM_DIR/tls.crt" ] && [ -s "$TERM_DIR/tls.key" ] && { tls_cert="$TERM_DIR/tls.crt"; tls_key="$TERM_DIR/tls.key"; }
+	cat > "$TERM_DIR/config.json" <<EOF
+{"rootfs":"$ROOTFS","namespace":"$NS","shell":"$sh","path":"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","cols":100,"rows":30,"tls_cert":"$tls_cert","tls_key":"$tls_key"}
+EOF
+	chmod 600 "$TERM_DIR/config.json" 2>/dev/null || true
+		# 后端看门狗不绑定宿主 PID（term-serve 是短命进程），仅按空闲时间自动退出。
+	# 注意：ash 解析 "cmd" a b >>log 2>&1 & 时会把带引号的命令名解析错，这里用变量 + 函数封闭
+	_start_term_srv "$TERM_DIR/config.json" "$port" "$TERM_DIR/ready" "$TERM_IDLE"
+	i=0
+	while [ $i -lt 60 ]; do
+		[ -f "$TERM_DIR/ready" ] && break
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -f "$TERM_DIR/ready" ] || { err "终端服务启动失败：$(tail -n 2 "$TERM_DIR/server.log" 2>/dev/null | tr '\n' ' ')"; term_cleanup; exit 1; }
+	printf '%s' "$port" > "$TERM_DIR/port"
+	return 0
+}
+
+cmd_term_status() {
+	port=$(cat "$TERM_DIR/port" 2>/dev/null)
+	alive=$(term_srv_alive && echo 1 || echo 0)
+	info "PORT=$port"
+	info "ALIVE=$alive"
+}
+
+cmd_term_serve() {
 	require_root
 	is_running || { err "LinuxBox 未运行，请先启动子系统"; exit 1; }
 	[ -x "$ROOTFS/bin/sh" ] || { err "未安装子系统根文件系统"; exit 1; }
-	term_cleanup
-	mkdir -p "$TERM_DIR" || { err "无法创建终端会话目录"; exit 1; }
+	term_setup_cgi
+	key="$1"
+	case "$key" in ''|*[!0-9a-f]*) err "终端请求无效"; exit 1 ;; esac
+	[ "${#key}" -le 64 ] || { err "终端请求无效"; exit 1; }
+	mkdir -p "$TERM_DIR" || { err "无法创建终端运行目录"; exit 1; }
 	chmod 700 "$TERM_DIR" 2>/dev/null || true
-	token=$( { date +%s%N 2>/dev/null; cat /proc/sys/kernel/random/uuid 2>/dev/null; echo "$$"; } | md5sum 2>/dev/null | cut -c1-24 )
-	case "$token" in ''|*[!0-9a-f]*) token="$(date +%s)$$" ;; esac
+	if ! term_srv_alive; then
+		term_cleanup
+		term_server_start
+	fi
+	# 每次打开终端刷新令牌；旧标签页的旧令牌随即失效
+	token=$(term_gen_hex 32)
+	[ "${#token}" -ge 16 ] || token=$( { date +%s%N; echo "$$"; cat /proc/sys/kernel/random/uuid; } | md5sum | cut -c1-32 )
+	printf '%s' "$key" > "$TERM_DIR/key"
 	printf '%s' "$token" > "$TERM_DIR/token"
-	mkfifo "$TERM_DIR/in" || { rm -rf "$TERM_DIR"; err "无法创建终端会话管道"; exit 1; }
-	: > "$TERM_DIR/out"
-	printf '0' > "$TERM_DIR/pos"
-	printf '%s' "$(date +%s)" > "$TERM_DIR/last"
-	(
-		exec 3<>"$TERM_DIR/in"
-		exec ip netns exec "$NS" chroot "$ROOTFS" /usr/bin/env -i \
-			HOME=/root TERM=dumb PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-			/bin/sh -c 'cd /root 2>/dev/null || cd /; exec /bin/sh' <&3 >"$TERM_DIR/out" 2>&1
-	) &
-	printf '%s' "$!" > "$TERM_DIR/pid"
-	term_watch "$TERM_DIR" "$!"
-	printf '%s\n' "$token"
-}
-
-cmd_term_send() {
-	require_root
-	token="$1"; cmd="$2"
-	term_check "$token"
-	dir="$TERM_DIR"
-	pid=$(cat "$dir/pid" 2>/dev/null)
-	case "$pid" in ''|*[!0-9]*) err "终端会话已结束"; exit 1 ;; esac
-	kill -0 "$pid" 2>/dev/null || { err "终端会话已结束"; exit 1; }
-	[ "${#cmd}" -le 8192 ] || { err "命令过长（最多 8192 字节）"; exit 1; }
-	mkdir -p "$ROOTFS/tmp" 2>/dev/null || true
-	printf '%s\n' "$cmd" > "$ROOTFS/tmp/.lbx_term_cmd" || { err "无法写入命令"; exit 1; }
-	chmod 600 "$ROOTFS/tmp/.lbx_term_cmd" 2>/dev/null || true
-	printf '%s' "$(date +%s)" > "$dir/last"
-	if ! printf '. /tmp/.lbx_term_cmd\nprintf "\\036LBXDONE:%%s\\036\\n" "$PWD"\n' > "$dir/in" 2>/dev/null; then
-		err "写入终端会话失败"
-		exit 1
+	chmod 600 "$TERM_DIR/token" "$TERM_DIR/key" 2>/dev/null || true
+	port=$(cat "$TERM_DIR/port" 2>/dev/null)
+	info "PORT=$port"
+	info "TOKEN=$token"
+	tls_out=0
+	if grep -qs '"tls_cert":"/' "$TERM_DIR/config.json" 2>/dev/null; then
+		# 表示配置写了实际证书路径；由后端自检 tls
+		:
 	fi
-	info "ok"
-}
-
-cmd_term_read() {
-	require_root
-	token="$1"
-	term_check "$token"
-	dir="$TERM_DIR"
-	pos=$(cat "$dir/pos" 2>/dev/null)
-	case "$pos" in ''|*[!0-9]*) pos=0 ;; esac
-	pid=$(cat "$dir/pid" 2>/dev/null)
-	alive=0
-	case "$pid" in ''|*[!0-9]*) alive=0 ;; *) kill -0 "$pid" 2>/dev/null && alive=1 ;; esac
-	printf '%s' "$(date +%s)" > "$dir/last"
-	: > "$dir/chunk"
-	if [ -f "$dir/out" ]; then
-		tail -c +$((pos + 1)) "$dir/out" > "$dir/chunk" 2>/dev/null || true
-	fi
-	n=$(wc -c < "$dir/chunk" 2>/dev/null | tr -d ' ')
-	case "$n" in ''|*[!0-9]*) n=0 ;; esac
-	pos=$((pos + n))
-	printf '%s' "$pos" > "$dir/pos"
-	printf '#LBXTERM %s %s\n' "$pos" "$alive"
-	cat "$dir/chunk" 2>/dev/null || true
-	rm -f "$dir/chunk"
-}
-
-cmd_term_kill() {
-	require_root
-	token="$1"
-	term_check "$token"
-	dir="$TERM_DIR"
-	pid=$(cat "$dir/pid" 2>/dev/null)
-	if [ -n "$pid" ]; then
-		for d in /proc/[0-9]*; do
-			p=${d#/proc/}
-			[ "$p" = "$pid" ] && continue
-			pp=$(awk '{sub(/^.*\) /,""); print $2}' "$d/stat" 2>/dev/null)
-			# 非交互 shell 的子进程默认忽略 SIGINT，用 SIGTERM 中断正在运行的命令
-			[ "$pp" = "$pid" ] && { kill -TERM "$p" 2>/dev/null || true; }
-		done
-	fi
-	printf '%s' "$(date +%s)" > "$dir/last"
-	info "ok"
-}
-
-cmd_term_stop() {
-	require_root
-	token="$1"
-	dir="$TERM_DIR"
-	[ -d "$dir" ] || { info "ok"; return 0; }
-	if [ -n "$token" ] && [ "$(cat "$dir/token" 2>/dev/null)" != "$token" ]; then
-		err "终端会话已失效"
-		exit 1
-	fi
-	term_cleanup
-	info "ok"
+	[ -s "$TERM_DIR/tls.crt" ] && [ -s "$TERM_DIR/tls.key" ] && tls_out=1
+	info "TLS=$tls_out"
 }
 
 # ---------- root 密码 ----------
@@ -591,7 +643,7 @@ job_running() {
 
 cmd_install() {
 	require_root
-	term_cleanup
+	term_destroy
 	os="$1"; ver="$2"; pw="${3:-}"; force="${4:-0}"; disk="${5:-}"
 	[ -n "$os" ] && [ -n "$ver" ] || { err "用法: linuxbox install <系统> <版本> [密码] [强制重装=1] [硬盘ID]"; exit 1; }
 	[ -f "$CATALOG" ] || { err "缺少镜像目录 $CATALOG"; exit 1; }
@@ -896,7 +948,7 @@ cmd_disks() {
 
 cmd_uninstall() {
 	require_root
-	term_cleanup
+	term_destroy
 	keep=0
 	for a in "$@"; do
 		[ "$a" = "--keep-data" ] && keep=1
@@ -946,7 +998,8 @@ cmd_uninstall() {
 			fi
 		fi
 		rm -f /usr/lib/opkg/meta/linuxbox.json /lib/apk/meta/linuxbox.json \
-			/www/luci-static/resources/app-icons/linuxbox.png /tmp/cache/istore/installed.json 2>/dev/null || true
+			/www/luci-static/resources/app-icons/linuxbox.png /tmp/cache/istore/installed.json \
+			/www/cgi-bin/lbx-term 2>/dev/null || true
 		rm -rf "$STATE_DIR" /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null
 		rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true
 		[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
@@ -958,6 +1011,7 @@ cmd_uninstall() {
 	rm -f /usr/share/luci/menu.d/luci-app-linuxbox.json
 	rm -f /usr/share/rpcd/acl.d/luci-app-linuxbox.json
 	rm -rf /www/luci-static/resources/view/linuxbox
+	rm -f /www/linuxbox-term-cgi /www/cgi-bin/lbx-term
 	rm -f /www/luci-static/resources/app-icons/linuxbox.svg
 	rm -f /usr/lib/opkg/meta/linuxbox.json /lib/apk/meta/linuxbox.json \
 		/www/luci-static/resources/app-icons/linuxbox.png /tmp/cache/istore/installed.json 2>/dev/null || true
@@ -979,11 +1033,10 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
   ip                            仅输出 IP 地址
   shell                         进入子系统终端
   exec <命令...>                在子系统内执行命令
-  term-start                    创建页面「打开终端」会话（输出会话令牌）
-  term-send <令牌> <命令>        向终端会话发送命令
-  term-read <令牌>               读取终端新增输出
-  term-kill <令牌>               中断终端内正在运行的命令
-  term-stop <令牌>               结束终端会话
+  term-serve <请求ID>           启动并返回页面「打开终端」的 PTY WebSocket 端口与令牌
+  term-status                   输出网页终端后端状态（PORT/ALIVE）
+  term-setup-cgi                确保 uhttpd CGI 入口已配置（网页终端用）
+  term-stop                     结束网页终端后端并清理会话
   passwd <新密码>               设置子系统 root 密码
   catalog                       输出可安装的系统/版本（JSON）
   disks                         输出自动识别的硬盘列表（JSON）
@@ -1005,11 +1058,10 @@ case "$1" in
 	ip) shift; cmd_ip "$@" ;;
 	shell) shift; cmd_shell "$@" ;;
 	exec) shift; cmd_exec "$@" ;;
-	term-start) cmd_term_start ;;
-	term-send) shift; cmd_term_send "$@" ;;
-	term-read) shift; cmd_term_read "$@" ;;
-	term-kill) shift; cmd_term_kill "$@" ;;
-	term-stop) shift; cmd_term_stop "$@" ;;
+	term-serve) shift; cmd_term_serve "$@" ;;
+	term-status) cmd_term_status ;;
+	term-setup-cgi) require_root; term_setup_cgi; info "ok" ;;
+	term-stop) require_root; term_destroy; info "ok" ;;
 	passwd) shift; cmd_passwd "$@" ;;
 	catalog) shift; cmd_catalog "$@" ;;
 	disks) shift; cmd_disks "$@" ;;

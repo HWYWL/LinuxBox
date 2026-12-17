@@ -1,0 +1,65 @@
+#!/bin/sh
+# LinuxBox 网页终端配置接口（CGI，由 uhttpd cgi_prefix /cgi-bin 处理）
+#
+# 前端点击「打开终端」后请求本 CGI：/cgi-bin/lbx-term?id=<32位随机请求ID>
+#   1) 校验请求 ID 与同源 Origin
+#   2) 调用 /usr/sbin/linuxbox term-serve <请求ID> 按需启动终端后端（PTY + WebSocket，0.0.0.0 随机端口）
+#   3) 返回 JSON：{"port": NNNNN, "token": "<hex>", "tls": true|false}
+# 前端随后直接连接 ws(s)://<host>:<port>/ws/<token>；令牌每次打开都会轮换、后端校验令牌后才放行。
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+http_fail() {
+	_body="$2"
+	_len=${#_body}
+	printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: %s\r\nX-Content-Type-Options: nosniff\r\n\r\n%s' "$1" "$_len" "$_body"
+	exit 0
+}
+
+REQ_LINE=""
+ORIGIN=""
+HOST=""
+while IFS= read -r line; do
+	line=$(printf '%s' "$line" | tr -d '\r')
+	if [ -z "$REQ_LINE" ]; then
+		REQ_LINE="$line"
+		continue
+	fi
+	[ -z "$line" ] && break
+	name=$(printf '%s' "${line%%:*}" | tr 'A-Z' 'a-z' | tr -d ' \t')
+	val=$(printf '%s' "${line#*:}" | sed 's/^[ \t]*//')
+	case "$name" in
+		origin) ORIGIN="$val" ;;
+		host) HOST="$val" ;;
+	esac
+done
+[ -n "$ORIGIN" ] || ORIGIN="${HTTP_ORIGIN:-}"
+[ -n "$HOST" ] || HOST="${HTTP_HOST:-}"
+
+set -- $REQ_LINE
+METHOD="$1"; TARGET="$2"; VERSION="$3"
+if [ -z "$METHOD" ] && [ -n "$REQUEST_METHOD" ]; then
+	METHOD="$REQUEST_METHOD"
+	TARGET="${REQUEST_URI:-$TARGET}"
+fi
+[ "$METHOD" = "GET" ] || http_fail "405 Method Not Allowed" '{"error":"method not allowed"}'
+
+ID=$(printf '%s' "$TARGET" | sed -n 's/.*[?&]id=\([0-9a-f][0-9a-f]*\).*/\1/p' | head -1)
+[ -n "$ID" ] && [ "${#ID}" -ge 8 ] && [ "${#ID}" -le 64 ] || http_fail "403 Forbidden" '{"error":"missing request id"}'
+
+if [ -n "$ORIGIN" ] && [ "$ORIGIN" != "null" ]; then
+	_o=$(printf '%s' "$ORIGIN" | sed 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##; s#/.*$##; s#:80$##; s#:443$##' | tr 'A-Z' 'a-z')
+	_h=$(printf '%s' "$HOST" | sed 's#:80$##; s#:443$##' | tr 'A-Z' 'a-z')
+	[ "$_o" = "$_h" ] || http_fail "403 Forbidden" '{"error":"cross-origin request denied"}'
+fi
+
+OUT=$(/usr/sbin/linuxbox term-serve "$ID" 2>&1) || {
+	_msg=$(printf '%s' "$OUT" | tr -d '\r' | tail -n 1 | sed 's/"/\\"/g')
+	http_fail "503 Service Unavailable" "{\"error\":\"${_msg:-terminal backend unavailable}\"}"
+}
+_port=$(printf '%s\n' "$OUT" | sed -n 's/^PORT=\([0-9][0-9]*\)$/\1/p' | tail -n 1)
+_tok=$(printf '%s\n' "$OUT" | sed -n 's/^TOKEN=\([0-9a-f][0-9a-f]*\)$/\1/p' | tail -n 1)
+_tls=$(printf '%s\n' "$OUT" | sed -n 's/^TLS=\([01]\)$/\1/p' | tail -n 1)
+[ -n "$_port" ] && [ -n "$_tok" ] || http_fail "500 Internal Server Error" '{"error":"invalid terminal backend response"}'
+[ "$_tls" = "1" ] && _t=true || _t=false
+_body="{\"port\":${_port},\"token\":\"${_tok}\",\"tls\":${_t}}"
+printf 'Status: 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: %s\r\nX-Content-Type-Options: nosniff\r\n\r\n%s' "${#_body}" "$_body"

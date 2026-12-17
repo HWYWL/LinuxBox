@@ -9,11 +9,19 @@
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.2.15
+VERSION=0.2.16
 # 从 LuCI(rpcd) 启动时可能继承 umask 077，统一为 022，避免 rootfs 内文件（resolv.conf 等）只有 root 可读
 umask 022
 PKG_DIR=/usr/libexec/linuxbox
 CATALOG=$PKG_DIR/catalog.sh
+# 网页终端 CGI 软链 + uhttpd cgi_prefix（未安装任何系统时也要生效，所以在此处执行）
+ensure_term_cgi() {
+	[ -f /www/linuxbox-term-cgi ] && chmod 755 /www/linuxbox-term-cgi 2>/dev/null || true
+	mkdir -p /www/cgi-bin 2>/dev/null || true
+	ln -sf ../linuxbox-term-cgi /www/cgi-bin/lbx-term 2>/dev/null || true
+	[ -f "$STATUS_CLI" ] && [ -x "$STATUS_CLI" ] && "$STATUS_CLI" term-setup-cgi >/dev/null 2>&1 || true
+}
+ensure_term_cgi
 DISKS_SH=$PKG_DIR/disks.sh
 STATUS_CLI=/usr/sbin/linuxbox
 # 当前配置的数据目录 / 根文件系统（旧系统所在位置）

@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.16 (2026-12-17)
+
+- 终端弹窗改为真正的终端界面：内置 xterm.js（离线打包 `xterm.js` / `xterm.css` / `addon-fit.js`，无第三方网络依赖），直接把键盘输入写入子系统 PTY、把 PTY 输出原样回显——不再是「输入框 + 文本输出」，支持 Tab 补全、命令历史、作业控制（`jobs`）、Ctrl+C/Ctrl+D、全屏程序（vim/htop/top 等 ANSI 终端的正常渲染）、窗口自适应行数列数
+- 修复终端弹窗顶部 3px 蓝色装饰条：`.lbx-modal-ssh-card::before` 显式关闭（此前被通用弹窗卡片样式覆盖）
+- 后端改为真实 PTY WebSocket（纯 Python3 标准库零依赖：`/usr/libexec/linuxbox/lbx-term-py.py`）：
+  - `linuxbox term-serve <请求ID>` 按需启动后端（随机端口、随机令牌，文件权限 600），每次打开轮换令牌；`term-status` / `term-stop` / `term-setup-cgi`
+  - 在子系统 rootfs 挂载时把 `/dev/pts` 与宿主 devpts 共享（bind），并修正 devpts 实例不一致导致的 `not a tty`；进入 netns + chroot 后以交互登录 shell（`-l -i`）启动，起始目录 `/root`
+  - 后端支持 `wss`（HTTPS 页面）与 `ws`（HTTP 页面）同一端口：HTTPS 页面优先 wss，自签证书校验失败自动回退 ws；空闲 120s 或最后一个终端关闭 10s 后自动退出清理
+- 前端连接方式：`/cgi-bin/lbx-term?id=<随机ID>&t=…` CGI 只返回 `{port, token, tls}`（不传密码、不暴露 root 凭据），浏览器直连后端 WebSocket；uhttpd CGI 无法透传 WebSocket upgrade 头的问题因此绕开
+- 系统停止 / 重启 / 安装 / 卸载时 `term-stop` 一并清理终端后端与 PTY 子进程
+- 实测（OpenWrt 24.10.8 x86_64 + Edge/Chromium，Alpine 3.22.8）：`echo`/变量/引号、`cd` 与变量持久化、`clear`、Ctrl+C 中断 `sleep 30`、`jobs` 作业控制、退出重连、点击遮罩与 Esc 不关闭、仅右上角关闭后进程与端口回收、390px 移动端，全程无页面 JS 报错
+
 ## v0.2.15 (2026-12-17)
 
 - 顶部「复制 SSH 命令」旁新增「打开终端」按钮：子系统运行且 SSH 服务就绪时可用，停止 / 状态过期 / 其他操作进行中自动禁用

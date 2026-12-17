@@ -50,11 +50,15 @@ for f in $(grep -rlI "$(printf '\r')" "$MAIN/root" 2>/dev/null || true); do sed 
 sed -i "s/^VERSION=[0-9.]*$/VERSION=$VER/" "$MAIN/root/usr/sbin/linuxbox"
 sed -i "s/^VERSION=[0-9.]*$/VERSION=$VER/" "$MAIN/root/usr/libexec/linuxbox/install.sh"
 chmod 755 "$MAIN/root/usr/sbin/linuxbox" "$MAIN/root/etc/init.d/linuxbox" \
-	"$MAIN/root/usr/libexec/linuxbox/"*.sh "$MAIN/root/usr/libexec/linuxbox/udhcpc.script"
+	"$MAIN/root/usr/libexec/linuxbox/"*.sh "$MAIN/root/usr/libexec/linuxbox/udhcpc.script" \
+	"$MAIN/root/usr/libexec/linuxbox/lbx-term-py.py" "$MAIN/root/www/linuxbox-term-cgi"
 chmod 644 "$MAIN/root/usr/libexec/linuxbox/config.default" \
 	"$MAIN/root/usr/share/luci/menu.d/luci-app-linuxbox.json" \
 	"$MAIN/root/usr/share/rpcd/acl.d/luci-app-linuxbox.json" \
 	"$MAIN/root/www/luci-static/resources/view/linuxbox/main.js" \
+	"$MAIN/root/www/luci-static/resources/view/linuxbox/xterm.js" \
+	"$MAIN/root/www/luci-static/resources/view/linuxbox/xterm.css" \
+	"$MAIN/root/www/luci-static/resources/view/linuxbox/addon-fit.js" \
 	"$MAIN/root/www/luci-static/resources/app-icons/linuxbox.svg"
 mkdir -p "$MAIN/root/etc/config"
 cp "$MAIN/root/usr/libexec/linuxbox/config.default" "$MAIN/root/etc/config/linuxbox"
@@ -70,7 +74,10 @@ chmod 644 "$MAIN/root/lib/apk/packages/"*
 # ---------- 主程序包脚本 ----------
 cat > "$WORK/scripts/main-setup" <<'EOF'
 chmod 755 /usr/sbin/linuxbox /etc/init.d/linuxbox /usr/libexec/linuxbox/*.sh /usr/libexec/linuxbox/udhcpc.script 2>/dev/null || true
+chmod 755 /usr/libexec/linuxbox/lbx-term-py.py /www/linuxbox-term-cgi 2>/dev/null || true
 chmod 644 /etc/config/linuxbox /usr/libexec/linuxbox/config.default /usr/share/luci/menu.d/luci-app-linuxbox.json /usr/share/rpcd/acl.d/luci-app-linuxbox.json 2>/dev/null || true
+chmod 644 /www/luci-static/resources/view/linuxbox/xterm.js /www/luci-static/resources/view/linuxbox/xterm.css /www/luci-static/resources/view/linuxbox/addon-fit.js 2>/dev/null || true
+[ -x /usr/sbin/linuxbox ] && /usr/sbin/linuxbox term-setup-cgi >/dev/null 2>&1 || true
 [ -f /etc/config/linuxbox ] || { [ -f /usr/libexec/linuxbox/config.default ] && cp /usr/libexec/linuxbox/config.default /etc/config/linuxbox; }
 [ -x /etc/init.d/linuxbox ] && /etc/init.d/linuxbox enable >/dev/null 2>&1 || true
 rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache /tmp/luci-theme-cache 2>/dev/null || true
@@ -130,6 +137,7 @@ cat > "$WORK/scripts/post-deinstall" <<'EOF'
 [ -n "${IPKG_INSTROOT}" ] && exit 0
 rm -f /etc/config/linuxbox /etc/config/linuxbox-opkg 2>/dev/null || true
 rm -rf /tmp/run/linuxbox /tmp/luci-indexcache* /tmp/luci-modulecache /tmp/cache/istore/installed.json 2>/dev/null || true
+rm -f /www/cgi-bin/lbx-term 2>/dev/null || true
 rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true
 [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 exit 0
