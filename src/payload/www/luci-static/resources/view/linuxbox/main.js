@@ -183,6 +183,16 @@ function closeSVG() {
 	return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 }
 
+function maximizeSVG() {
+	return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+		'<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M9 4v5M4 9h5M15 20v-5M20 15h-5"/></svg>';
+}
+
+function restoreSVG() {
+	return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+		'<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.2"/><path d="M5.5 15.5H4.5A2 2 0 0 1 2.5 13.5v-9A2 2 0 0 1 4.5 2.5h9a2 2 0 0 1 2 2v1"/></svg>';
+}
+
 function termSVG() {
 	return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
 		'<rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M7 9.5l3 2.5-3 2.5M12.5 14.5h4.5"/></svg>';
@@ -2272,6 +2282,19 @@ return view.extend({
 			cancelBtn = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-modal-cancel' }, opt.cancelText || '取消');
 		}
 		var closeBtn = E('button', { 'class': 'lbx-modal-x', type: 'button', id: 'lbx-modal-x', 'aria-label': opt.closeLabel || '关闭对话框' }, closeSVG());
+		/* 可选：标题栏附加按钮（如终端弹窗的最大化/还原），由 opt.headButtons 传入 [{id, label, svg, onClick, hidden}] */
+		var headBtns = [];
+		if (opt.headButtons && opt.headButtons.length) {
+			for (var hb = 0; hb < opt.headButtons.length; hb++) {
+				(function(def) {
+					var b = E('button', { 'class': 'lbx-modal-x lbx-modal-hbtn' + (def.cls ? ' ' + def.cls : ''), type: 'button', id: def.id || ('lbx-modal-hb-' + hb), 'aria-label': def.label || '按钮' }, def.svg || '');
+					b.title = def.label || '';
+					if (def.hidden) b.hidden = true;
+					if (def.onClick) b.addEventListener('click', function(ev) { try { def.onClick(ev, b); } catch (e) { /* ignore */ } });
+					headBtns.push(b);
+				})(opt.headButtons[hb]);
+			}
+		}
 
 		var closed = false;
 		var close = function() {
@@ -2300,10 +2323,15 @@ return view.extend({
 			if (fn) fn();
 		});
 
+		var headRight = E('div', { 'class': 'lbx-modal-head-actions' }, [ closeBtn ]);
+		if (headBtns.length) {
+			/* 顺序：最大化/还原（主按钮邻位）在前，关闭在最右 */
+			for (var hb2 = headBtns.length - 1; hb2 >= 0; hb2--) headRight.insertBefore(headBtns[hb2], headRight.firstChild);
+		}
 		var children = [
 			E('div', { 'class': 'lbx-modal-head' }, [
 				E('div', { 'class': 'lbx-modal-title', id: 'lbx-modal-title' }, opt.title || '确认操作'),
-				closeBtn
+				headRight
 			]),
 			E('div', { 'class': 'lbx-modal-body', id: 'lbx-modal-body' }, opt.body || [])
 		];
@@ -2321,7 +2349,7 @@ return view.extend({
 		requestAnimationFrame(function() {
 			if (token === self._modalSeq && !closed) modal.classList.add('lbx-modal-show');
 		});
-		this.state.modal = { close: close, token: token, card: card, persistent: persistent };
+		this.state.modal = { close: close, token: token, card: card, persistent: persistent, headButtons: headBtns };
 		if (opt.onOpen) { try { opt.onOpen(card, close); } catch (e) { /* ignore */ } }
 		var focusTarget = opt.focusEl || (persistent ? closeBtn : ((opt.tone === 'danger' || opt.tone === 'warn') ? cancelBtn : okBtn));
 		requestAnimationFrame(function() {
@@ -2405,6 +2433,7 @@ return view.extend({
 		var t = {
 			gen: 0, stopped: false, ws: null, term: null, fit: null, ro: null,
 			host: host, osName: osName, ip: info.ip, ready: false, connected: false,
+			maximized: false, maxBtn: null,
 			statusEl: statusEl, statusTxt: statusTxt, reconnectBtn: reconnectBtn, screen: screen, termEl: termEl
 		};
 		this._term = t;
@@ -2416,12 +2445,66 @@ return view.extend({
 			persistent: true,
 			cardClass: 'lbx-modal-ssh-card',
 			closeLabel: '关闭终端',
-			onOpen: function() {
+			headButtons: [ {
+				id: 'lbx-modal-max', label: '最大化终端', svg: maximizeSVG(),
+				cls: 'lbx-modal-maxbtn',
+				onClick: function(ev) { if (ev) { ev.preventDefault(); ev.stopPropagation(); } self._termToggleMax(t); }
+			} ],
+			onOpen: function(card, closeFn) {
+				t.card = card;
+				t.closeFn = closeFn;
+				t.maxBtn = card.querySelector('#lbx-modal-max');
 				self._termBind(t);
 				self._termStart(t);
+				self._termApplyMax(t, false);
 			},
-			onClose: function() { self._termClose(t); }
+			onClose: function() {
+				var modalEl = t.card && t.card.parentNode;
+				if (modalEl && modalEl.classList) modalEl.classList.remove('lbx-modal-maxed');
+				self._termClose(t);
+			}
 		});
+	},
+
+	/* 终端弹窗最大化 / 还原：只切换卡片 CSS 类与按钮图标，随后重新 fit 终端的行列数并同步到 PTY */
+	_termApplyMax: function(t, on) {
+		var self = this;
+		if (!t || t.stopped) return;
+		t.maximized = !!on;
+		if (t.card) {
+			if (on) t.card.classList.add('lbx-modal-ssh-max');
+			else t.card.classList.remove('lbx-modal-ssh-max');
+		}
+		var modalEl = t.card && t.card.parentNode;
+		if (modalEl && modalEl.classList) {
+			if (on) modalEl.classList.add('lbx-modal-maxed');
+			else modalEl.classList.remove('lbx-modal-maxed');
+		}
+		var btn = t.maxBtn || (t.card && t.card.querySelector('#lbx-modal-max'));
+		if (btn) t.maxBtn = btn;
+		if (btn) {
+			btn.innerHTML = on ? restoreSVG() : maximizeSVG();
+			btn.setAttribute('aria-label', on ? '还原终端窗口' : '最大化终端');
+			btn.title = on ? '还原终端窗口' : '最大化终端';
+			btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+		}
+		t.maximized = !!on;
+		/* 等 CSS 过渡/布局稳定后再 fit 终端，保证 xterm 依据新尺寸计算行列 */
+		var refit = function() { if (t && !t.stopped) { self._termFit(t); self._termSyncSize(t); } };
+		requestAnimationFrame(function() { requestAnimationFrame(refit); });
+		setTimeout(refit, 120);
+		setTimeout(refit, 320);
+	},
+
+	_termSyncSize: function(t) {
+		if (!t || t.stopped || !t.term || !t.term.cols) return;
+		if (t.__lastCols === t.term.cols && t.__lastRows === t.term.rows) return;
+		t.__lastCols = t.term.cols; t.__lastRows = t.term.rows;
+		try { if (t.ws && t.ws.readyState === 1) { t.lastCols = 0; t.lastRows = 0; this._termSendResize(t, t.term.cols, t.term.rows); } } catch (e) { /* ignore */ }
+	},
+
+	_termToggleMax: function(t) {
+		this._termApplyMax(t, !(t && t.maximized));
 	},
 
 	_termBind: function(t) {
@@ -2514,7 +2597,7 @@ return view.extend({
 		/* 交互式全屏程序（vim/htop 等）启用备用屏幕时不会自动带入，这里在退出时恢复提示：靠 shell 自身完成 */
 		if (window.ResizeObserver) {
 			try {
-				t.ro = new ResizeObserver(function() { self._termFit(t); });
+				t.ro = new ResizeObserver(function() { self._termFit(t); self._termSyncSize(t); });
 				t.ro.observe(t.termEl);
 			} catch (e) { t.ro = null; }
 		}
@@ -3059,6 +3142,7 @@ return view.extend({
 #lbx-root .lbx-toast-warn { border-color: rgba(245, 205, 100, .55); }
 #lbx-root .lbx-modal { position: fixed; inset: 0; z-index: 9998; display: none; align-items: center; justify-content: center; padding: 20px; background: rgba(20, 22, 25, .55); backdrop-filter: blur(5px); opacity: 0; transition: opacity .18s ease; overscroll-behavior: contain; }
 #lbx-root .lbx-modal.lbx-modal-show { opacity: 1; }
+#lbx-root .lbx-modal.lbx-modal-maxed { padding: 0; background: #0a1017; backdrop-filter: none; }
 #lbx-root .lbx-modal-card { width: min(470px, 100%); max-height: 86vh; overflow: auto; overscroll-behavior: contain; background: var(--lbx-card); color: var(--lbx-ink); border: 1px solid var(--lbx-border); border-radius: 20px; padding: 20px 22px 18px; box-shadow: 0 30px 70px rgba(20, 22, 25, .35); transform: translateY(10px); transition: transform .2s ease; position: relative; }
 #lbx-root .lbx-modal-show .lbx-modal-card { transform: translateY(0); }
 #lbx-root .lbx-modal-card::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 3px; border-radius: 20px 20px 0 0; background: var(--lbx-accent); }
@@ -3082,6 +3166,9 @@ return view.extend({
 #lbx-root .lbx-modal-ssh-card .lbx-modal-head { flex: 0 0 auto; margin: 0; padding: 11px 12px 11px 16px; background: #111b26; border-bottom: 1px solid rgba(255,255,255,.08); }
 #lbx-root .lbx-modal-ssh-card .lbx-modal-title { font-size: 14px; font-weight: 700; color: #e8f1f7; letter-spacing: .3px; }
 #lbx-root .lbx-modal-ssh-card .lbx-modal-x { background: rgba(255,255,255,.08); color: #a9bccd; }
+#lbx-root .lbx-modal-head-actions { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+#lbx-root .lbx-modal-card.lbx-modal-ssh-card.lbx-modal-ssh-max { width: 100%; height: 100%; max-height: none; border-radius: 14px; }
+#lbx-root .lbx-modal-ssh-card .lbx-modal-x[hidden] { display: none; }
 #lbx-root .lbx-modal-ssh-card .lbx-modal-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; }
 #lbx-root .lbx-ssh-screen { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 #lbx-root .lbx-ssh-bar { flex: 0 0 auto; display: flex; align-items: center; gap: 9px; padding: 8px 14px; background: #0f1822; border-bottom: 1px solid rgba(255,255,255,.07); font-size: 12px; color: #93a7b9; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; min-width: 0; }
@@ -3125,6 +3212,7 @@ return view.extend({
 	#lbx-root .lbx-btn-danger-ghost:hover:not(:disabled) { border-color: var(--lbx-danger); background: var(--lbx-danger-bg); color: var(--lbx-danger); }
 	#lbx-root .lbx-modal-x:hover { color: var(--lbx-ink); background: var(--lbx-border); }
 	#lbx-root .lbx-modal-ssh-card .lbx-modal-x:hover { color: #ffffff; background: rgba(255,255,255,.16); }
+	#lbx-root .lbx-modal-ssh-card .lbx-modal-maxbtn:hover { color: #8fe6f5; background: rgba(60, 202, 224, .18); }
 	#lbx-root .lbx-ssh-reconnect:hover { background: rgba(60, 202, 224, .22); border-color: rgba(60, 202, 224, .7); }
 	#lbx-root .lbx-linkbtn:hover { border-color: rgba(24, 163, 186, .5); }
 	#lbx-root [data-tip]:hover::after { opacity: 1; transform: translateY(0); transition-delay: .35s; }
@@ -3218,6 +3306,7 @@ html[data-darkmode="true"] #lbx-root .lbx-job-actions .lbx-btn-danger-ghost { ba
 	#lbx-root .lbx-modal-foot { flex-direction: column-reverse; }
 	#lbx-root .lbx-modal-foot .lbx-btn { width: 100%; min-height: 46px; }
 	#lbx-root .lbx-modal-card.lbx-modal-ssh-card { width: 100%; height: min(80vh, 640px); max-height: 86vh; border-radius: 16px; }
+	#lbx-root .lbx-modal-card.lbx-modal-ssh-card.lbx-modal-ssh-max { width: 100%; height: 100%; max-height: none; border-radius: 0; }
 	#lbx-root .lbx-ssh-bar { gap: 7px; padding: 8px 10px; }
 	#lbx-root .lbx-ssh-term { padding: 8px 6px 6px 10px; }
 	#lbx-root .lbx-btn { min-height: 44px; }
