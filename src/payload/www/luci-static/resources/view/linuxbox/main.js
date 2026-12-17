@@ -632,8 +632,8 @@ return view.extend({
 		]);
 
 		/* ---------- 高级卡：资源限制 / 快照备份 / 服务控制 ---------- */
-		el.limitMem = E('input', { 'class': 'lbx-input lbx-limit-in', id: 'lbx-limit-mem', type: 'number', min: '0', max: '65536', step: '32', inputmode: 'numeric', placeholder: '0 = 不限（MB）', 'aria-label': '内存上限 MB' });
-		el.limitCpu = E('input', { 'class': 'lbx-input lbx-limit-in', id: 'lbx-limit-cpu', type: 'number', min: '0', max: '800', step: '10', inputmode: 'numeric', placeholder: '0 = 不限（%）', 'aria-label': 'CPU 上限百分比' });
+		el.limitMem = E('input', { 'class': 'lbx-input lbx-limit-in', id: 'lbx-limit-mem', type: 'number', min: '0', max: '65536', step: '32', inputmode: 'numeric', placeholder: '0 = 不限', 'aria-label': '内存上限 MB' });
+		el.limitCpu = E('input', { 'class': 'lbx-input lbx-limit-in', id: 'lbx-limit-cpu', type: 'number', min: '0', max: '800', step: '10', inputmode: 'numeric', placeholder: '0 = 不限', 'aria-label': 'CPU 上限百分比' });
 		el.btnSaveLimits = E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button', id: 'lbx-limits-save' }, '保存限制');
 		el.btnBackup = E('button', { 'class': 'lbx-btn', type: 'button', id: 'lbx-backup-now' }, '立即备份');
 		el.backupSel = E('select', { 'class': 'lbx-select', id: 'lbx-backup-list', 'aria-label': '备份文件列表' }, [ E('option', { value: '' }, '暂无备份') ]);
@@ -653,8 +653,8 @@ return view.extend({
 				E('div', { 'class': 'lbx-adv-sec' }, [
 					E('div', { 'class': 'lbx-adv-title' }, '资源限制与配额'),
 					E('div', { 'class': 'lbx-limit-row' }, [
-						E('label', { 'class': 'lbx-limit-field' }, [ E('span', {}, '内存上限'), el.limitMem, E('em', {}, 'MB') ]),
-						E('label', { 'class': 'lbx-limit-field' }, [ E('span', {}, 'CPU 上限'), el.limitCpu, E('em', {}, '%') ]),
+						E('label', { 'class': 'lbx-limit-field' }, [ E('span', {}, '内存上限'), E('span', { 'class': 'lbx-limit-ctl' }, [ el.limitMem, E('em', {}, 'MB') ]) ]),
+						E('label', { 'class': 'lbx-limit-field' }, [ E('span', {}, 'CPU 上限'), E('span', { 'class': 'lbx-limit-ctl' }, [ el.limitCpu, E('em', {}, '%') ]) ]),
 						el.btnSaveLimits
 					]),
 					el.limNote,
@@ -667,8 +667,7 @@ return view.extend({
 					E('div', { 'class': 'lbx-hint' }, '备份为子系统 rootfs 的 tar.gz（排除 /proc /sys /dev 与包缓存），保存在数据目录 backups/ 下；恢复需停止子系统。')
 				]),
 				E('div', { 'class': 'lbx-adv-sec lbx-svc-sec' }, [
-					E('div', { 'class': 'lbx-adv-title' }, [ '服务控制 ', el.svcNote ]),
-					E('div', { 'class': 'lbx-svc-head' }, [ el.btnSvcRefresh ]),
+					E('div', { 'class': 'lbx-adv-title lbx-svc-head' }, [ E('span', { 'class': 'lbx-svc-title' }, [ '服务控制 ', el.svcNote ]), el.btnSvcRefresh ]),
 					el.svcList
 				])
 			])
@@ -3530,13 +3529,19 @@ return view.extend({
 #lbx-root .lbx-adv-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 #lbx-root .lbx-adv-sec { min-width: 0; padding: 12px 14px; border: 1px solid var(--lbx-border); border-radius: 14px; background: var(--lbx-subtle); display: flex; flex-direction: column; gap: 8px; }
 #lbx-root .lbx-adv-title { font-size: 13px; font-weight: 800; color: var(--lbx-ink); }
-#lbx-root .lbx-limit-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
-#lbx-root .lbx-limit-field { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--lbx-muted); min-width: 0; }
-#lbx-root .lbx-limit-field em { font-style: normal; font-size: 11px; }
-#lbx-root .lbx-limit-row .lbx-input { width: 110px; }
+#lbx-root .lbx-limit-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: end; }
+#lbx-root .lbx-limit-field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--lbx-muted); min-width: 0; }
+#lbx-root .lbx-limit-field > span { font-weight: 600; }
+#lbx-root .lbx-limit-ctl { position: relative; display: flex; align-items: center; min-width: 0; }
+#lbx-root .lbx-limit-row .lbx-input { width: 100%; min-width: 0; height: 42px; padding: 0 46px 0 12px; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
+#lbx-root .lbx-limit-row .lbx-input::-webkit-outer-spin-button, #lbx-root .lbx-limit-row .lbx-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+#lbx-root .lbx-limit-ctl em { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 11.5px; font-weight: 700; color: var(--lbx-muted); pointer-events: none; }
+#lbx-root .lbx-limit-row .lbx-btn { grid-column: 1 / -1; width: 100%; }
 #lbx-root .lbx-backup-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 #lbx-root .lbx-backup-row .lbx-select { flex: 1 1 140px; min-width: 0; }
-#lbx-root .lbx-svc-head { display: flex; justify-content: flex-end; margin-top: -30px; }
+#lbx-root .lbx-svc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#lbx-root .lbx-svc-title { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; }
+#lbx-root .lbx-svc-head .lbx-btn { flex: 0 0 auto; }
 #lbx-root .lbx-svc-list { display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow-y: auto; }
 #lbx-root .lbx-svc-item { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--lbx-border); border-radius: 10px; background: var(--lbx-card); flex-wrap: wrap; }
 #lbx-root .lbx-svc-main { flex: 1 1 120px; min-width: 0; display: flex; flex-direction: column; }
