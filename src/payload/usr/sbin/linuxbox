@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.2.19
+VERSION=0.2.20
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
@@ -1307,6 +1307,34 @@ cmd_backups() {
 	echo ']'
 }
 
+cmd_backup_rm() {
+	require_root
+	bdir="$DATA_DIR/backups"
+	[ -n "$1" ] || { err "用法: linuxbox backup-rm <备份文件名>"; exit 1; }
+	rc=0
+	for _n in "$@"; do
+		# 仅允许备份目录下的 .tar.gz 文件名，禁止路径分隔符
+		case "$_n" in
+			""|.|..|*/*|*\\*) err "非法备份文件名: $_n"; rc=1; continue ;;
+			*.tar.gz|*.tgz) ;;
+			*) err "只能删除备份文件（*.tar.gz）: $_n"; rc=1; continue ;;
+		esac
+		_f="$bdir/$_n"
+		if [ ! -f "$_f" ]; then
+			err "备份不存在: $_n"
+			rc=1
+			continue
+		fi
+		if rm -f "$_f"; then
+			info "OK $_n"
+		else
+			err "删除失败: $_n"
+			rc=1
+		fi
+	done
+	[ "$rc" = 0 ]
+}
+
 cmd_uninstall() {
 	require_root
 	term_destroy
@@ -1401,6 +1429,7 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
   limits [内存MB CPU%]          查看或设置资源限制（cgroup v2）
   backups                       列出备份文件（JSON）
   backup <文件> [--no-cache]    备份子系统 rootfs 为 tar.gz 快照
+  backup-rm <备份文件名...>     删除 backups/ 下的备份文件
   services                      列出子系统内服务（JSON）
   service <动作> <服务名>       启动/停止/重启/启停自启（start|stop|restart|enable|disable）
   restore <文件> [--force]      从 tar.gz 快照恢复子系统 rootfs（需先停止或 --force）
@@ -1431,6 +1460,7 @@ case "$1" in
 	term-stop) require_root; term_destroy; info "ok" ;;
 	limits) shift; cmd_limits "$@" ;;
 	backups) cmd_backups ;;
+	backup-rm) shift; cmd_backup_rm "$@" ;;
 	backup) shift; cmd_backup "$@" ;;
 	services) cmd_services ;;
 	service) shift; cmd_service "$@" ;;

@@ -638,6 +638,7 @@ return view.extend({
 		el.btnBackup = E('button', { 'class': 'lbx-btn', type: 'button', id: 'lbx-backup-now' }, '立即备份');
 		el.backupSel = E('select', { 'class': 'lbx-select', id: 'lbx-backup-list', 'aria-label': '备份文件列表' }, [ E('option', { value: '' }, '暂无备份') ]);
 		el.btnRestore = E('button', { 'class': 'lbx-btn lbx-btn-danger-ghost', type: 'button', id: 'lbx-backup-restore' }, '从此备份恢复');
+		el.btnBackupDel = E('button', { 'class': 'lbx-btn lbx-btn-danger-ghost', type: 'button', id: 'lbx-backup-delete', title: '删除选中的备份' }, '删除备份');
 		el.backupInfo = E('span', { 'class': 'lbx-hint', id: 'lbx-backup-info' }, '');
 		el.svcList = E('div', { 'class': 'lbx-svc-list', id: 'lbx-svc-list' }, []);
 		el.btnSvcRefresh = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-svc-refresh' }, '刷新服务');
@@ -662,7 +663,8 @@ return view.extend({
 				]),
 				E('div', { 'class': 'lbx-adv-sec' }, [
 					E('div', { 'class': 'lbx-adv-title' }, '快照与备份'),
-					E('div', { 'class': 'lbx-backup-row' }, [ el.btnBackup, el.backupSel, el.btnRestore ]),
+					E('div', { 'class': 'lbx-backup-row' }, [ el.btnBackup, el.backupSel ]),
+					E('div', { 'class': 'lbx-backup-row lbx-backup-acts' }, [ el.btnRestore, el.btnBackupDel ]),
 					el.backupInfo,
 					E('div', { 'class': 'lbx-hint' }, '备份为子系统 rootfs 的 tar.gz（排除 /proc /sys /dev 与包缓存），保存在数据目录 backups/ 下；恢复需停止子系统。')
 				]),
@@ -959,6 +961,7 @@ return view.extend({
 		if (this.el.btnSaveLimits) this.el.btnSaveLimits.addEventListener('click', function() { self.saveLimits(); });
 		if (this.el.btnBackup) this.el.btnBackup.addEventListener('click', function() { self.makeBackup(); });
 		if (this.el.btnRestore) this.el.btnRestore.addEventListener('click', function() { self.restoreBackup(); });
+		if (this.el.btnBackupDel) this.el.btnBackupDel.addEventListener('click', function() { self.deleteBackup(); });
 		if (this.el.btnSvcRefresh) this.el.btnSvcRefresh.addEventListener('click', function() { self.loadServices(true); });
 		this.el.btnUninstall.addEventListener('click', function() {
 			if (self.isBusy() || self.isJobRunning()) return;
@@ -1499,11 +1502,13 @@ return view.extend({
 				sel.appendChild(E('option', { value: '' }, '暂无备份'));
 				sel.disabled = true;
 				if (self.el.btnRestore) self.el.btnRestore.disabled = true;
+				if (self.el.btnBackupDel) self.el.btnBackupDel.disabled = true;
 				setText(self.el.backupInfo, '');
 				return;
 			}
 			sel.disabled = false;
-			if (self.el.btnRestore) self.el.btnRestore.disabled = !!(self.state.info && self.state.info.running) ? false : false;
+			if (self.el.btnRestore) self.el.btnRestore.disabled = false;
+			if (self.el.btnBackupDel) self.el.btnBackupDel.disabled = false;
 			for (var i = 0; i < list.length; i++) {
 				var b = list[i];
 				var label = (b.name || '') + ' · ' + fmtKB(Math.round((Number(b.size) || 0) / 1024)) + (b.mtime ? (' · ' + b.mtime) : '');
@@ -1545,6 +1550,21 @@ return view.extend({
 				self.refresh(true);
 			}).catch(function(e) {
 				self.toast('恢复失败：' + (e && e.message ? e.message : e), 'err', 4000);
+			});
+		}, '取消');
+	},
+
+	deleteBackup: function() {
+		var self = this;
+		var name = this.el.backupSel ? this.el.backupSel.value : '';
+		if (!name) { this.toast('请选择要删除的备份', 'warn', 2500); return; }
+		this.modalConfirm('删除备份', '将永久删除备份「' + name + '」，删除后无法恢复。', '删除备份', 'danger', function() {
+			self._advExec(['backup-rm', name]).then(function(r) {
+				if (!r.ok) { self.toast('删除失败：' + (r.err || r.out || '未知错误'), 'err', 5000); return; }
+				self.toast('已删除备份：' + name, 'ok', 3500);
+				self.refreshBackups();
+			}).catch(function(e) {
+				self.toast('删除失败：' + (e && e.message ? e.message : e), 'err', 4000);
 			});
 		}, '取消');
 	},
@@ -2742,6 +2762,19 @@ return view.extend({
 		t.keybar = t.screen.querySelector('#lbx-ssh-keybar');
 		t.toastEl = t.screen.querySelector('#lbx-ssh-toast');
 		t.ctxEl = t.screen.querySelector('#lbx-ctxmenu');
+		/* 原生 paste 事件（右键菜单点击 / Ctrl+Shift+V / 浏览器菜单粘贴）：
+		 *  - 浏览器带出文本时 xterm 已通过 onData 送达，这里只清零待确认标记；
+		 *  - HTTP 非安全上下文里部分浏览器允许粘贴事件但不带数据（clipboardData 为空），此时由这里
+		 *    以 `t.__pasteSeq > 0` 识别并弹出一次温和提示，避免「什么都没发生」的困惑。 */
+		t.screen.addEventListener('paste', function(ev) {
+			t.__pasteSeq = 0; /* 原生 paste 已到达：取消 _termPaste 的兜底定时器 */
+			var cd = ev && ev.clipboardData;
+			var data = '';
+			try { data = cd ? cd.getData('text/plain') : ''; } catch (e) { data = ''; }
+			/* 部分浏览器在 HTTP / 无头环境下允许 paste 事件但不带数据：给一次明确的权限提示，
+			 * 不误报成「浏览器不支持」；HTTPS 下带数据则静默通过 */
+			if (!data) self._termToast(t, '未能读取剪贴板，请允许浏览器访问剪贴板或改用 HTTPS 页面', 2400);
+		}, true);
 		/* 点击终端区域：允许拖选复制；否则把焦点交还终端，便于直接输入 */
 		t.screen.addEventListener('mousedown', function(ev) {
 			if (t.stopped) return;
@@ -2779,11 +2812,10 @@ return view.extend({
 				try { if (t.term) t.term.focus(); } catch (e) { /* ignore */ }
 			});
 		}
-		/* 右键：弹出复制/粘贴菜单；普通浏览器右键默认菜单被替换，选中文本时优先「粘贴」 */
+		/* 右键：弹出复制/粘贴菜单；菜单按钮在内部走原生粘贴事件（浏览器授予用户激活），不阻止默认行为 */
 		t.screen.addEventListener('contextmenu', function(ev) {
 			if (t.stopped) return;
-			var tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : '';
-			if (tag === 'button') return;
+			if (ev.target && ev.target.closest && (ev.target.closest('#lbx-ssh-keybar') || ev.target.closest('#lbx-ctxmenu'))) return;
 			ev.preventDefault();
 			self._termShowCtx(t, ev.clientX, ev.clientY);
 		});
@@ -2793,20 +2825,28 @@ return view.extend({
 			self._termHideCtx(t);
 		}, true);
 		if (t.ctxEl) {
+			/* 菜单项：mousedown 阻止默认行为避免焦点丢失/文本选区塌缩；click 保持默认行为（user activation），菜单不拦截 paste 冒泡 */
+			t.ctxEl.addEventListener('mousedown', function(ev) { if (ev.target && ev.target.closest && ev.target.closest('.lbx-ctxitem')) ev.preventDefault(); });
 			t.ctxEl.addEventListener('click', function(ev) {
 				var b = ev.target && ev.target.closest ? ev.target.closest('.lbx-ctxitem') : null;
 				if (!b) return;
 				var act = b.getAttribute('data-act');
 				self._termHideCtx(t);
+				var keepFocus = true;
 				if (act === 'copy') self._termCopySelection(t);
-				else if (act === 'paste') self._termPaste(t);
-				else if (act === 'selectall') {
+				else if (act === 'paste') {
+					/* 不再依赖「聚焦终端等浏览器原生粘贴」：点击是受信任手势，直接用 Clipboard API 读剪贴板；
+					 * HTTP 非安全上下文没有 readText 时走 execCommand('paste') 兜底，仍不行才提示 */
+					self._termPaste(t);
+					try { if (t.term) t.term.focus(); } catch (e) { /* ignore */ }
+					keepFocus = false;
+				} else if (act === 'selectall') {
 					try { if (t.term) t.term.selectAll(); } catch (e) { /* ignore */ }
 					self._termCopySelection(t);
 				} else if (act === 'clear') {
 					try { if (t.term) t.term.clear(); } catch (e) { /* ignore */ }
 				}
-				try { if (t.term) t.term.focus(); } catch (e) { /* ignore */ }
+				if (keepFocus) { try { if (t.term) t.term.focus(); } catch (e) { /* ignore */ } }
 			});
 		}
 		t.reconnectBtn.addEventListener('click', function() {
@@ -2882,24 +2922,52 @@ return view.extend({
 		this._termCopyText(t, sel);
 	},
 
+	/* 粘贴：不再用「先读剪贴板再写入」的旧方式（HTTP 非安全上下文没有 navigator.clipboard，会误报不支持），
+	 * 而是依赖浏览器原生 paste 事件（由 xterm 的 textarea 接收并通过 onData 写入 PTY）：
+	 *  - 右键菜单「粘贴」是受信任点击，浏览器会允许对已聚焦终端执行原生粘贴；
+	 *  - Ctrl+Shift+V / Shift+Insert 交给浏览器默认处理（Ctrl+Shift+V 在多数浏览器是「无格式粘贴」语义）。
+	 * 仅在浏览器拒绝（无原生 paste 到达）时给出一次温和提示。 */
 	_termPaste: function(t) {
 		var self = this;
 		if (!t || t.stopped) return;
+		var seq = (t.__pasteSeq = (t.__pasteSeq || 0) + 1);
+		t.__pasteAt = Date.now();
 		var insert = function(txt) {
-			if (txt) self._termSendInput(t, String(txt));
-			try { if (t.term) t.term.focus(); } catch (e) { /* ignore */ }
+			if (!txt) return;
+			t.__pasteSeq = 0; /* 已插入：取消兜底定时器 */
+			var s = String(txt);
+			if (s.indexOf('\r') >= 0 && s.indexOf('\n') < 0) s = s.replace(/\r/g, '\r\n');
+			self._termSendInput(t, s);
 		};
+		/* 1) Clipboard API（HTTPS / localhost 安全上下文） */
 		try {
 			if (navigator.clipboard && navigator.clipboard.readText) {
-				navigator.clipboard.readText().then(function(txt) {
-					insert(txt);
-				}, function() {
-					self._termToast(t, '无法读取剪贴板，请用 Ctrl+Shift+V 粘贴', 2200);
-				});
+				navigator.clipboard.readText().then(insert, function() { /* 无权限：转兜底 */ });
 				return;
 			}
 		} catch (e) { /* ignore */ }
-		this._termToast(t, '当前浏览器不支持读取剪贴板，请用 Ctrl+Shift+V 粘贴', 2200);
+		/* 2) 非安全上下文（HTTP）：execCommand('paste') 在部分浏览器可用 */
+		var legacy = function() {
+			try {
+				var ta = document.createElement('textarea');
+				ta.setAttribute('aria-hidden', 'true');
+				ta.style.position = 'fixed'; ta.style.left = '-9999px'; ta.style.top = '0';
+				document.body.appendChild(ta);
+				ta.focus();
+				var ok = false;
+				try { ok = document.execCommand('paste'); } catch (e) { ok = false; }
+				var v = ta.value;
+				document.body.removeChild(ta);
+				if (ok && v) { insert(v); return true; }
+			} catch (e) { /* ignore */ }
+			return false;
+		};
+		if (legacy()) return;
+		/* 3) 都不行：给一次温和提示（说明改用 HTTPS 或手动快捷键，不再误报「浏览器不支持」） */
+		setTimeout(function() {
+			if (t.__pasteSeq !== seq) return;
+			self._termToast(t, '无法读取剪贴板，请改用 HTTPS 页面或手动 Ctrl+Shift+V 粘贴', 2400);
+		}, 600);
 	},
 
 	_termShowCtx: function(t, x, y) {
@@ -2987,14 +3055,14 @@ return view.extend({
 		/* 键盘快捷键：Ctrl+Shift+C 复制选中、Ctrl+Shift+V 粘贴、Ctrl+Insert 复制、Shift+Insert 粘贴 */
 		try {
 			term.attachCustomKeyEventHandler(function(ev) {
-				if (ev.type !== 'keydown') return true;
+				/* 粘贴（Ctrl+Shift+V / Shift+Insert / 右键菜单「粘贴」）完全不拦截：统一交给浏览器原生粘贴流程
+				 * （xterm 的隐藏 textarea 收到 paste 事件后经 onData → PTY；内容/提示由 _termBind 的 paste 监听处理） */
+				if (ev.type === 'paste' || ev.type !== 'keydown') return true;
 				var k = (ev.key || '').toLowerCase();
+				/* Ctrl+V 被浏览器保留给终端粘贴语义（xterm 会当作字面 ^V 发送），这里把「粘贴」快捷键显式放行给默认浏览器行为 */
+				if (ev.ctrlKey && ev.shiftKey && k === 'v') return true;
 				if ((ev.ctrlKey && ev.shiftKey && k === 'c') || (ev.ctrlKey && k === 'insert' && !ev.shiftKey)) {
 					if (term.hasSelection && term.hasSelection()) self._termCopySelection(t);
-					return false;
-				}
-				if ((ev.ctrlKey && ev.shiftKey && k === 'v') || (ev.shiftKey && k === 'insert' && !ev.ctrlKey)) {
-					self._termPaste(t);
 					return false;
 				}
 				if (ev.ctrlKey && ev.shiftKey && k === 'a') {
@@ -3539,6 +3607,8 @@ return view.extend({
 #lbx-root .lbx-limit-row .lbx-btn { grid-column: 1 / -1; width: 100%; }
 #lbx-root .lbx-backup-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 #lbx-root .lbx-backup-row .lbx-select { flex: 1 1 140px; min-width: 0; }
+#lbx-root .lbx-backup-acts { justify-content: flex-start; }
+#lbx-root .lbx-backup-acts .lbx-btn { flex: 1 1 0; min-width: 0; padding-left: 10px; padding-right: 10px; }
 #lbx-root .lbx-svc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #lbx-root .lbx-svc-title { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; }
 #lbx-root .lbx-svc-head .lbx-btn { flex: 0 0 auto; }

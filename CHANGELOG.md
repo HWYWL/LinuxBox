@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.20 (2026-12-17)
+
+- 终端粘贴修复：不再用「navigator.clipboard.readText 不可用就报浏览器不支持读取剪贴板」的旧逻辑，右键菜单「粘贴」改为：
+  - 安全上下文（HTTPS / localhost）：直接 `navigator.clipboard.readText()` 读取并写入 PTY
+  - HTTP 非安全上下文（没有 `navigator.clipboard`）：尝试 `document.execCommand('paste')` 兜底；仍失败才给一次温和提示「无法读取剪贴板，请改用 HTTPS 页面或手动 Ctrl+Shift+V 粘贴」，不再误报浏览器不支持
+  - 写入前统一 `\r` → `\r\n`；带 `__pasteSeq` 取消机制，成功插入后不再弹提示、不与原生 paste 事件重复发送
+  - Ctrl+Shift+V / Shift+Insert 不再被自定义处理器拦截，交由浏览器默认粘贴；原生 `paste` 事件带出内容时静默通过，浏览器允许事件但不给数据时只提示一次
+  - 右键菜单项在 `mousedown` 阻止焦点/选区塌缩、`click` 保留默认行为并同步聚焦终端，菜单自身不拦截 paste 冒泡
+- 备份删除：高级设置「快照与备份」新增「删除备份」按钮（与「从此备份恢复」同排），选中备份 → 二次确认（危险样式）→ 删除并刷新列表与计数；无备份时置灰
+  - 后端新增 `linuxbox backup-rm <备份文件名...>`：仅允许 `backups/` 下 `*.tar.gz`/`*.tgz`，拒绝路径分隔符/`..`/非备份后缀，不存在报错；`usage` 已补充
+- 实测（OpenWrt 24.10.8 x86_64 + Edge/Chromium）：HTTPS 下右键菜单粘贴与 Ctrl+Shift+V 均只写入一次 PTY；HTTP 下右键粘贴不再出现「浏览器不支持」字样，改为提示改用 HTTPS/Ctrl+Shift+V，且不会重复输入；`backup-rm` 正确拒绝 `../etc/passwd`、`/etc/passwd`、`foo.txt` 与不存在文件，页面删除确认/取消与计数刷新正确；无页面 JS 报错
+
 ## v0.2.19 (2026-12-17)
 
 - 修复「高级设置 → 资源限制与配额」布局错位：内存上限 / CPU 上限改为等宽两列网格（`minmax(0,1fr)`），单位 MB / % 内嵌在输入框右侧（`padding-right` 预留），去掉原生数字框上下箭头，占位文案精简为「0 = 不限」；「保存限制」按钮独占整行通栏，不再与输入框挤在一起，输入框与按钮均不再互相遮挡；「服务控制」标题行内的服务计数与「刷新服务」按钮改为同一行两端对齐（`justify-content: space-between`），不再用负 `margin-top` 叠放
