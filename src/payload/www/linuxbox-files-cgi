@@ -1,0 +1,129 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+# LinuxBox 子系统文件管理 CGI（uhttpd /cgi-bin/lbx-files），代理到 /usr/sbin/linuxbox files-*：
+#   GET  /cgi-bin/lbx-files?action=list&path=/etc          -> JSON 目录列表
+#   GET  /cgi-bin/lbx-files?action=read&path=/etc/hosts    -> JSON {path,size,content}
+#   POST /cgi-bin/lbx-files?action=write&path=/etc/hosts   -> 请求体为文件文本内容，返回 {"ok":true}
+#   POST /cgi-bin/lbx-files?action=delete&path=/tmp/x      -> 删除文件或空目录
+# 安全：同源校验 + 路径白名单（etc/root/tmp/opt/var/home）由 /usr/sbin/linuxbox 统一校验；
+#       CGI 只负责解析参数、转发 stdin/stdout，不拼 shell。
+import json
+import os
+import subprocess
+import sys
+import urllib.parse
+
+LBX = "/usr/sbin/linuxbox"
+MAX_BODY = 2 * 1024 * 1024
+
+
+def split_qs(qs):
+    out = {}
+    for kv in qs.split("&"):
+        if not kv:
+            continue
+        k, _, v = kv.partition("=")
+        out[urllib.parse.unquote_plus(k)] = urllib.parse.unquote_plus(v)
+    return out
+
+
+def reply(status, obj):
+    body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    sys.stdout.write("Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n"
+                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+                     "Content-Length: %d\r\nConnection: close\r\n\r\n" % (status, len(body)))
+    sys.stdout.flush()
+    sys.stdout.buffer.write(body)
+    sys.stdout.buffer.flush()
+    sys.exit(0)
+
+
+def same_origin():
+    origin = os.environ.get("HTTP_ORIGIN", "")
+    host = os.environ.get("HTTP_HOST", "")
+    if not origin or origin == "null" or not host:
+        return True
+    o = urllib.parse.urlparse(origin)
+    return o.netloc.lower() == host.lower()
+
+
+def run_lbx(args, data=None):
+    try:
+        p = subprocess.run([LBX] + args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    except Exception as e:
+        return 1, b"", ("执行失败: %s" % e).encode("utf-8")
+    return p.returncode, p.stdout, p.stderr
+
+
+def main():
+    if not same_origin():
+        reply("403 Forbidden", {"error": "cross-origin request denied"})
+    method = os.environ.get("REQUEST_METHOD", "GET").upper()
+    qs = split_qs(os.environ.get("QUERY_STRING", ""))
+    action = qs.get("action", "")
+    path = qs.get("path", "") or "/etc"
+    if not path.startswith("/"):
+        path = "/" + path
+
+    if action == "list":
+        if method != "GET":
+            reply("405 Method Not Allowed", {"error": "method not allowed"})
+        rc, out, err = run_lbx(["files-list", path])
+        if rc != 0:
+            msg = (err.decode("utf-8", "replace").strip() or "读取目录失败")
+            reply("400 Bad Request", {"error": msg})
+        try:
+            obj = json.loads(out.decode("utf-8"))
+        except Exception as e:
+            reply("500 Internal Server Error", {"error": "目录数据解析失败: %s" % e})
+        reply("200 OK", obj)
+
+    if action == "read":
+        if method != "GET":
+            reply("405 Method Not Allowed", {"error": "method not allowed"})
+        rc, out, err = run_lbx(["files-read", path])
+        if rc != 0:
+            msg = (err.decode("utf-8", "replace").strip() or "读取文件失败")
+            reply("400 Bad Request", {"error": msg})
+        try:
+            obj = json.loads(out.decode("utf-8"))
+        except Exception as e:
+            reply("500 Internal Server Error", {"error": "文件数据解析失败: %s" % e})
+        reply("200 OK", obj)
+
+    if action == "write":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"error": "method not allowed"})
+        try:
+            clen = int(os.environ.get("CONTENT_LENGTH") or 0)
+        except ValueError:
+            clen = 0
+        if clen > MAX_BODY:
+            reply("413 Payload Too Large", {"error": "文件内容过大（最大 2MB）"})
+        data = sys.stdin.buffer.read(clen) if clen > 0 else b""
+        rc, out, err = run_lbx(["files-write", path], data)
+        if rc != 0:
+            msg = (err.decode("utf-8", "replace").strip() or "保存失败")
+            reply("400 Bad Request", {"error": msg})
+        reply("200 OK", {"ok": True, "path": path})
+
+    if action == "delete":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"error": "method not allowed"})
+        try:
+            clen = int(os.environ.get("CONTENT_LENGTH") or 0)
+            if 0 < clen <= MAX_BODY:
+                sys.stdin.buffer.read(clen)
+        except Exception:
+            pass
+        rc, out, err = run_lbx(["files-delete", path])
+        if rc != 0:
+            msg = (err.decode("utf-8", "replace").strip() or "删除失败")
+            reply("400 Bad Request", {"error": msg})
+        reply("200 OK", {"ok": True, "path": path})
+
+    reply("400 Bad Request", {"error": "unknown action"})
+
+
+if __name__ == "__main__":
+    main()

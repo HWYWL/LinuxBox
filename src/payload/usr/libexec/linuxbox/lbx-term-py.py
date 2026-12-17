@@ -702,6 +702,14 @@ def main():
     if not cfg_path or not port:
         log("usage: lbx-term-py.py <config.json> <port> [ready_file] [idle]")
         sys.exit(2)
+    # 自身加入资源限制 cgroup（linuxbox/limits）；失败忽略（例如 cgroup 未启用）
+    try:
+        _cgp = "/sys/fs/cgroup/linuxbox/limits/cgroup.procs"
+        if os.path.exists(_cgp):
+            with open(_cgp, "w") as _f:
+                _f.write(str(os.getpid()))
+    except Exception:
+        pass
     # 令牌文件每次握手时读取（cmd_term_serve 每次打开终端都会轮换），不缓存启动时的旧值
     srv = Server(cfg_path, "", ready_path)
     signal.signal(signal.SIGTERM, srv.stop)

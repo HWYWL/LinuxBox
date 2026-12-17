@@ -10,6 +10,14 @@ var SRC_URL = 'https://github.com/HWYWL/LinuxBox';
 var DRAFT_KEY = 'lbx:draft:v1';
 var SNAP_KEY = 'lbx:snap:v1';
 
+function fmtBytes(b) {
+	b = Number(b) || 0;
+	if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB';
+	if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+	if (b >= 1024) return Math.round(b / 1024) + ' KB';
+	return b + ' B';
+}
+
 function fmtKB(kb) {
 	kb = Number(kb) || 0;
 	if (kb >= 1048576) return (kb / 1048576).toFixed(1) + ' GB';
@@ -635,15 +643,45 @@ return view.extend({
 		el.limitMem = E('input', { 'class': 'lbx-input lbx-limit-in', id: 'lbx-limit-mem', type: 'number', min: '0', max: '65536', step: '32', inputmode: 'numeric', placeholder: '0 = 不限', 'aria-label': '内存上限 MB' });
 		el.limitCpu = E('input', { 'class': 'lbx-input lbx-limit-in', id: 'lbx-limit-cpu', type: 'number', min: '0', max: '800', step: '10', inputmode: 'numeric', placeholder: '0 = 不限', 'aria-label': 'CPU 上限百分比' });
 		el.btnSaveLimits = E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button', id: 'lbx-limits-save' }, '保存限制');
+		el.btnSyncLimitsCg = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-limits-migrate', title: '把已运行的子系统进程并入资源限制分组' }, '立即生效');
 		el.btnBackup = E('button', { 'class': 'lbx-btn', type: 'button', id: 'lbx-backup-now' }, '立即备份');
 		el.backupSel = E('select', { 'class': 'lbx-select', id: 'lbx-backup-list', 'aria-label': '备份文件列表' }, [ E('option', { value: '' }, '暂无备份') ]);
 		el.btnRestore = E('button', { 'class': 'lbx-btn lbx-btn-danger-ghost', type: 'button', id: 'lbx-backup-restore' }, '从此备份恢复');
 		el.btnBackupDel = E('button', { 'class': 'lbx-btn lbx-btn-danger-ghost', type: 'button', id: 'lbx-backup-delete', title: '删除选中的备份' }, '删除备份');
+		el.btnBackupDl = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-backup-download', title: '下载选中的备份到本地' }, '下载');
+		el.btnBackupRen = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-backup-rename', title: '重命名选中的备份' }, '重命名');
 		el.backupInfo = E('span', { 'class': 'lbx-hint', id: 'lbx-backup-info' }, '');
 		el.svcList = E('div', { 'class': 'lbx-svc-list', id: 'lbx-svc-list' }, []);
 		el.btnSvcRefresh = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-svc-refresh' }, '刷新服务');
 		el.svcNote = E('span', { 'class': 'lbx-hint', id: 'lbx-svc-note' }, '');
 		el.limNote = E('span', { 'class': 'lbx-hint', id: 'lbx-limit-note' }, '');
+
+		/* ---------- 子系统文件管理 ---------- */
+		el.fmPath = E('input', { 'class': 'lbx-input lbx-fm-path', id: 'lbx-fm-path', type: 'text', value: '/etc', spellcheck: 'false', autocomplete: 'off', 'aria-label': '子系统内路径' });
+		el.fmGo = E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button', id: 'lbx-fm-go' }, '打开');
+		el.fmUp = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-fm-up', title: '返回上一级目录' }, '上一级');
+		el.fmRefresh = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-fm-refresh', title: '刷新目录' }, '刷新');
+		el.fmList = E('div', { 'class': 'lbx-fm-list', id: 'lbx-fm-list' }, []);
+		el.fmNote = E('span', { 'class': 'lbx-hint', id: 'lbx-fm-note' }, '可浏览 /etc、/root、/tmp、/opt、/var、/home，编辑或新建文本文件（关键系统文件只读）。');
+		el.fmEditorTitle = E('span', { 'class': 'lbx-fm-editor-title', id: 'lbx-fm-editor-title' }, '编辑文件');
+		el.fmEditorClose = E('button', { 'class': 'lbx-btn lbx-btn-ghost lbx-btn-mini', type: 'button', id: 'lbx-fm-editor-close' }, '关闭');
+		el.fmContent = E('textarea', { 'class': 'lbx-fm-textarea', id: 'lbx-fm-content', spellcheck: 'false', 'aria-label': '文件内容' }, '');
+		el.fmSave = E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button', id: 'lbx-fm-save' }, '保存');
+		el.fmEditorNote = E('span', { 'class': 'lbx-hint', id: 'lbx-fm-editor-note' }, '');
+		el.fmEditor = E('div', { 'class': 'lbx-fm-editor', id: 'lbx-fm-editor', hidden: '' }, [
+			E('div', { 'class': 'lbx-fm-editor-head' }, [ el.fmEditorTitle, el.fmEditorClose ]),
+			el.fmContent,
+			E('div', { 'class': 'lbx-fm-editor-acts' }, [ el.fmSave, el.fmEditorNote ])
+		]);
+		var fmCard = E('div', { 'class': 'lbx-card lbx-fm-card', id: 'lbx-fm-card' }, [
+			E('div', { 'class': 'lbx-sec-head' }, [
+				E('div', { 'class': 'lbx-h2' }, [ E('span', { 'class': 'lbx-h2-bar', 'aria-hidden': 'true' }), ' 子系统文件' ]),
+				el.fmNote
+			]),
+			E('div', { 'class': 'lbx-fm-bar' }, [ el.fmPath, el.fmGo, el.fmUp, el.fmRefresh ]),
+			el.fmList,
+			el.fmEditor
+		]);
 
 		var advCard = E('div', { 'class': 'lbx-card lbx-adv-card', id: 'lbx-adv-card' }, [
 			E('div', { 'class': 'lbx-sec-head' }, [
@@ -656,15 +694,16 @@ return view.extend({
 					E('div', { 'class': 'lbx-limit-row' }, [
 						E('label', { 'class': 'lbx-limit-field' }, [ E('span', {}, '内存上限'), E('span', { 'class': 'lbx-limit-ctl' }, [ el.limitMem, E('em', {}, 'MB') ]) ]),
 						E('label', { 'class': 'lbx-limit-field' }, [ E('span', {}, 'CPU 上限'), E('span', { 'class': 'lbx-limit-ctl' }, [ el.limitCpu, E('em', {}, '%') ]) ]),
-						el.btnSaveLimits
+						el.btnSaveLimits,
+						el.btnSyncLimitsCg
 					]),
 					el.limNote,
-					E('div', { 'class': 'lbx-hint' }, '基于 cgroup v2 写入 memory.max / cpu.max；0 表示不限，修改后需重启子系统生效。')
+					E('div', { 'class': 'lbx-hint' }, '基于 cgroup v2（/sys/fs/cgroup/linuxbox/limits）写入 memory.max / cpu.max，并将子系统进程（网络命名空间内进程、udhcpc、网页终端等）迁入该分组；0 表示不限。修改后新进程自动继承，已运行的进程可点「立即生效」迁移。')
 				]),
 				E('div', { 'class': 'lbx-adv-sec' }, [
 					E('div', { 'class': 'lbx-adv-title' }, '快照与备份'),
 					E('div', { 'class': 'lbx-backup-row' }, [ el.btnBackup, el.backupSel ]),
-					E('div', { 'class': 'lbx-backup-row lbx-backup-acts' }, [ el.btnRestore, el.btnBackupDel ]),
+					E('div', { 'class': 'lbx-backup-row lbx-backup-acts' }, [ el.btnRestore, el.btnBackupDl, el.btnBackupRen, el.btnBackupDel ]),
 					el.backupInfo,
 					E('div', { 'class': 'lbx-hint' }, '备份为子系统 rootfs 的 tar.gz（排除 /proc /sys /dev 与包缓存），保存在数据目录 backups/ 下；恢复需停止子系统。')
 				]),
@@ -689,6 +728,7 @@ return view.extend({
 			el.jobPanel,
 			E('div', { 'class': 'lbx-bottom-grid' }, [ pwCard, ctlCard ]),
 			advCard,
+			fmCard,
 			E('div', { 'class': 'lbx-foot' }, [
 				E('span', {}, [
 					'LinuxBox v' + (info.version || '') + ((info.arch_label || (info.host && info.host.arch_label)) ? ' · ' + (info.arch_label || info.host.arch_label) : '') + ' · 数据目录 ' + ((info.host && info.host.data_dir) || '/opt/linuxbox'),
@@ -959,9 +999,20 @@ return view.extend({
 		if (this.el.limitMem) this.el.limitMem.addEventListener('input', function() { self._limitsDirty = true; });
 		if (this.el.limitCpu) this.el.limitCpu.addEventListener('input', function() { self._limitsDirty = true; });
 		if (this.el.btnSaveLimits) this.el.btnSaveLimits.addEventListener('click', function() { self.saveLimits(); });
+		if (this.el.btnSyncLimitsCg) this.el.btnSyncLimitsCg.addEventListener('click', function() { self.syncLimitsToCg(); });
 		if (this.el.btnBackup) this.el.btnBackup.addEventListener('click', function() { self.makeBackup(); });
 		if (this.el.btnRestore) this.el.btnRestore.addEventListener('click', function() { self.restoreBackup(); });
 		if (this.el.btnBackupDel) this.el.btnBackupDel.addEventListener('click', function() { self.deleteBackup(); });
+		if (this.el.btnBackupDl) this.el.btnBackupDl.addEventListener('click', function() { self.downloadBackup(); });
+		if (this.el.btnBackupRen) this.el.btnBackupRen.addEventListener('click', function() { self.renameBackup(); });
+		if (this.el.backupSel) this.el.backupSel.addEventListener('change', function() { self.syncBackupActions(); });
+		if (this.el.fmGo) this.el.fmGo.addEventListener('click', function() { self.fmOpen(self.el.fmPath.value || '/etc'); });
+		if (this.el.fmUp) this.el.fmUp.addEventListener('click', function() { self.fmUp(); });
+		if (this.el.fmRefresh) this.el.fmRefresh.addEventListener('click', function() { self.fmOpen(self._fmPath || '/etc'); });
+		if (this.el.fmPath) this.el.fmPath.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); self.fmOpen(self.el.fmPath.value || '/etc'); } });
+		if (this.el.fmSave) this.el.fmSave.addEventListener('click', function() { self.fmSave(); });
+		if (this.el.fmEditorClose) this.el.fmEditorClose.addEventListener('click', function() { self.fmCloseEditor(); });
+		if (this.el.fmList) this.el.fmList.addEventListener('click', function(ev) { self.fmListClick(ev); });
 		if (this.el.btnSvcRefresh) this.el.btnSvcRefresh.addEventListener('click', function() { self.loadServices(true); });
 		this.el.btnUninstall.addEventListener('click', function() {
 			if (self.isBusy() || self.isJobRunning()) return;
@@ -1466,6 +1517,8 @@ return view.extend({
 		var eff = [];
 		eff.push(Number(lim.mem_eff_mb) > 0 ? ('内存已生效 ' + lim.mem_eff_mb + ' MB') : '内存不限');
 		eff.push(Number(lim.cpu_eff_pct) > 0 ? ('CPU 已生效 ' + lim.cpu_eff_pct + '%') : 'CPU 不限');
+		var procs = Number(lim.procs) || 0;
+		eff.push(procs > 0 ? ('已迁移 ' + procs + ' 个进程') : '尚未迁移进程');
 		setText(el.limNote, eff.join(' · '));
 	},
 
@@ -1479,11 +1532,28 @@ return view.extend({
 			self.el.btnSaveLimits.disabled = false;
 			if (!r.ok) { self.toast('保存失败：' + (r.err || r.out || '未知错误'), 'err', 4000); return; }
 			self._limitsDirty = false;
-			self.toast('资源限制已保存（重启子系统后生效）', 'ok', 3500);
+			self.toast('资源限制已保存并写入 cgroup', 'ok', 3000);
 			self.refresh(true);
 		}).catch(function(e) {
 			self.el.btnSaveLimits.disabled = false;
 			self.toast('保存失败：' + (e && e.message ? e.message : e), 'err', 3500);
+		});
+	},
+
+	/* 立即生效：把已运行的子系统进程迁移进 cgroup limits 分组（后端 limits 命令会重新写入并迁移） */
+	syncLimitsToCg: function() {
+		var self = this;
+		var mem = Number(this.el.limitMem.value) > 0 ? Math.floor(Number(this.el.limitMem.value)) : 0;
+		var cpu = Number(this.el.limitCpu.value) > 0 ? Math.floor(Number(this.el.limitCpu.value)) : 0;
+		this.el.btnSyncLimitsCg.disabled = true;
+		this._advExec(['limits', String(mem), String(cpu)]).then(function(r) {
+			self.el.btnSyncLimitsCg.disabled = false;
+			if (!r.ok) { self.toast('迁移失败：' + (r.err || r.out || '未知错误'), 'err', 4000); return; }
+			self.toast('已把子系统进程并入资源限制分组', 'ok', 3000);
+			self.refresh(true);
+		}).catch(function(e) {
+			self.el.btnSyncLimitsCg.disabled = false;
+			self.toast('迁移失败：' + (e && e.message ? e.message : e), 'err', 3500);
 		});
 	},
 
@@ -1501,19 +1571,18 @@ return view.extend({
 			if (!list.length) {
 				sel.appendChild(E('option', { value: '' }, '暂无备份'));
 				sel.disabled = true;
-				if (self.el.btnRestore) self.el.btnRestore.disabled = true;
-				if (self.el.btnBackupDel) self.el.btnBackupDel.disabled = true;
+				self.syncBackupActions();
 				setText(self.el.backupInfo, '');
 				return;
 			}
 			sel.disabled = false;
-			if (self.el.btnRestore) self.el.btnRestore.disabled = false;
-			if (self.el.btnBackupDel) self.el.btnBackupDel.disabled = false;
 			for (var i = 0; i < list.length; i++) {
 				var b = list[i];
-				var label = (b.name || '') + ' · ' + fmtKB(Math.round((Number(b.size) || 0) / 1024)) + (b.mtime ? (' · ' + b.mtime) : '');
+				var label = (b.name || '') + ' · ' + fmtBytes(Number(b.size) || 0) + (b.mtime ? (' · ' + b.mtime) : '');
 				sel.appendChild(E('option', { value: b.name || '' }, label));
 			}
+			/* 选项插入后再同步按钮可用态（此时 sel.value 才有效） */
+			self.syncBackupActions();
 			setText(self.el.backupInfo, '共 ' + list.length + ' 个备份，位置：备份目录 backups/');
 		}).catch(function() {});
 	},
@@ -1566,6 +1635,231 @@ return view.extend({
 			}).catch(function(e) {
 				self.toast('删除失败：' + (e && e.message ? e.message : e), 'err', 4000);
 			});
+		}, '取消');
+	},
+
+	/* 备份按钮可用态同步（无备份时全部禁用） */
+	syncBackupActions: function() {
+		var sel = this.el.backupSel;
+		var has = !!(sel && !sel.disabled && sel.options && sel.options.length && sel.value);
+		if (this.el.btnRestore) this.el.btnRestore.disabled = !has;
+		if (this.el.btnBackupDel) this.el.btnBackupDel.disabled = !has;
+		if (this.el.btnBackupDl) this.el.btnBackupDl.disabled = !has;
+		if (this.el.btnBackupRen) this.el.btnBackupRen.disabled = !has;
+	},
+
+	downloadBackup: function() {
+		var self = this;
+		var name = this.el.backupSel ? this.el.backupSel.value : '';
+		if (!name) { this.toast('请选择要下载的备份', 'warn', 2500); return; }
+		var url = '/cgi-bin/lbx-backup?name=' + encodeURIComponent(name);
+		/* 用 fetch 取二进制再触发保存：避免部分主题拦截 <a download> 或页面 CSP 限制导航 */
+		this.toast('正在准备下载：' + name, 'ok', 3000);
+		fetch(url, { method: 'GET', credentials: 'same-origin', cache: 'no-store' }).then(function(res) {
+			if (!res.ok) return res.text().then(function(t) { throw new Error(t || ('HTTP ' + res.status)); });
+			return res.blob();
+		}).then(function(blob) {
+			var burl = URL.createObjectURL(blob);
+			var a = document.createElement('a');
+			a.href = burl;
+			a.download = name;
+			a.style.display = 'none';
+			document.body.appendChild(a);
+			a.click();
+			setTimeout(function() {
+				if (a.parentNode) a.parentNode.removeChild(a);
+				try { URL.revokeObjectURL(burl); } catch (e) { /* ignore */ }
+			}, 4000);
+			self.toast('已开始下载：' + name, 'ok', 3000);
+		}).catch(function(e) {
+			self.toast('下载失败：' + (e && e.message ? e.message : e), 'err', 4500);
+		});
+	},
+
+	renameBackup: function() {
+		var self = this;
+		var old = this.el.backupSel ? this.el.backupSel.value : '';
+		if (!old) { this.toast('请选择要重命名的备份', 'warn', 2500); return; }
+		var base = old.replace(/\.(tar\.gz|tgz)$/i, '');
+		var suffix = (old.match(/\.(tar\.gz|tgz)$/i) || ['.tar.gz'])[0];
+		this.modalPrompt('重命名备份', '输入新的备份文件名（仅支持字母、数字、. _ - 和空格，自动保留扩展名）。', base, '重命名', function(val) {
+			var nv = String(val || '').trim();
+			if (!nv) { self.toast('文件名不能为空', 'warn', 2500); return; }
+			if (!/\.(tar\.gz|tgz)$/i.test(nv)) nv += suffix;
+			if (nv === old) { self.toast('文件名未变化', 'warn', 2000); return; }
+			self._advExec(['backup-rename', old, nv]).then(function(r) {
+				if (!r.ok) { self.toast('重命名失败：' + (r.err || r.out || '未知错误'), 'err', 5000); return; }
+				self.toast('已重命名为：' + nv, 'ok', 3500);
+				self.refreshBackups();
+			}).catch(function(e) { self.toast('重命名失败：' + (e && e.message ? e.message : e), 'err', 4000); });
+		}, '取消');
+	},
+
+	/* ---------- 子系统文件管理 ---------- */
+	_fmApi: function(action, path, body) {
+		var url = '/cgi-bin/lbx-files?action=' + encodeURIComponent(action) + '&path=' + encodeURIComponent(path);
+		if (action === 'write' || action === 'delete') {
+			return fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: body == null ? '' : body }).then(function(res) {
+				return res.json().then(function(j) { return { ok: res.ok && !j.error, data: j, err: j && j.error ? j.error : ('HTTP ' + res.status) }; });
+			});
+		}
+		return fetch(url, { method: 'GET', credentials: 'same-origin', cache: 'no-store' }).then(function(res) {
+			return res.json().then(function(j) { return { ok: res.ok && !j.error, data: j, err: j && j.error ? j.error : ('HTTP ' + res.status) }; });
+		});
+	},
+
+	fmNormDir: function(p) {
+		p = String(p || '').trim() || '/';
+		if (p.charAt(0) !== '/') p = '/' + p;
+		// 去掉尾部斜杠（根目录除外）
+		while (p.length > 1 && p.charAt(p.length - 1) === '/') p = p.slice(0, -1);
+		return p;
+	},
+
+	fmOpen: function(path) {
+		var self = this;
+		if (!this.el || !this.el.fmList) return;
+		path = this.fmNormDir(path);
+		this._fmPath = path;
+		if (this.el.fmPath) this.el.fmPath.value = path;
+		setText(this.el.fmList, '加载中…');
+		this._fmApi('list', path).then(function(r) {
+			if (self._fmPath !== path) return;
+			if (!r.ok) {
+				// 已装好且目录可读但白名单外 → 清空列表并提示，不弹 toast 打扰
+				setText(self.el.fmList, r.err || '无法读取目录');
+				return;
+			}
+			self.fmRender(r.data);
+		}).catch(function(e) {
+			setText(self.el.fmList, '加载失败：' + (e && e.message ? e.message : e));
+		});
+	},
+
+	fmUp: function() {
+		var p = this._fmPath || '/etc';
+		if (p === '/' || p.length <= 1) return;
+		var idx = p.lastIndexOf('/');
+		var parent = idx <= 0 ? '/' : p.slice(0, idx);
+		this.fmOpen(parent);
+	},
+
+	fmRender: function(data) {
+		var self = this;
+		var box = this.el.fmList;
+		while (box.firstChild) box.removeChild(box.firstChild);
+		var entries = (data && data.entries) || [];
+		// 排序：目录在前，再按名称
+		entries = entries.slice().sort(function(a, b) {
+			var ta = a.type === 'dir' ? 0 : 1, tb = b.type === 'dir' ? 0 : 1;
+			if (ta !== tb) return ta - tb;
+			return String(a.name || '').toLowerCase() < String(b.name || '').toLowerCase() ? -1 : 1;
+		});
+		if (!entries.length) {
+			box.appendChild(E('div', { 'class': 'lbx-fm-empty' }, '空目录'));
+			return;
+		}
+		for (var i = 0; i < entries.length; i++) {
+			(function(en) {
+				var nm = String(en.name || '');
+				var path = (data.path === '/' ? '' : data.path) + '/' + nm;
+				var ico = en.type === 'dir' ? '▸' : (en.type === 'link' ? '↪' : '·');
+				var cls = 'lbx-fm-item' + (en.type === 'dir' ? ' lbx-fm-dir' : '');
+				var sizeTxt = en.type === 'file' ? fmtBytes(en.size) : (en.type === 'link' ? ('-> ' + (en.target || '')) : '');
+				var acts = [];
+				var isRo = !!en.ro;
+				if (en.type === 'file' || en.type === 'link') {
+					acts.push(E('button', { type: 'button', 'class': 'lbx-btn lbx-btn-ghost lbx-btn-mini lbx-fm-act', 'data-act': 'edit', 'data-path': path, title: isRo ? '只读查看' : '查看/编辑' }, isRo ? '查看' : '编辑'));
+				}
+				if (isRo) {
+					acts.push(E('span', { 'class': 'lbx-fm-ro', title: '关键系统文件，页面内只读' }, '只读'));
+				} else {
+					acts.push(E('button', { type: 'button', 'class': 'lbx-btn lbx-btn-danger-ghost lbx-btn-mini lbx-fm-act', 'data-act': 'del', 'data-path': path, title: '删除' }, '删除'));
+				}
+				box.appendChild(E('div', { 'class': cls, 'data-path': path, 'data-type': en.type || 'file' }, [
+					E('span', { 'class': 'lbx-fm-ico', 'aria-hidden': 'true' }, ico),
+					E('span', { 'class': 'lbx-fm-name' }, nm),
+					E('span', { 'class': 'lbx-fm-meta' }, [ sizeTxt, en.mtime ? (' · ' + en.mtime) : '' ].filter(Boolean).join('')),
+					E('span', { 'class': 'lbx-fm-acts' }, acts)
+				]));
+			})(entries[i]);
+		}
+	},
+
+	fmListClick: function(ev) {
+		var actBtn = ev.target && ev.target.closest ? ev.target.closest('.lbx-fm-act') : null;
+		if (actBtn) {
+			var act = actBtn.getAttribute('data-act');
+			var path = actBtn.getAttribute('data-path');
+			if (act === 'edit') this.fmEdit(path);
+			else if (act === 'del') this.fmDelete(path);
+			return;
+		}
+		var item = ev.target && ev.target.closest ? ev.target.closest('.lbx-fm-item') : null;
+		if (!item) return;
+		if (item.getAttribute('data-type') === 'dir') {
+			this.fmOpen(item.getAttribute('data-path'));
+		} else if (item.getAttribute('data-type') === 'file') {
+			this.fmEdit(item.getAttribute('data-path'));
+		}
+	},
+
+	fmEdit: function(path) {
+		var self = this;
+		this._fmEditPath = path;
+		this._fmApi('read', path).then(function(r) {
+			if (!r.ok) { self.toast('无法打开文件：' + (r.err || '未知错误'), 'err', 4000); return; }
+			self.fmOpenEditor(path, (r.data && r.data.content) || '', (r.data && r.data.size) || 0);
+		}).catch(function(e) { self.toast('无法打开文件：' + (e && e.message ? e.message : e), 'err', 4000); });
+	},
+
+	fmIsReadonlyPath: function(path) {
+		return /^\/(etc\/passwd|etc\/shadow|etc\/gshadow|etc\/sudoers|etc\/ssh\/sshd_config|etc\/ssh\/ssh_host_[^/]*)$/.test(String(path || ''));
+	},
+
+	fmOpenEditor: function(path, content, size) {
+		if (!this.el.fmEditor) return;
+		this.el.fmEditor.hidden = false;
+		var ro = this.fmIsReadonlyPath(path);
+		setText(this.el.fmEditorTitle, (ro ? '只读查看：' : '编辑：') + path);
+		this.el.fmContent.value = content;
+		this.el.fmSave.disabled = ro;
+		this.el.fmSave.textContent = ro ? '只读文件' : '保存';
+		setText(this.el.fmEditorNote, fmtBytes(size) + (ro ? ' · 关键系统文件，页面内不允许修改' : ' · 保存后立即写入子系统'));
+		try { this.el.fmContent.focus(); } catch (e) { /* ignore */ }
+	},
+
+	fmCloseEditor: function() {
+		if (this.el.fmEditor) this.el.fmEditor.hidden = true;
+		this._fmEditPath = '';
+	},
+
+	fmSave: function() {
+		var self = this;
+		var path = this._fmEditPath;
+		if (!path) { this.toast('没有打开的文件', 'warn', 2500); return; }
+		var content = this.el.fmContent ? this.el.fmContent.value : '';
+		this.el.fmSave.disabled = true;
+		this._fmApi('write', path, content).then(function(r) {
+			self.el.fmSave.disabled = self.fmIsReadonlyPath(path);
+			if (!r.ok) { self.toast('保存失败：' + (r.err || '未知错误'), 'err', 5000); return; }
+			self.toast('已保存：' + path, 'ok', 3000);
+			setText(self.el.fmEditorNote, '已保存 · ' + fmtBytes(content.length));
+		}).catch(function(e) {
+			self.el.fmSave.disabled = self.fmIsReadonlyPath(path);
+			self.toast('保存失败：' + (e && e.message ? e.message : e), 'err', 4000);
+		});
+	},
+
+	fmDelete: function(path) {
+		var self = this;
+		this.modalConfirm('删除子文件', '将永久删除「' + path + '」（文件或空目录），无法恢复。', '删除', 'danger', function() {
+			self._fmApi('delete', path, '').then(function(r) {
+				if (!r.ok) { self.toast('删除失败：' + (r.err || '未知错误'), 'err', 5000); return; }
+				self.toast('已删除：' + path, 'ok', 3000);
+				if (self._fmEditPath === path) self.fmCloseEditor();
+				self.fmOpen(self._fmPath || '/etc');
+			}).catch(function(e) { self.toast('删除失败：' + (e && e.message ? e.message : e), 'err', 4000); });
 		}, '取消');
 	},
 
@@ -1693,7 +1987,7 @@ return view.extend({
 
 		/* ---------- 高级设置联动 ---------- */
 		this.syncLimits(info);
-		if (info.installed) { this.refreshBackups(); this.loadServices(false); }
+		if (info.installed) { this.refreshBackups(); this.loadServices(false); if (!this._fmLoaded) { this._fmLoaded = true; this.fmOpen('/etc'); } }
 
 		/* ---------- 图表 ---------- */
 		var total = Number(host.disk_total_kb) || 0, free = Number(host.disk_free_kb) || 0;
@@ -2628,6 +2922,31 @@ return view.extend({
 			E('div', { 'class': 'lbx-mhint' }, '点击确认后立即执行。')
 		];
 		this.openModal({ title: title, tone: tone, body: body, okText: okText, cancelText: cancelText || '取消', onOk: onOk });
+	},
+
+	modalPrompt: function(title, text, defaultValue, okText, onOk, cancelText) {
+		var self = this;
+		var input = E('input', { 'class': 'lbx-input lbx-mfield', id: 'lbx-modal-input', type: 'text', value: defaultValue == null ? '' : String(defaultValue), spellcheck: 'false', autocomplete: 'off', 'aria-label': title });
+		var body = [
+			E('div', { 'class': 'lbx-mtext' }, text),
+			input
+		];
+		this.openModal({
+			title: title, tone: 'primary', body: body, okText: okText || '确认', cancelText: cancelText || '取消',
+			focusEl: input,
+			onOpen: function(card) {
+				input.addEventListener('keydown', function(ev) {
+					if (ev.key === 'Enter' && !ev.isComposing) {
+						ev.preventDefault();
+						var ok = card.querySelector('#lbx-modal-ok');
+						if (ok && !ok.disabled) ok.click();
+					}
+				});
+			},
+			onOk: function() { if (onOk) onOk(String(input.value || '').trim()); }
+		});
+		/* openModal 的 onOpen 会在焦点设置前执行，这里再确保输入框获得焦点 */
+		requestAnimationFrame(function() { try { input.focus(); input.select(); } catch (e) { /* ignore */ } });
 	},
 
 	/* ---------- 子系统 SSH 终端弹窗 ---------- */
@@ -3595,6 +3914,30 @@ return view.extend({
 #lbx-root .lbx-bottom-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 #lbx-root .lbx-adv-card { margin-top: 16px; }
 #lbx-root .lbx-adv-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+#lbx-root .lbx-fm-card { margin-top: 16px; }
+#lbx-root .lbx-fm-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+#lbx-root .lbx-fm-path { flex: 1 1 220px; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+#lbx-root .lbx-fm-bar .lbx-btn { flex: 0 0 auto; }
+#lbx-root .lbx-fm-list { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; border: 1px solid var(--lbx-border); border-radius: 12px; background: var(--lbx-subtle); padding: 6px; }
+#lbx-root .lbx-fm-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; font-size: 12.5px; cursor: pointer; min-width: 0; }
+#lbx-root .lbx-fm-item:hover { background: var(--lbx-card); }
+#lbx-root .lbx-fm-ico { flex: 0 0 14px; text-align: center; color: var(--lbx-accent); font-weight: 700; }
+#lbx-root .lbx-fm-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--lbx-ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#lbx-root .lbx-fm-dir .lbx-fm-name { font-weight: 700; }
+#lbx-root .lbx-fm-meta { flex: 0 0 auto; color: var(--lbx-muted); font-size: 11px; white-space: nowrap; max-width: 46%; overflow: hidden; text-overflow: ellipsis; }
+#lbx-root .lbx-fm-acts { display: flex; gap: 4px; flex: 0 0 auto; }
+#lbx-root .lbx-fm-empty { padding: 14px; color: var(--lbx-muted); font-size: 12.5px; text-align: center; }
+#lbx-root .lbx-fm-ro { font-size: 10.5px; font-weight: 700; color: var(--lbx-muted); border: 1px solid var(--lbx-border); border-radius: 999px; padding: 2px 7px; white-space: nowrap; }
+#lbx-root .lbx-fm-editor { margin-top: 10px; border: 1px solid var(--lbx-border); border-radius: 12px; background: var(--lbx-card); padding: 10px; }
+#lbx-root .lbx-fm-editor[hidden] { display: none !important; }
+#lbx-root .lbx-fm-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+#lbx-root .lbx-fm-editor-title { font-size: 12.5px; font-weight: 700; color: var(--lbx-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lbx-root .lbx-fm-textarea { width: 100%; min-height: 180px; resize: vertical; padding: 10px 12px; border-radius: 10px; border: 1.5px solid var(--lbx-border); background: var(--lbx-subtle); color: var(--lbx-ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55; outline: none; }
+#lbx-root .lbx-fm-editor-acts { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  #lbx-root .lbx-fm-meta { display: none; }
+  #lbx-root .lbx-fm-item { flex-wrap: wrap; }
+}
 #lbx-root .lbx-adv-sec { min-width: 0; padding: 12px 14px; border: 1px solid var(--lbx-border); border-radius: 14px; background: var(--lbx-subtle); display: flex; flex-direction: column; gap: 8px; }
 #lbx-root .lbx-adv-title { font-size: 13px; font-weight: 800; color: var(--lbx-ink); }
 #lbx-root .lbx-limit-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: end; }

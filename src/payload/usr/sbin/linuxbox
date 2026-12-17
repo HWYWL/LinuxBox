@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.2.20
+VERSION=0.2.21
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
@@ -398,6 +398,8 @@ term_setup_cgi() {
 	chmod 755 /www/linuxbox-term-cgi 2>/dev/null || true
 	mkdir -p /www/cgi-bin 2>/dev/null || true
 	ln -sf ../linuxbox-term-cgi /www/cgi-bin/lbx-term 2>/dev/null || true
+	[ -f /www/linuxbox-backup-cgi ] && { chmod 755 /www/linuxbox-backup-cgi 2>/dev/null || true; ln -sf ../linuxbox-backup-cgi /www/cgi-bin/lbx-backup 2>/dev/null || true; }
+	[ -f /www/linuxbox-files-cgi ] && { chmod 755 /www/linuxbox-files-cgi 2>/dev/null || true; ln -sf ../linuxbox-files-cgi /www/cgi-bin/lbx-files 2>/dev/null || true; }
 	[ -f /etc/config/uhttpd ] || return 0
 	command -v uci >/dev/null 2>&1 || return 0
 	cur=$(uci -q get uhttpd.main.cgi_prefix 2>/dev/null)
@@ -551,6 +553,8 @@ EOF
 	done
 	[ -f "$TERM_DIR/ready" ] || { err "终端服务启动失败：$(tail -n 2 "$TERM_DIR/server.log" 2>/dev/null | tr '\n' ' ')"; term_cleanup; exit 1; }
 	printf '%s' "$port" > "$TERM_DIR/port"
+	# 终端后端也算子系统负载：启动后并入 limits 分组（失败不影响终端）
+	lbx_cg_migrate >/dev/null 2>&1 || true
 	return 0
 }
 
@@ -801,8 +805,13 @@ cmd_info() {
 	lim_cpu=$(num "$(cfg cpu_limit_pct 0)")
 	cg=""
 	[ -d /sys/fs/cgroup ] && { [ -f /sys/fs/cgroup/cgroup.controllers ] && cg=cgroup2; }
-	lim_mem_eff=0; lim_cpu_eff=0
+	lim_mem_eff=0; lim_cpu_eff=0; lim_cg_procs=0
 	cgdir=$(cg_sub "info")
+	cglim=$(cg_sub "limits")
+	if [ -n "$cglim" ] && [ -r "$cglim/cgroup.procs" ]; then
+		lim_cg_procs=$(grep -c . "$cglim/cgroup.procs" 2>/dev/null | tr -d ' ')
+		lim_cg_procs=$(num "${lim_cg_procs:-0}")
+	fi
 	if [ -n "$cgdir" ] && [ -d "$cgdir" ]; then
 		# 采集实际生效上限（可能被内置/默认限制覆盖）
 		[ -r "$cgdir/memory.max" ] && ! grep -q '^max$' "$cgdir/memory.max" 2>/dev/null && lim_mem_eff=$(( $(cat "$cgdir/memory.max" 2>/dev/null || echo 0) / 1048576 ))
@@ -941,7 +950,8 @@ cmd_info() {
     "mem_mb": $lim_mem,
     "cpu_pct": $lim_cpu,
     "mem_eff_mb": $lim_mem_eff,
-    "cpu_eff_pct": $lim_cpu_eff
+    "cpu_eff_pct": $lim_cpu_eff,
+    "procs": $lim_cg_procs
   },
   "job": {
     "present": $job_present,
@@ -1133,12 +1143,39 @@ cg_sub() {
 	return 0
 }
 
-# apply_limits：按 uci 配置写入 cgroup 并尽量把现有子系统进程迁入
+# 把当前子系统相关进程迁入 cgroup v2 的 limits 分组：
+#  - netns 内进程（udhcpc、sshd、chroot 启动的服务）
+#  - 独占 lb-linux 网卡的进程（捕获晚到的子进程）
+#  - 可选：额外传入的 CIDR（netstat -tn）对应的连接 owner 进程（如网页终端 lbx-term-py）
+# 注意：procd 管理的宿主服务（uhttpd/rpcd）与宿主 sshd 不在 netns 内，不会被迁移
+lbx_cg_migrate() {
+	local dir pids p extra cidr
+	dir=$(cg_sub "limits") || return 0
+	pids=""
+	if ns_exists; then
+		pids=$(ip netns pids "$NS" 2>/dev/null | tr '\n' ' ')
+	fi
+	# 宿主侧 udhcpc（LBX udhcpc.script 启动，argv 含 lb-linux）
+	pids="$pids $(ps w 2>/dev/null | awk '/[u]dhcpc .*-i lb-linux/{print $1}')"
+	# 网页终端后端（通过 /start 的 {"spawned":N} 或直接扫描 argv 中的端口号）
+	pids="$pids $(ps w 2>/dev/null | awk '/[l]bx-term-py.py/{print $1}')"
+	for p in $pids; do
+		[ -n "$p" ] && [ -d "/proc/$p" ] || continue
+		# 已在本组则不重复写；写失败（进程已退出/受保护）忽略
+		[ "$(cat "/proc/$p/cgroup" 2>/dev/null)" = "0::$dir" ] 2>/dev/null || echo "$p" > "$dir/cgroup.procs" 2>/dev/null || true
+	done
+	return 0
+}
+
+# apply_limits：按 uci 配置写入 cgroup 限值并迁移子系统进程
 lbx_apply_limits() {
 	local mem cpu dir s
 	mem=$(num "$(cfg mem_limit_mb 0)")
 	cpu=$(num "$(cfg cpu_limit_pct 0)")
 	dir=$(cg_sub "limits") || return 0
+	# 进程迁移前先放开限值，避免已在该组的进程被新限额触发 OOM；写入新限值后再迁移并校验
+	echo max > "$dir/memory.max" 2>/dev/null || true
+	echo "max 100000" > "$dir/cpu.max" 2>/dev/null || true
 	# memory.max: 0 或空 → max；否则 MB→字节
 	if [ "$mem" -gt 0 ]; then
 		echo $(( mem * 1048576 )) > "$dir/memory.max" 2>/dev/null || true
@@ -1151,9 +1188,7 @@ lbx_apply_limits() {
 	else
 		echo "max 100000" > "$dir/cpu.max" 2>/dev/null || true
 	fi
-	# 说明：OpenWrt 的 /sys/fs/cgroup 由 procd 管理，且大量进程（含宿主 sshd/ubus）在 root cgroup，
-	# 直接写入 linuxbox/limits/cgroup.procs 会被内核限制为仅空组可写；这里保留 cgroup 限值文件，
-	# 并把当前 netns 内进程数/内存作为参考统计写入 memory 文件所在组（不强行迁移宿主进程）。
+	lbx_cg_migrate >/dev/null 2>&1 || true
 	return 0
 }
 
@@ -1335,6 +1370,242 @@ cmd_backup_rm() {
 	[ "$rc" = 0 ]
 }
 
+# 备份重命名：backup-rename <旧名> <新名>（仅限 backups/ 下 .tar.gz/.tgz，不允许覆盖已有备份）
+cmd_backup_rename() {
+	require_root
+	bdir="$DATA_DIR/backups"
+	[ -n "$1" ] && [ -n "$2" ] || { err "用法: linuxbox backup-rename <旧备份名> <新备份名>"; exit 1; }
+	_old="$1"; _new="$2"
+	case "$_old" in ""|.|..|*/*|*\\*) err "非法备份文件名: $_old"; exit 1 ;; *.tar.gz|*.tgz) ;; *) err "只能重命名备份文件（*.tar.gz）: $_old"; exit 1 ;; esac
+	case "$_new" in ""|.|..|*/*|*\\*) err "非法备份文件名: $_new"; exit 1 ;; *.tar.gz|*.tgz) ;; *) err "备份文件名必须以 .tar.gz 结尾: $_new"; exit 1 ;; esac
+	[ "${#_new}" -le 128 ] || { err "备份文件名过长（最多 128 字符）"; exit 1; }
+	# 文件名字符白名单：字母数字 . _ - 和空格（避免 shell 注入/路径混淆）
+	case "$_new" in *[!A-Za-z0-9._\ -]*) err "备份文件名只能包含字母、数字、. _ - 和空格: $_new"; exit 1 ;; esac
+	[ -f "$bdir/$_old" ] || { err "备份不存在: $_old"; exit 1; }
+	[ "$_old" = "$_new" ] && { info "OK $_new"; exit 0; }
+	[ -e "$bdir/$_new" ] && { err "目标备份已存在: $_new"; exit 1; }
+	mv "$bdir/$_old" "$bdir/$_new" || { err "重命名失败: $_old -> $_new"; exit 1; }
+	info "OK $_old -> $_new"
+}
+
+# ---------- 子系统文件管理（页面内浏览/编辑常用文件，免 SSH） ----------
+# 安全设计：容器内路径经 realpath 解析后必须仍落在白名单目录内（不跟随符号链接到宿主），
+# 只允许浏览/编辑文本文件与常用子集；禁止删改关键系统目录（如 /etc/passwd、/etc/shadow）。
+FILES_MAX_LIST=500
+FILES_MAX_READ=1048576
+
+files_real_root() {
+	# 返回 rootfs 的真实路径（去除尾部 /）
+	[ -x "$ROOTFS/bin/sh" ] || return 1
+	[ -d "$ROOTFS" ] || return 1
+	echo "${ROOTFS%/}"
+}
+
+# 把子路径规范化为以 / 开头、无 .. 的绝对容器路径；失败返回 1
+files_norm() {
+	local p="$1" seg out=""
+	case "$p" in
+		/*) p="${p#/}" ;;
+	esac
+	# 逐段规范化（类似 path.Clean）：空段和 . 丢弃，.. 弹出一段
+	old_ifs="$IFS"
+	# 不能用 IFS=/ 做 for（busybox for 按 IFS 分词会丢弃空段），改用 while 分割
+	while [ -n "$p" ]; do
+		seg="${p%%/*}"
+		if [ "$p" = "$seg" ]; then p=""; else p="${p#*/}"; fi
+		case "$seg" in
+			""|.) ;;
+			..)
+				if [ -n "$out" ]; then out="${out%/*}"; fi
+				;;
+			*) out="$out/$seg" ;;
+		esac
+	done
+	IFS="$old_ifs"
+	[ -n "$out" ] || out="/"
+	echo "$out"
+}
+
+# 校验容器路径：白名单顶层目录 + 必须落在 rootfs 内（解析符号链接后）
+# 用法：files_check <容器路径> <允许的顶层目录: "etc root home tmp opt var" 可选>；成功输出宿主绝对路径
+files_hostpath() {
+	local cpath="$1" allow="${2:-etc root tmp}" rr host top real rtop rc
+	rr=$(files_real_root) || return 1
+	cpath=$(files_norm "$cpath") || return 1
+	host="$rr$cpath"
+	# 关键文件只读（读/浏览可以传 ro，写/删不传则拒绝）
+	case "$cpath" in
+		/etc/passwd|/etc/shadow|/etc/gshadow|/etc/sudoers|/etc/ssh/sshd_config|/etc/ssh/ssh_host_*)
+			if [ "$3" = "ro" ]; then echo "$host"; return 0; fi
+			err "该文件为只读（关键系统文件），不能通过页面修改" >&2
+			return 1
+			;;
+	esac
+	# 顶层目录白名单
+	top="${cpath#/}"; top="${top%%/*}"
+	case " $allow " in *" $top "*) ;; *) echo "错误: 路径不在允许范围内: $cpath" >&2; return 1 ;; esac
+	# 解析符号链接：用 cd -P + pwd 得到真实路径（busybox 未必有 readlink -f）
+	real=""
+	if [ -d "$host" ]; then
+		real=$(cd "$host" 2>/dev/null && pwd -P)
+	elif [ -e "$host" ] || [ -L "$host" ]; then
+		_d=$(dirname "$host"); _b=$(basename "$host")
+		_rd=$(cd "$_d" 2>/dev/null && pwd -P)
+		if [ -L "$host" ]; then
+			_t=$(readlink "$host" 2>/dev/null)
+			case "$_t" in
+				/*) _tp="$_t" ;;
+				*) _tp="$_d/$_t" ;;
+			esac
+			# 解析多级符号链接（最多 8 次）
+			_i=0
+			while [ -L "$_tp" ] && [ "$_i" -lt 8 ]; do
+				_t=$(readlink "$_tp" 2>/dev/null)
+				case "$_t" in
+					/*) _tp="$_t" ;;
+					*) _tp="$(dirname "$_tp")/$_t" ;;
+				esac
+				_i=$((_i+1))
+			done
+			_pd=$(dirname "$_tp")
+			_rd2=$(cd "$_pd" 2>/dev/null && pwd -P && true)
+			if [ -d "$_tp" ]; then
+				real=$(cd "$_tp" 2>/dev/null && pwd -P)
+			elif [ -e "$_tp" ]; then
+				real="$_rd2/$(basename "$_tp")"
+			else
+				real="$_tp"
+			fi
+		else
+			real="$_rd/$_b"
+		fi
+	else
+		# 目标是新建文件：要求父目录存在且在 rootfs 白名单内
+		_d=$(dirname "$host")
+		[ -d "$_d" ] || { echo "错误: 父目录不存在: $(dirname "$cpath")" >&2; return 1; }
+		real=$(cd "$_d" 2>/dev/null && pwd -P)
+		[ -n "$real" ] || { echo "错误: 无法解析父目录" >&2; return 1; }
+		real="$real/$(basename "$host")"
+	fi
+	case "$real" in
+		"$rr"/*) ;;
+		"$rr") ;;
+		*) echo "错误: 路径超出根文件系统范围: $cpath" >&2; return 1 ;;
+	esac
+	# 解析后的真实顶层也必须在白名单内（防止 /tmp 下的符号链接指向 /etc/shadow 等）
+	rtop="${real#"$rr"}"
+	rtop="${rtop#/}"; rtop="${rtop%%/*}"
+	case " $allow " in *" $rtop "*) ;; *) echo "错误: 路径指向不允许的位置: $cpath" >&2; return 1 ;; esac
+	# 关键文件不能经由符号链接绕过只读
+	case "${real#"$rr"}" in
+		/etc/passwd|/etc/shadow|/etc/gshadow|/etc/sudoers|/etc/ssh/sshd_config|/etc/ssh/ssh_host_*)
+			if [ "$3" = "ro" ]; then echo "$real"; return 0; fi
+			err "该文件为只读（关键系统文件），不能通过页面修改" >&2
+			return 1
+			;;
+	esac
+	echo "$real"
+	return 0
+}
+
+# 判断容器路径是否属于只读关键文件（/etc/passwd 等）
+files_ro_guard() {
+	case "$1" in
+		/etc/passwd|/etc/shadow|/etc/gshadow|/etc/sudoers|/etc/ssh/sshd_config|/etc/ssh/ssh_host_*) return 0 ;;
+	esac
+	return 1
+}
+
+cmd_files_list() {
+	require_root
+	local cpath host base size mtime link target t
+	cpath=$(files_norm "${1:-/etc}")
+	# 目录浏览允许进入 /etc 等，即使目录下存在关键只读文件；路径非法才拒绝
+	host=$(files_hostpath "$cpath" "etc root tmp opt var home" ro) || true
+	[ -n "$host" ] || { [ -n "$_ferr" ] && err "$_ferr" >&2; exit 1; }
+	[ -e "$host" ] || { err "路径不存在: $cpath"; exit 1; }
+	[ -d "$host" ] || { err "不是目录: $cpath"; exit 1; }
+	printf '{"path":%s,"entries":[' "$(jstr "$cpath")"
+	first=1; n=0
+	find "$host" -maxdepth 1 -mindepth 1 2>/dev/null | sort | while IFS= read -r f; do
+		[ -n "$f" ] || continue
+		[ "$n" -ge "$FILES_MAX_LIST" ] && break
+		n=$((n+1))
+		base="${f##*/}"
+		target=""
+		if [ -L "$f" ]; then
+			t="link"; target=$(readlink "$f" 2>/dev/null); size=0
+		elif [ -d "$f" ]; then
+			t="dir"; size=0
+		elif [ -f "$f" ]; then
+			t="file"; size=$(wc -c < "$f" 2>/dev/null | tr -d ' ')
+		else
+			t="other"; size=0
+		fi
+		mts=$(date -r "$f" '+%Y-%m-%d %H:%M' 2>/dev/null || echo '')
+		[ "$first" = 1 ] || printf ','
+		first=0
+		_ep="$(files_norm "$cpath")"
+		[ "$_ep" = "/" ] && _ep="" || _ep=$_ep
+		_ep="$_ep/$base"
+		ro=0
+		files_ro_guard "$_ep" && ro=1
+		printf '{"name":%s,"type":%s,"size":%s,"mtime":%s,"ro":%s' "$(jstr "$base")" "$(jstr "$t")" "${size:-0}" "$(jstr "$mts")" "$ro"
+		[ "$t" = "link" ] && printf ',"target":%s' "$(jstr "${target:-}")"
+		printf '}'
+	done
+	printf ']}'
+	echo
+}
+
+cmd_files_read() {
+	require_root
+	local cpath host
+	cpath=$(files_norm "${1:-}")
+	host=$(files_hostpath "$cpath" "etc root tmp opt var home" ro) || true
+	[ -n "$host" ] || { [ -n "$_ferr" ] && err "$_ferr" >&2; exit 1; }
+	[ -f "$host" ] || { err "不是文件: $cpath"; exit 1; }
+	sz=$(wc -c < "$host" 2>/dev/null | tr -d ' ')
+	case "$sz" in ''|*[!0-9]*) err "无法读取文件大小"; exit 1 ;; esac
+	[ "$sz" -le "$FILES_MAX_READ" ] || { err "文件过大（最大 1MB）"; exit 1; }
+	# 只用 sed 输出 JSON 字符串（处理控制/引号/反斜杠；二进制文件直接拒绝）
+	if LC_ALL=C grep -q -P '[\x00-\x08\x0B\x0C\x0E-\x1F]' "$host" 2>/dev/null; then
+		err "看起来是二进制文件，无法按文本编辑"
+		exit 1
+	fi
+	printf '{"path":%s,"size":%s,"content":' "$(jstr "$cpath")" "$sz"
+	awk 'BEGIN{printf "\""} { gsub(/\\/,"\\\\"); gsub(/"/,"\\\""); gsub(/\t/,"\\t"); gsub(/\r/,""); printf "%s%s", (NR>1 ? "\\n" : ""), $0 } END{printf "\""}' "$host"
+	echo '}'
+}
+
+cmd_files_write() {
+	require_root
+	local cpath host tmp
+	cpath=$(files_norm "${1:-}")
+	host=$(files_hostpath "$cpath" "etc root tmp opt var home") || { [ -n "$_ferr" ] && err "$_ferr" >&2; exit 1; }
+	[ -n "$cpath" ] && [ "$cpath" != "/" ] || { err "路径无效"; exit 1; }
+	mkdir -p "$(dirname "$host")" 2>/dev/null || { err "无法创建目录"; exit 1; }
+	tmp="$host.lbxtmp.$$"
+	cat > "$tmp" || { rm -f "$tmp"; err "写入失败"; exit 1; }
+	mv -f "$tmp" "$host" || { rm -f "$tmp"; err "保存失败"; exit 1; }
+	info "OK ${#cpath}"
+}
+
+cmd_files_delete() {
+	require_root
+	local cpath host
+	cpath=$(files_norm "${1:-}")
+	case "$cpath" in /|/etc|/root|/tmp|/opt|/var|/home) err "禁止删除关键目录或根目录"; exit 1 ;; esac
+	host=$(files_hostpath "$cpath" "etc root tmp opt var home") || { [ -n "$_ferr" ] && err "$_ferr" >&2; exit 1; }
+	[ -e "$host" ] || { err "路径不存在: $cpath"; exit 1; }
+	if [ -d "$host" ]; then
+		rmdir "$host" 2>/dev/null || { err "目录非空或无法删除（请先清空子文件）"; exit 1; }
+	else
+		rm -f "$host" || { err "删除失败: $cpath"; exit 1; }
+	fi
+	info "OK $cpath"
+}
+
 cmd_uninstall() {
 	require_root
 	term_destroy
@@ -1430,6 +1701,11 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
   backups                       列出备份文件（JSON）
   backup <文件> [--no-cache]    备份子系统 rootfs 为 tar.gz 快照
   backup-rm <备份文件名...>     删除 backups/ 下的备份文件
+  backup-rename <旧名> <新名>   重命名 backups/ 下的备份文件
+  files-list [路径]             列出子系统 rootfs 目录（JSON；默认 /etc）
+  files-read <路径>             读取子系统文本文件内容（JSON）
+  files-write <路径>            用标准输入内容覆盖写入子系统文件
+  files-delete <路径>           删除子系统文件或空目录
   services                      列出子系统内服务（JSON）
   service <动作> <服务名>       启动/停止/重启/启停自启（start|stop|restart|enable|disable）
   restore <文件> [--force]      从 tar.gz 快照恢复子系统 rootfs（需先停止或 --force）
@@ -1461,6 +1737,11 @@ case "$1" in
 	limits) shift; cmd_limits "$@" ;;
 	backups) cmd_backups ;;
 	backup-rm) shift; cmd_backup_rm "$@" ;;
+	backup-rename) shift; cmd_backup_rename "$@" ;;
+	files-list) shift; cmd_files_list "$@" ;;
+	files-read) shift; cmd_files_read "$@" ;;
+	files-write) shift; cmd_files_write "$@" ;;
+	files-delete) shift; cmd_files_delete "$@" ;;
 	backup) shift; cmd_backup "$@" ;;
 	services) cmd_services ;;
 	service) shift; cmd_service "$@" ;;

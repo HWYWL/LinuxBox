@@ -1,0 +1,79 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+# LinuxBox 备份下载 CGI（uhttpd /cgi-bin/lbx-backup?name=<备份文件名>）
+# 安全：仅允许下载数据目录 backups/ 下的 *.tar.gz / *.tgz；校验同源 Referer；不输出 JSON 而是流式二进制。
+import os
+import sys
+import urllib.parse
+
+BACKUP_DIRS = ["/opt/linuxbox/backups"]
+
+
+def fail(code, msg):
+    body = ('{"error":"%s"}' % msg.replace('"', "'")).encode("utf-8")
+    sys.stdout.write("Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n"
+                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+                     "Content-Length: %d\r\nConnection: close\r\n\r\n" % (code, len(body)))
+    sys.stdout.flush()
+    sys.stdout.buffer.write(body)
+    sys.exit(0)
+
+
+def main():
+    # 从 /etc/config/linuxbox 读取 data_dir（可能换过数据盘）
+    data_dir = "/opt/linuxbox"
+    try:
+        with open("/etc/config/linuxbox", "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                s = line.strip()
+                if s.startswith("option data_dir"):
+                    parts = s.split()
+                    if len(parts) >= 3:
+                        data_dir = parts[2].strip("'\"")
+    except Exception:
+        pass
+    bdir = os.path.join(data_dir, "backups")
+    qs = os.environ.get("QUERY_STRING", "")
+    name = ""
+    for kv in qs.split("&"):
+        if kv.startswith("name="):
+            name = urllib.parse.unquote(kv[5:])
+    if not name:
+        fail("400 Bad Request", "missing name")
+    if "/" in name or "\\" in name or name in (".", ".."):
+        fail("400 Bad Request", "invalid name")
+    if not (name.endswith(".tar.gz") or name.endswith(".tgz")):
+        fail("400 Bad Request", "only backup files can be downloaded")
+    # 同源校验（Referer 主机需与 Host 一致；某些浏览器不带 Referer 时放行）
+    ref = os.environ.get("HTTP_REFERER", "")
+    host = os.environ.get("HTTP_HOST", "")
+    if ref and host:
+        refhost = urllib.parse.urlparse(ref).netloc
+        if refhost.lower() != host.lower():
+            fail("403 Forbidden", "cross-origin request denied")
+    path = os.path.join(bdir, name)
+    if not os.path.isfile(path):
+        fail("404 Not Found", "backup not found")
+    try:
+        size = os.path.getsize(path)
+        sys.stdout.write("Status: 200 OK\r\n")
+        sys.stdout.write("Content-Type: application/octet-stream\r\n")
+        sys.stdout.write("Content-Disposition: attachment; filename=\"%s\"\r\n" % name)
+        sys.stdout.write("Content-Length: %d\r\n" % size)
+        sys.stdout.write("Cache-Control: no-store\r\n")
+        sys.stdout.write("X-Content-Type-Options: nosniff\r\n")
+        sys.stdout.write("Connection: close\r\n\r\n")
+        sys.stdout.flush()
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(262144)
+                if not chunk:
+                    break
+                sys.stdout.buffer.write(chunk)
+        sys.stdout.flush()
+    except Exception as e:
+        fail("500 Internal Server Error", str(e))
+
+
+if __name__ == "__main__":
+    main()

@@ -6,7 +6,7 @@
   "author": "HWYWL",
   "website": "https://github.com/HWYWL/LinuxBox",
   "tutorial": "https://github.com/HWYWL/LinuxBox/blob/main/README.md",
-  "version": "0.2.20",
+  "version": "0.2.21",
   "release": 1,
   "arch": [
     "all"
