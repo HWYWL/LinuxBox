@@ -9,7 +9,6 @@ var RING_C = 301.59;
 var SRC_URL = 'https://github.com/HWYWL/LinuxBox';
 var DRAFT_KEY = 'lbx:draft:v1';
 var SNAP_KEY = 'lbx:snap:v1';
-var OS_LIMIT = 6;
 
 function fmtKB(kb) {
 	kb = Number(kb) || 0;
@@ -289,7 +288,6 @@ return view.extend({
 			lastOkAt: (this._fromCache && this._cacheAt) ? this._cacheAt : Date.now(),
 			staleShown: false,
 			ageTimer: null,
-			osExpanded: false,
 			draftActive: false,
 			lastSnapAt: 0,
 			lastAnnounce: '',
@@ -466,8 +464,6 @@ return view.extend({
 
 		/* ---------- 安装 / 切换系统 ---------- */
 		el.osGrid = E('div', { 'class': 'lbx-os-grid', id: 'lbx-os-grid' });
-		el.osMore = E('button', { 'class': 'lbx-os-more', id: 'lbx-os-more', type: 'button', 'aria-expanded': 'false' }, '');
-		el.osMore.hidden = true;
 		el.archNote = E('div', { 'class': 'lbx-hint', id: 'lbx-arch-note', style: 'display:none;margin-top:8px' });
 		el.verRow = E('div', { 'class': 'lbx-ver-row', id: 'lbx-ver-row' });
 		el.summary = E('div', { 'class': 'lbx-sel-summary', id: 'lbx-sel-summary' });
@@ -506,7 +502,6 @@ return view.extend({
 			]),
 			E('div', { 'class': 'lbx-label' }, '选择发行版'),
 			el.osGrid,
-			el.osMore,
 			el.archNote,
 			E('div', { 'class': 'lbx-label', style: 'margin-top:16px' }, '选择版本'),
 			el.verRow,
@@ -803,14 +798,6 @@ return view.extend({
 			var nb = self.el.osGrid.querySelector('.lbx-os[data-os="' + id + '"]');
 			if (nb && document.activeElement !== nb) nb.focus();
 		});
-		this.el.osMore.addEventListener('click', function() {
-			if (self.isBusy() || self.isJobRunning()) return;
-			self.state.osExpanded = !self.state.osExpanded;
-			self._osBuildKey = '';
-			self.renderCatalog(root);
-			self.updateInstallUI();
-			if (self.el.osMore && !self.el.osMore.hidden) self.el.osMore.focus();
-		});
 		this.el.verRow.addEventListener('click', function(ev) {
 			var btn = ev.target.closest ? ev.target.closest('.lbx-ver[data-ver]') : null;
 			if (!btn || self.isBusy() || self.isJobRunning()) return;
@@ -1066,19 +1053,13 @@ return view.extend({
 
 		if (!cat.systems || !cat.systems.length) {
 			el.osGrid.innerHTML = '<div class="lbx-empty">未读取到可用系统目录，请检查 LinuxBox 安装是否完整，或查看 /tmp/run/linuxbox/job.log。</div>';
-			el.osMore.hidden = true;
 			if (el.archNote) el.archNote.style.display = 'none';
 			this.updateInstallButton();
 			return;
 		}
 
-		var selIdx = 0;
-		cat.systems.forEach(function(s, i) { if (s.id === sel.os) selIdx = i; });
-		var expanded = this.state.osExpanded || selIdx >= OS_LIMIT;
-		var shown = expanded ? cat.systems : cat.systems.slice(0, OS_LIMIT);
-
+		/* 全部系统直接平铺展示，详情（说明/标签/版本数/已安装）始终可见 */
 		var buildKey = [
-			expanded ? 'x' : 'c',
 			cat.systems.map(function(s) { return s.id; }).join(','),
 			info.installed ? info.os.id + '@' + info.os.ver : 'none'
 		].join('|');
@@ -1086,7 +1067,7 @@ return view.extend({
 		if (this._osBuildKey !== buildKey) {
 			this._osBuildKey = buildKey;
 			var html = '';
-			shown.forEach(function(s) {
+			cat.systems.forEach(function(s) {
 				var active = s.id === sel.os;
 				var curVer = (info.installed && info.os.id === s.id) ? info.os.ver : '';
 				html += '<button type="button" class="lbx-os' + (active ? ' lbx-active' : '') + '" data-os="' + escHtml(s.id) + '" aria-pressed="' + (active ? 'true' : 'false') + '">' +
@@ -1105,18 +1086,6 @@ return view.extend({
 				'</button>';
 			});
 			el.osGrid.innerHTML = html;
-		}
-
-		/* 展开 / 收起按钮 */
-		if (el.osMore) {
-			var total = cat.systems.length;
-			if (total <= OS_LIMIT || selIdx >= OS_LIMIT) {
-				el.osMore.hidden = true;
-			} else {
-				el.osMore.hidden = false;
-				el.osMore.textContent = this.state.osExpanded ? '收起，仅显示常用系统' : '展开全部 ' + total + ' 个系统';
-				el.osMore.setAttribute('aria-expanded', this.state.osExpanded ? 'true' : 'false');
-			}
 		}
 
 		if (el.archNote) {
@@ -1246,8 +1215,6 @@ return view.extend({
 			var ar = b.querySelector('.lbx-os-arrow');
 			if (ar) ar.textContent = on ? '已选择' : '点击选择 →';
 		});
-		if (el.osMore) el.osMore.disabled = lockPick;
-
 		/* 选择摘要 */
 		var sumHtml = '<span class="lbx-sum-sys">' + escHtml(sys.name + ' ' + ver.label) + '</span>' +
 			'<span>版本 ' + escHtml(ver.ver) + '</span><span>下载 ' + ver.size_mb + ' MB</span><span>预计占用 ' + ver.installed_mb + ' MB</span>' +
@@ -1304,7 +1271,6 @@ return view.extend({
 		var info = this.state.info, sel = this.state.sel;
 		sel.disk = '';
 		sel.diskDir = '';
-		this.state.osExpanded = false;
 		var isys = info.installed ? this.findSystem(info.os.id) : null;
 		var iver = isys ? this.findVersion(isys, info.os.ver) : null;
 		if (isys) {
@@ -1420,7 +1386,6 @@ return view.extend({
 						this.state.sel.ver = (this.findVersion(sys, job.ver) || this.defVer(sys)).ver;
 						this._verKey = '';
 						this._osBuildKey = '';
-						this.state.osExpanded = false;
 					}
 				}
 				this.toast('系统安装完成' + (info.ip ? ' · IP ' + info.ip : ''), 'ok', 5000);
@@ -2532,7 +2497,7 @@ return view.extend({
 #lbx-root .lbx-spark svg { width: 100%; height: 100%; display: block; color: var(--lbx-ink); }
 
 /* ---------- 安装/切换 ---------- */
-#lbx-root .lbx-os-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+#lbx-root .lbx-os-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
 #lbx-root .lbx-os {
 	position: relative; overflow: hidden; text-align: left; display: flex; flex-direction: column; gap: 8px;
 	padding: 13px 14px 12px; border-radius: 16px; border: 2px solid var(--lbx-border); background: var(--lbx-card);
@@ -2550,14 +2515,12 @@ return view.extend({
 #lbx-root .lbx-os.lbx-active .lbx-os-check { background: var(--lbx-accent); border-color: transparent; }
 #lbx-root .lbx-os-installed { display: inline-flex; align-self: flex-start; font-size: 11.5px; font-weight: 600; color: var(--lbx-ok); background: var(--lbx-ok-bg); border-radius: 999px; padding: 2px 9px; }
 #lbx-root .lbx-os-installed b { font-weight: 800; margin-left: 4px; }
-#lbx-root .lbx-os-desc, #lbx-root .lbx-os-tags, #lbx-root .lbx-os-foot { display: none; }
-#lbx-root .lbx-os.lbx-active .lbx-os-desc { display: block; font-size: 12.5px; color: var(--lbx-muted); line-height: 1.6; }
-#lbx-root .lbx-os.lbx-active .lbx-os-tags { display: flex; flex-wrap: wrap; gap: 5px; }
-#lbx-root .lbx-os.lbx-active .lbx-os-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; padding-top: 8px; border-top: 1px dashed var(--lbx-border); font-size: 12px; color: var(--lbx-muted); }
+/* 所有发行版卡片直接铺开显示完整详情（说明 / 标签 / 版本数 / 已安装版本） */
+#lbx-root .lbx-os-desc { display: block; font-size: 12.5px; color: var(--lbx-muted); line-height: 1.6; }
+#lbx-root .lbx-os-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+#lbx-root .lbx-os-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--lbx-border); font-size: 12px; color: var(--lbx-muted); }
 #lbx-root .lbx-os-tags i { font-style: normal; font-size: 11.5px; font-weight: 700; letter-spacing: .2px; padding: 2px 8px; border-radius: 999px; background: var(--lbx-subtle); color: var(--lbx-muted); border: 1px solid var(--lbx-border); }
 #lbx-root .lbx-os-arrow { font-weight: 700; color: var(--lbx-accent); white-space: nowrap; }
-#lbx-root .lbx-os-more { width: 100%; margin-top: 10px; padding: 10px 14px; min-height: 40px; border-radius: 12px; border: 1.5px dashed var(--lbx-border); background: transparent; color: var(--lbx-muted); font-size: 12.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; transition: border-color .18s, color .18s, background .18s; }
-#lbx-root .lbx-os-more:disabled { opacity: .55; }
 
 #lbx-root .lbx-ver-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 #lbx-root .lbx-ver {
@@ -2735,7 +2698,6 @@ return view.extend({
 	#lbx-root .lbx-os.lbx-active:hover { border-color: var(--lbx-accent); }
 	#lbx-root .lbx-ver:not(:disabled):hover { border-color: rgba(24, 163, 186, .5); }
 	#lbx-root .lbx-ver.lbx-active:hover { border-color: var(--lbx-accent); }
-	#lbx-root .lbx-os-more:hover:not(:disabled) { border-color: rgba(24, 163, 186, .55); color: var(--lbx-accent); background: rgba(24, 163, 186, .06); }
 	#lbx-root .lbx-select:hover:not(:disabled) { border-color: rgba(24, 163, 186, .5); }
 	#lbx-root .lbx-eye:hover:not(:disabled) { background: rgba(127, 127, 127, .12); opacity: 1; }
 	#lbx-root .lbx-btn:hover:not(:disabled) { border-color: rgba(24, 163, 186, .55); }
@@ -2785,7 +2747,6 @@ html[data-darkmode="true"] #lbx-root .lbx-disk-info .lbx-disk-warn { color: #f5c
 html[data-darkmode="true"] #lbx-root .lbx-install-dock { background: #141619; border-color: #2c313b; box-shadow: 0 14px 34px rgba(0, 0, 0, .5); }
 html[data-darkmode="true"] #lbx-root .lbx-dock-info b { color: #ffffff; }
 html[data-darkmode="true"] #lbx-root .lbx-dock-info small { color: #98a2b3; }
-html[data-darkmode="true"] #lbx-root .lbx-os-more { border-color: #2c313b; color: #98a2b3; }
 html[data-darkmode="true"] #lbx-root .lbx-os-installed { background: rgba(82, 220, 139, .14); color: #8ce6b0; }
 html[data-darkmode="true"] #lbx-root .lbx-stale { background: rgba(245, 205, 100, .14); border-color: rgba(245, 205, 100, .38); color: #f5d98a; }
 html[data-darkmode="true"] #lbx-root .lbx-log-jump { background: #1d2126; border-color: #2c313b; color: #7fe0f0; }
@@ -2838,7 +2799,7 @@ html[data-darkmode="true"] #lbx-root .lbx-job-actions .lbx-btn-danger-ghost { ba
 	#lbx-root .lbx-btn { min-height: 44px; }
 }
 @media (pointer: coarse) {
-	#lbx-root .lbx-btn, #lbx-root .lbx-copy, #lbx-root .lbx-linkbtn, #lbx-root .lbx-os-more { min-height: 44px; }
+	#lbx-root .lbx-btn, #lbx-root .lbx-copy, #lbx-root .lbx-linkbtn { min-height: 44px; }
 	#lbx-root .lbx-eye { width: 42px; height: 42px; }
 	#lbx-root .lbx-modal-x { width: 42px; height: 42px; }
 	#lbx-root .lbx-ctl-btns { gap: 10px; }
