@@ -1,13 +1,15 @@
 {
 	"admin/services/linuxbox": {
-		"title": "LinuxBox 子系统",
+		"title": "LinuxBox",
 		"order": 87,
 		"action": {
 			"type": "view",
 			"path": "linuxbox/main"
 		},
 		"depends": {
-			"acl": [ "luci-app-linuxbox" ]
+			"acl": [
+				"luci-app-linuxbox"
+			]
 		}
 	}
 }

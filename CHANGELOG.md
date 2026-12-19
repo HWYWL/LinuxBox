@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.3.0 (2026-12-20)
+
+- 「LinuxBox 子系统」更名为 **LinuxBox**（LuCI 菜单、iStore 元数据标题 title / META_TITLE 同步改名）
+- **顶部切换栏**：LinuxBox 页面顶部新增导航（LinuxBox / 运行环境安装器），在子系统和运行环境安装器之间一键切换
+  - 切换栏带滑动指示条（transform/width 250ms `cubic-bezier(.77,0,.175,1)`），支持键盘 ←/→ 切换，当前页写入 `#tab=runtime` 刷新后保持
+  - 切到运行环境安装器时暂停 LinuxBox 的状态轮询与终端会话，切回自动恢复；反之亦然
+  - 「运行环境安装器」界面内嵌进同一页面（不再作为独立菜单项出现），指令与数据仍走原有 `/usr/libexec/runtime-installer/*.sh` 与 `/usr/libexec/istorea` 钩子
+  - 权限：`luci-app-linuxbox` 的 ACL 合并了 `runtime-installer` 的全部脚本 exec 与 `runtime_installer` uci 权限
+- **全量交互动画**（按 emilkowalski/skills 的动画原则实现）：
+  - 统一曲线 token：`--lbx-ease-out: cubic-bezier(.23,1,.32,1)`、`--lbx-ease-in-out: cubic-bezier(.77,0,.175,1)`
+  - 所有按钮/卡片/芯片按压 `:active { transform: scale(.97) }`（160ms ease-out），过渡只针对具体属性
+  - 模态框：backdrop 240ms ease-out 淡入 + 卡片 `translateY(10px) scale(.96)` → `translateY(0) scale(1)`（240ms ease-out，居中 origin），退出同路径
+  - Toast：`translateY(14px) scale(.985)` → 0，400ms `ease`（Sonner 风格）
+  - 运行环境安装器：`re-btn` 按压缩放、卡片/行 hover 过渡、进度条 350ms `linear`（进度不该缓动）、日志框出现 260ms ease-out、消息提示 240ms 弹出
+  - 系统卡片（9 个 OS）进入时 40ms 步进 stagger（首次渲染一次，不阻塞交互）
+  - 工具提示 150ms 淡入、hover 延迟 350ms；`prefers-reduced-motion: reduce` 下降级为 0.01ms 的保留式动画（不全部删掉）
+  - 文件列表项 hover 背景过渡与按压反馈
+- 修复：内嵌的运行环境安装器里「移除本应用」按钮隐藏（避免误删集成用的 runtime 脚本）；同时保留其原有版本选择/安装/卸载/日志等功能
+- 修复：深链 `#tab=runtime` 首次打开时运行环境安装器面板为空白（`_tabApply` 在 render 期间用 `document.getElementById` 取不到未挂载节点）
+
 ## v0.2.22 (2026-12-19)
 
 - 修复子系统内 `df -h` 看不到数据盘容量（只显示一行 `tmpfs 16M /dev`）：
