@@ -4,7 +4,7 @@
 
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
-> 安装包：`dist/linuxbox-0.3.0.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+> 安装包：`dist/linuxbox-0.3.1.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
 >
 > 开源地址：<https://github.com/HWYWL/LinuxBox> · 下载发布页：<https://github.com/HWYWL/LinuxBox/releases>
 
@@ -82,6 +82,7 @@
 ## 特性
 
 - **LuCI 页面**（`服务 → LinuxBox 子系统`）：实时仪表盘（CPU 折线、内存/磁盘/rootfs 占用环）、系统与版本卡片、安装进度与终端日志、顶部「打开终端」内嵌 xterm.js 的子系统 SSH 终端弹窗（自动登录交互式 shell，支持 Tab 补全 / 历史 / 作业控制 / Ctrl+C / 全屏程序，鼠标选区自动复制并提示「已复制」、右键菜单复制/粘贴/全选/清屏、Ctrl+Shift+C/V、底部快捷键条）、root 密码修改、启动/停止/重启/卸载。
+- **顶部导航切换「子系统 / 运行环境安装器」**：同一页面顶部切换栏切换两个界面（带滑动指示条、键盘 ←/→、`#tab=runtime` 记忆）；「运行环境安装器」一键把 Python / Node.js / Go / Rust / Zig / Java / Deno / Bun / LuaJIT / PHP 安装到数据盘（原独立 runtime-env 应用已并入本仓库，随 LinuxBox 一并发布）
 - **自动识别硬盘、下拉选择安装位置**：自动扫描内置存储（OpenWrt 系统盘）与已插入的硬盘/分区，页面下拉框直接选择装在哪块盘；未挂载的 ext4 / f2fs 分区会在安装时自动挂载并配置开机自动挂载，切换硬盘成功后自动清理原硬盘上的 LinuxBox 数据。
 - **选完即装**：选择系统与版本 → 确认 → 后台立即开始安装，页面实时显示百分比、步骤条与日志，可随时取消。
 - **可换系统、可重装**：换系统 / 换版本 / 同系统重装都走同一套自动流程（停止旧实例 → 清理挂载 → 重新下载解压 → 重建网络 → 安装 SSH → 启动）。
@@ -98,26 +99,26 @@
 
 ```sh
 # 安装 / 升级程序与 LuCI 页面（在 OpenWrt 上以 root 运行；全新设备不会自动装系统，随后打开页面选系统与硬盘）
-sh linuxbox-0.3.0.run
+sh linuxbox-0.3.1.run
 
 # 安装或切换到指定系统（命令行）
-sh linuxbox-0.3.0.run --os alpine --ver 3.22.8
-sh linuxbox-0.3.0.run --os ubuntu --ver 22.04.5 --reinstall
-sh linuxbox-0.3.0.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
-sh linuxbox-0.3.0.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
-sh linuxbox-0.3.0.run --os openeuler --ver 26.09     # openEuler 26.09 创新版（最新）
-sh linuxbox-0.3.0.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
-sh linuxbox-0.3.0.run --os anolis --ver 23.5         # Anolis OS 23.5
-sh linuxbox-0.3.0.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
-sh linuxbox-0.3.0.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
-sh linuxbox-0.3.0.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
+sh linuxbox-0.3.1.run --os alpine --ver 3.22.8
+sh linuxbox-0.3.1.run --os ubuntu --ver 22.04.5 --reinstall
+sh linuxbox-0.3.1.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
+sh linuxbox-0.3.1.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
+sh linuxbox-0.3.1.run --os openeuler --ver 26.09     # openEuler 26.09 创新版（最新）
+sh linuxbox-0.3.1.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
+sh linuxbox-0.3.1.run --os anolis --ver 23.5         # Anolis OS 23.5
+sh linuxbox-0.3.1.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
+sh linuxbox-0.3.1.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
+sh linuxbox-0.3.1.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
 
 # 查看自动识别到的硬盘（JSON，含容量/可用空间/是否已挂载/是否当前使用）
 linuxbox disks
 
 # 安装到指定硬盘（硬盘 ID 来自 linuxbox disks，也可以是页面下拉选择）
 linuxbox install alpine 3.22.8 '' 1 'dev:/dev/sdb'
-sh linuxbox-0.3.0.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
+sh linuxbox-0.3.1.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
 
 # 查看状态与 IP
 linuxbox status
@@ -144,7 +145,7 @@ linuxbox start
 linuxbox restart
 
 # 卸载并清理虚拟网络与数据目录
-sh linuxbox-0.3.0.run --uninstall
+sh linuxbox-0.3.1.run --uninstall
 # 或
 linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 ```
@@ -155,7 +156,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 ### 一个 `.run` 搞定 24 / 25 与 iStore 卡片
 
-`dist/linuxbox-0.3.0.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。`.run` 载荷内嵌标准软件包，安装时直接调用宿主包管理器安装（24.x 用 `opkg install` 安装 ipk，25.x 用 `apk add --allow-untrusted` 安装 apk）：
+`dist/linuxbox-0.3.1.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。`.run` 载荷内嵌标准软件包，安装时直接调用宿主包管理器安装（24.x 用 `opkg install` 安装 ipk，25.x 用 `apk add --allow-untrusted` 安装 apk）：
 
 - 软件包登记进系统包数据库（`opkg list-installed` / `apk info` 可见 `luci-app-linuxbox` 与 `app-meta-linuxbox`）；
 - iStore 应用清单与会图标随 `app-meta-linuxbox` 包安装，并自动把 `/tmp/run/istore-meta` 软链指向宿主 meta 目录、清 iStore 已安装缓存。
@@ -168,16 +169,16 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 | 文件 | 适用宿主 | 安装方式 |
 |---|---|---|
-| `luci-app-linuxbox_0.3.0-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.3.0-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
-| `luci-app-linuxbox_0.3.0-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.3.0-r1.apk` | 同上 | 元数据包 |
+| `luci-app-linuxbox_0.3.1-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.3.1-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
+| `luci-app-linuxbox_0.3.1-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.3.1-r1.apk` | 同上 | 元数据包 |
 
 `SHA256SUMS` 包含以上 4 个文件的校验值。
 
 **iStore 本地手动安装**：
 
-- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.3.0.run`（一个文件通吃 24/25，并带卡片）。上传后只安装程序与 LuCI 页面，**不会自动下载/安装任何 Linux 系统**（避免默认落到空间不足的硬盘）：打开 LinuxBox 页面选择系统、版本和安装硬盘后再点「开始安装」；已装系统的设备重复运行只升级程序与页面、保留原有 rootfs。如需命令行一键直装，用 `sh linuxbox-0.3.0.run --os alpine --ver 3.22.8 [--disk dev:/dev/sdb1]`。
+- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.3.1.run`（一个文件通吃 24/25，并带卡片）。上传后只安装程序与 LuCI 页面，**不会自动下载/安装任何 Linux 系统**（避免默认落到空间不足的硬盘）：打开 LinuxBox 页面选择系统、版本和安装硬盘后再点「开始安装」；已装系统的设备重复运行只升级程序与页面、保留原有 rootfs。如需命令行一键直装，用 `sh linuxbox-0.3.1.run --os alpine --ver 3.22.8 [--disk dev:/dev/sdb1]`。
 - **从商店方式（ipk/apk）**：按顺序上传主包 `luci-app-linuxbox_...ipk`（apk 宿主为 `...apk`）再上传元数据包 `app-meta-linuxbox_...ipk`（或 `.apk`）；与 `.run` 效果相同（`.run` 本身就是这两个包的打包封装），都支持 iStore 卡片上的「卸载」「升级」。
 
 > 说明：

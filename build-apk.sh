@@ -52,6 +52,8 @@ sed -i "s/^VERSION=[0-9.]*$/VERSION=$VER/" "$MAIN/root/usr/libexec/linuxbox/inst
 chmod 755 "$MAIN/root/usr/sbin/linuxbox" "$MAIN/root/etc/init.d/linuxbox" \
 	"$MAIN/root/usr/libexec/linuxbox/"*.sh "$MAIN/root/usr/libexec/linuxbox/udhcpc.script" \
 	"$MAIN/root/usr/libexec/linuxbox/lbx-term-py.py" "$MAIN/root/www/linuxbox-term-cgi" "$MAIN/root/www/linuxbox-backup-cgi" "$MAIN/root/www/linuxbox-files-cgi"
+chmod 755 "$MAIN/root/usr/libexec/runtime-installer/"*.sh
+chmod 644 "$MAIN/root/usr/libexec/runtime-installer/versions.conf" "$MAIN/root/usr/libexec/runtime-installer/lib/"* "$MAIN/root/usr/libexec/runtime-installer/assets/"* "$MAIN/root/etc/config/runtime_installer"
 chmod 644 "$MAIN/root/usr/libexec/linuxbox/config.default" \
 	"$MAIN/root/usr/share/luci/menu.d/luci-app-linuxbox.json" \
 	"$MAIN/root/usr/share/rpcd/acl.d/luci-app-linuxbox.json" \
@@ -67,8 +69,8 @@ chmod 644 "$MAIN/root/etc/config/linuxbox"
 # apk 包元数据（与 OpenWrt include/package-pack.mk 一致）
 mkdir -p "$MAIN/root/lib/apk/packages"
 ( cd "$MAIN/root" && find . -type f -printf '/%P\n' | grep -v '^/lib/apk/packages/' | sort ) > "$MAIN/root/lib/apk/packages/luci-app-linuxbox.list"
-printf '/etc/config/linuxbox\n' > "$MAIN/root/lib/apk/packages/luci-app-linuxbox.conffiles"
-printf '/etc/config/linuxbox %s\n' "$(sha256sum "$MAIN/root/etc/config/linuxbox" | cut -d' ' -f1)" > "$MAIN/root/lib/apk/packages/luci-app-linuxbox.conffiles_static"
+printf '/etc/config/linuxbox\n/etc/config/runtime_installer\n' > "$MAIN/root/lib/apk/packages/luci-app-linuxbox.conffiles"
+{ printf '/etc/config/linuxbox %s\n' "$(sha256sum "$MAIN/root/etc/config/linuxbox" | cut -d' ' -f1)"; printf '/etc/config/runtime_installer %s\n' "$(sha256sum "$MAIN/root/etc/config/runtime_installer" | cut -d' ' -f1)"; } > "$MAIN/root/lib/apk/packages/luci-app-linuxbox.conffiles_static"
 chmod 644 "$MAIN/root/lib/apk/packages/"*
 
 # ---------- 主程序包脚本 ----------
@@ -76,6 +78,9 @@ cat > "$WORK/scripts/main-setup" <<'EOF'
 chmod 755 /usr/sbin/linuxbox /etc/init.d/linuxbox /usr/libexec/linuxbox/*.sh /usr/libexec/linuxbox/udhcpc.script 2>/dev/null || true
 chmod 755 /usr/libexec/linuxbox/lbx-term-py.py /www/linuxbox-term-cgi /www/linuxbox-backup-cgi /www/linuxbox-files-cgi 2>/dev/null || true
 chmod 644 /etc/config/linuxbox /usr/libexec/linuxbox/config.default /usr/share/luci/menu.d/luci-app-linuxbox.json /usr/share/rpcd/acl.d/luci-app-linuxbox.json 2>/dev/null || true
+chmod 755 /usr/libexec/runtime-installer/*.sh 2>/dev/null || true
+chmod 644 /usr/libexec/runtime-installer/versions.conf /usr/libexec/runtime-installer/lib/* /usr/libexec/runtime-installer/assets/* /etc/config/runtime_installer 2>/dev/null || true
+[ -f /etc/config/runtime_installer ] || { printf 'config runtime_installer\n\toption path \'\'\n\toption target \'\'\n\toption comps \'\'\n\toption mode \'skip\'\n' > /etc/config/runtime_installer; chmod 644 /etc/config/runtime_installer; }
 chmod 644 /www/luci-static/resources/view/linuxbox/xterm.js /www/luci-static/resources/view/linuxbox/xterm.css /www/luci-static/resources/view/linuxbox/addon-fit.js 2>/dev/null || true
 [ -x /usr/sbin/linuxbox ] && /usr/sbin/linuxbox term-setup-cgi >/dev/null 2>&1 || true
 [ -f /etc/config/linuxbox ] || { [ -f /usr/libexec/linuxbox/config.default ] && cp /usr/libexec/linuxbox/config.default /etc/config/linuxbox; }
@@ -137,7 +142,7 @@ EOF
 cat > "$WORK/scripts/post-deinstall" <<'EOF'
 #!/bin/sh
 [ -n "${IPKG_INSTROOT}" ] && exit 0
-rm -f /etc/config/linuxbox /etc/config/linuxbox-opkg 2>/dev/null || true
+rm -f /etc/config/linuxbox /etc/config/linuxbox-opkg /etc/config/runtime_installer /etc/config/runtime_installer-opkg 2>/dev/null || true
 rm -rf /tmp/run/linuxbox /tmp/luci-indexcache* /tmp/luci-modulecache /tmp/cache/istore/installed.json 2>/dev/null || true
 rm -f /www/cgi-bin/lbx-term /www/cgi-bin/lbx-backup /www/cgi-bin/lbx-files 2>/dev/null || true
 rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true

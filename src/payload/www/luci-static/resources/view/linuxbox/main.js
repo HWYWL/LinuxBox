@@ -283,12 +283,12 @@ return view.extend({
 				E('button', { 'class': 're-btn re-btn-danger', id: 're-remove-app' }, _('移除本应用')),
 				E('span', { 'class': 're-author' }, [
 					E('a', {
-						href: 'https://github.com/HWYWL/runtime-env',
+						href: 'https://github.com/HWYWL/LinuxBox',
 						target: '_blank',
 						rel: 'noreferrer'
 					}, 'GitHub'),
 					'　·　',
-					_('作者') + ' 一叶秋枫　·　v1.0.20'
+					_('作者') + ' 一叶秋枫'
 				])
 			])
 		]);
@@ -1832,7 +1832,7 @@ return view.extend({
 			]),
 			E('div', { 'class': 'lbx-tab-list', role: 'tablist' }, [
 				E('button', { 'class': 'lbx-tab lbx-tab-active', type: 'button', role: 'tab', 'data-tab': 'linuxbox', 'aria-selected': 'true', 'aria-controls': 'lbx-tab-linuxbox' }, [
-					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-lbx', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, 'LinuxBox')
+					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-lbx', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '子系统')
 				]),
 				E('button', { 'class': 'lbx-tab', type: 'button', role: 'tab', 'data-tab': 'runtime', 'aria-selected': 'false', 'aria-controls': 'lbx-tab-runtime' }, [
 					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-rt', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '运行环境安装器')

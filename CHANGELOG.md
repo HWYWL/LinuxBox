@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.3.1 (2026-12-20)
+
+- 顶部导航栏第一个标签由「LinuxBox」改为「子系统」，与「运行环境安装器」更对应（品牌名与页面内文案保持 LinuxBox）
+- 修复：运行环境安装器里 **Rust 安装失败**
+  - 根因：rustup-init 是滚动更新的二进制（官方随 rustup 发版更新），`versions.conf` 里写死的 `RUSTUP_SHA_aarch64/x86_64` 过时（旧值 `956deacd…` / `1552169a…`），下载后 SHA256 校验不符 → 所有源都被判失败
+  - 修复：`install_rust` 优先从官方 `rustup-init.sha256`（static.rust-lang.org，失败回退 rsproxy）读取当前校验值；读不到才回退 `versions.conf` 常量；常量同步更新为当前官方值（aarch64 `d1a89ace…`、x86_64 `a397e77f…`）
+- 运行环境安装器（原 HWYWL/runtime-env 仓库）**并入 LinuxBox**：`/usr/libexec/runtime-installer/*.sh`、`versions.conf`、`lib/`、`assets/` 与 `/etc/config/runtime_installer` 随 luci-app-linuxbox 一起发布；原 runtime-env 仓库已归档并指向本仓库
+  - 新装 LinuxBox 即自带运行环境安装器后端，不再依赖单独安装 runtime-installer 包
+- 版本 0.3.0 → 0.3.1
+
 ## v0.3.0 (2026-12-20)
 
 - 「LinuxBox 子系统」更名为 **LinuxBox**（LuCI 菜单、iStore 元数据标题 title / META_TITLE 同步改名）
