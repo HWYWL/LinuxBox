@@ -8,6 +8,12 @@
   - 修复：`install_rust` 优先从官方 `rustup-init.sha256`（static.rust-lang.org，失败回退 rsproxy）读取当前校验值；读不到才回退 `versions.conf` 常量；常量同步更新为当前官方值（aarch64 `d1a89ace…`、x86_64 `a397e77f…`）
 - 运行环境安装器（原 HWYWL/runtime-env 仓库）**并入 LinuxBox**：`/usr/libexec/runtime-installer/*.sh`、`versions.conf`、`lib/`、`assets/` 与 `/etc/config/runtime_installer` 随 luci-app-linuxbox 一起发布；原 runtime-env 仓库已归档并指向本仓库
   - 新装 LinuxBox 即自带运行环境安装器后端，不再依赖单独安装 runtime-installer 包
+- **界面重构（Aurora Glass 深色主题）**：依据 UI/UX Pro Max 的 Developer Tool 暗色调色板 + Glassmorphism + Bento 栅格重做整套视觉
+  - `#lbx-root` 改为深色极光渐变面板（圆角 26px，teal/green/blue 极光光晕），卡片/瓦片/发行版卡片改为玻璃拟态（半透明 + backdrop-blur + 细边框 + 内高光）
+  - 顶部切换栏玻璃条 + 渐变指示条（teal→green）；Hero 大号 IP 使用等宽渐变文字；按钮主色改为 teal→green 渐变、危险按钮红橙渐变；圆形进度环/迷你条/进度条渐变
+  - 发行版卡片选中态：teal 描边 + 极光底色 + 光晕；版本卡片同理；输入框/下拉/复选/单选/模态/Toast/终端弹窗全部暗色化
+  - 内嵌的运行环境安装器（`#re-root`）同步暗色化（卡片、按钮、下拉、进度条、日志、复选框等），与 LinuxBox 外观统一
+  - 仅作用于 `#lbx-root`，不带 LuCI 主题；保留全部交互/动画与 `prefers-reduced-motion` 降级
 - 版本 0.3.0 → 0.3.1
 
 ## v0.3.0 (2026-12-20)
