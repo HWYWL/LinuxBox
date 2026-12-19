@@ -185,10 +185,12 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 > - `.apk` 为未签名包，适用于 iStore 手动安装（iStore 使用 `apk add --allow-untrusted`）或手动 `apk add --allow-untrusted`；正式上架需由 iStore 仓库统一签名。
 > - `.run`、`.ipk`、`.apk` 都是包管理安装；无论从页面「卸载」、命令行 `linuxbox uninstall` 还是 iStore 卡片「卸载」，都会停止子系统、清理 netns/veth 与数据目录，再移除软件包（升级时不会清理数据目录）。
 
-**上架到 iStore 官方商店**（需向两个仓库提交 PR，可复用本仓库文件）：
+**上架到 iStore 官方商店**（已完成，可复用本仓库文件）：
 
-- `istoreos/istore-repo`：提交 `luci-app-linuxbox` 的包配方（opkg 用本仓库 `build-istore.sh` 的打包逻辑，apk 用 `build-apk.sh`）；
-- `linkease/openwrt-app-meta`：在 `applications/app-meta-linuxbox/` 放入 `Makefile` 与 `logo.png`（本仓库已提供，见 `src/istore/app-meta-linuxbox/`，`Makefile` 需按平台 `include ../../meta.mk` 调整相对路径与 `PKG_VERSION`）。应用清单内容见 `src/istore/app-meta-linuxbox/linuxbox.json`。
+- `istoreos/istore-repo`：`luci-app-linuxbox` 已上架（0.2.21，ipk + apk，`all`），见 PR #878；
+- `istoreos/openwrt-app-meta`：`app-meta-linuxbox` 元数据已合并（#765 新增、#767 更新到 0.2.21），见 `applications/app-meta-linuxbox/`；本仓库 `src/istore/app-meta-linuxbox/` 为源文件，其中 `Makefile` 的 `PKG_RELEASE` 以平台仓库为准（上架后已提升为 `2`）。应用清单内容见 `src/istore/app-meta-linuxbox/linuxbox.json`。
+
+> 注意：`openwrt-app-meta` 的平台 CI（`include/scan.mk`）用 `grep 'call (Build/DefaultTargets|BuildPackage|KernelPackage)'` 筛选 `Makefile`，`src/istore/app-meta-linuxbox/Makefile` 末尾已保留 `# $(eval $(call BuildPackage,$(PKG_NAME)))` 注释行，勿删，否则 feeds 扫描会跳过该目录、元数据包不会进入 APK 索引。
 
 ## 工作原理
 
@@ -418,7 +420,7 @@ src/
     www/luci-static/resources/view/linuxbox/main.js  # LuCI 页面
     www/luci-static/resources/app-icons/linuxbox.svg # 图标
   istore/
-    app-meta-linuxbox/               # iStore 元数据包内容：linuxbox.json、logo.png、Makefile（上架 openwrt-app-meta 用）
+    app-meta-linuxbox/               # iStore 元数据包内容：linuxbox.json、logo.png、Makefile（上架 openwrt-app-meta 用，保留 BuildPackage 注释行）
     control/                         # ipk 包维护脚本（postinst / prerm / postrm）
 build.sh                             # 构建 .run 自解压包（内嵌 ipk + apk 软件包，按宿主包管理器安装）
 build-istore.sh                      # 构建 ipk 包（主包 + 元数据包）并刷新 SHA256SUMS
@@ -456,7 +458,7 @@ dist/                                # 构建产物
 - 仅自动启动 `sshd`；其他服务可通过 `linuxbox exec` 手动启动（后续可加 supervisor / rc 脚本机制）。
 - 仅 IPv4 DHCP 状态展示。
 - 尚未在 ARM 实体路由器上整机实测（镜像校验、架构映射与目录/逻辑已验证）；v0.2.3 - v0.2.21 新增系统的 OpenWrt 25（apk）路径未单独复测（沿用 0.2.2 已验证的 apk 宿主逻辑与通用安装流程）；openEuler / Anolis / Rocky 的 ARM64 镜像仅校验了 SHA256（Rocky 来自官方 CHECKSUM，Anolis 8.10 ARM64 实算，openEuler 26.09 aarch64 来自官方 sha256sum）与文件结构，openSUSE arm64 与 Arch Linux ARM（arm64）仅核对目录结构、`os-release` 与仓库可用性，均未在 ARM 实机安装。
-- 已支持 Ubuntu / Debian / Alpine / Fedora / Rocky / openEuler / Anolis OS / openSUSE / Arch Linux（9 个系统、21 个版本，页面 3×3 卡片）；后续可选：Void / Gentoo / NixOS、向 iStore 官方商店提交上架 PR、ARM 实体机实测（ipk / apk 安装包已提供本地构建与安装）。
+- 已支持 Ubuntu / Debian / Alpine / Fedora / Rocky / openEuler / Anolis OS / openSUSE / Arch Linux（9 个系统、21 个版本，页面 3×3 卡片）；后续可选：Void / Gentoo / NixOS、ARM 实体机实测（ipk / apk 安装包已提供本地构建与安装）。
 - Fedora / Rocky / openEuler / Anolis 为容器基础镜像，默认不含 systemd 运行环境与部分常用工具；子系统内需要时可用 `dnf` / `microdnf` 自行安装（`ps`、`hostname`、`iputils`、`procps-ng` 已随安装器装入）。
 - Anolis OS 镜像为完整基础 rootfs，下载体积较大（8.10 约 211 MB / ARM64 约 237 MB；23.5 约 317 MB / ARM64 约 407 MB），建议在带宽充足时安装；页面与 CLI 会按“下载体积”显示大小。
 - Fedora 官方采用约 13 个月滚动支持，不提供 LTS 版本，因此 Fedora 仅提供 45；需要长期支持时可选 Rocky Linux、openEuler、openSUSE Leap 或 Debian / Ubuntu LTS。
