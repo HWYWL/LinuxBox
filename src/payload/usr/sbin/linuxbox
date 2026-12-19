@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.2.21
+VERSION=0.2.22
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
@@ -138,9 +138,14 @@ umount_path() {
 
 unmount_rootfs() {
 	local d
+	# 自绑的 rootfs 挂载要放在子挂载之后卸载（否则子挂载会成为独立挂点、卸载顺序反了）
 	for d in dev/pts dev proc sys; do
 		umount_path "$ROOTFS/$d" || true
 	done
+	# rootfs 自 bind（让 df 能看到根文件系统）；只在本脚本自己 bind 过时卸载，避免误卸外界的挂载
+	if [ -f "$STATE_DIR/rootfs.bind" ]; then
+		umount_path "$ROOTFS" || true
+	fi
 	return 0
 }
 
@@ -149,6 +154,16 @@ unmount_rootfs() {
 mount_rootfs() {
 	unmount_rootfs
 	mkdir -p "$ROOTFS/proc" "$ROOTFS/sys" "$ROOTFS/dev" "$ROOTFS/dev/pts" "$ROOTFS/dev/shm" "$ROOTFS/run" "$ROOTFS/tmp"
+	# 把 rootfs 自身 bind 挂一次，让子系统内 / 成为独立挂载点：
+	#  · chroot 进普通目录时，进程看到的挂载表(mountinfo) 不会包含父挂载（数据盘），
+	#    df 只列挂载点 → 子系统里 df -h 只会剩 /dev 的 16M tmpfs，看不到数据盘 100+ GB；
+	#    自 bind 后 / 出现在挂载表，df -h 正常显示数据盘容量
+	#  · 其余 proc/sys/dev/devpts 必须在自 bind 之后再挂，否则会挂在“原路径”而不属于 bind 出来的 / 下
+	if mount --bind "$ROOTFS" "$ROOTFS" 2>/dev/null; then
+		: > "$STATE_DIR/rootfs.bind"
+	else
+		rm -f "$STATE_DIR/rootfs.bind"
+	fi
 	mount -t proc proc "$ROOTFS/proc" || return 1
 	mount -t sysfs sysfs "$ROOTFS/sys" || return 1
 	# 子系统使用独立的 /dev（tmpfs + 完整设备节点），不再直接 bind 宿主 /dev：

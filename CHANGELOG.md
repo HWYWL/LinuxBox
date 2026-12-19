@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.22 (2026-12-19)
+
+- 修复子系统内 `df -h` 看不到数据盘容量（只显示一行 `tmpfs 16M /dev`）：
+  - 根因：LinuxBox 用 `chroot` 进入数据盘上的 `rootfs` 目录，rootfs 本身不是挂载点；对于 chroot 进普通目录的进程，内核挂载表（`/proc/self/mountinfo`）不会包含其父挂载（数据盘 `/dev/mmcblk0p6`），而 `df` 只列挂载点 → 只剩 `proc/sys/dev/devpts` 中唯一有容量的 `/dev` 那行
+  - 修复：`mount_rootfs()` 先对 `rootfs` 做一次自 bind（`mount --bind $ROOTFS $ROOTFS`），使之成为独立挂载点，再挂 `proc/sys/dev/devpts`（必须在 bind 之后，子挂载才会归属新 `/`）；`unmount_rootfs()` 逆序卸载并在 `$STATE_DIR/rootfs.bind` 标记存在时才卸载自 bind，避免误卸外部挂载
+  - 效果：子系统内 `df -h` 正常显示 `/dev/mmcblk0p6 112G ... /`（与宿主数据盘容量一致），并保留 `/dev 16M` 行
+  - 实测（ImmortalWrt 25.12-SNAPSHOT aarch64，数据盘 /dev/mmcblk0p6 111.7G，Ubuntu 26.04.1）：改后 `df -h` 显示 `/dev/mmcblk0p6 112G 2.2G 104G 3% /`；`fstab`/`/proc/self/mountinfo` 挂载顺序为 `/`(bind) → `/proc` → `/sys` → `/dev` → `/dev/pts`
+
 ## v0.2.21 (2026-12-17)
 
 - 资源限制真正落到进程（cgroup v2 迁移）：
