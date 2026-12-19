@@ -17,9 +17,6 @@
   - 安全：路径规范化（丢弃 `..`）+ 顶层白名单 + 逐级解析符号链接确认解析结果仍在 rootfs 与白名单内，`/tmp` 下指向 `/etc/shadow` 的符号链接无法读写删；`/etc/passwd`、`/etc/shadow`、`/etc/gshadow`、`/etc/sudoers`、`/etc/ssh/sshd_config`、`/etc/ssh/ssh_host_*` 页面内只读（列表标「只读」、编辑按钮为「查看」且保存禁用、后端写/删直接拒绝）
   - 安装包/卸载脚本注册新 CGI（`lbx-files`、`lbx-backup` 软链）并更新权限
 - 实测（OpenWrt 24.10.8 x86_64 + Edge/Chromium，Ubuntu 26.04.1 子系统）：`limits 512 50` 后 `cgroup.procs` 含 2 个进程、`info.limits.procs=2`、页面提示「已迁移 2 个进程」，复位 0/0 正常；备份下载（50.6MB 实际下载）、重命名（自动补扩展名）成功并恢复原名；文件管理浏览 `/etc` 92 项、进入 `/etc/apt` 与返回上一级、编辑 `/etc/hostname` 保存生效、删除测试文件成功；`/etc/passwd` 只读查看 + 写入被拒、`/etc/../etc/passwd` 与 `/usr` 遍历被拒、`/tmp` 符号链接指向 `/etc/shadow` 读写均被拒；1440×950 与 390×844 无横向溢出，无页面 JS 报错
-
-## v0.2.21 (2026-12-17)
-
 - 终端粘贴修复：不再用「navigator.clipboard.readText 不可用就报浏览器不支持读取剪贴板」的旧逻辑，右键菜单「粘贴」改为：
   - 安全上下文（HTTPS / localhost）：直接 `navigator.clipboard.readText()` 读取并写入 PTY
   - HTTP 非安全上下文（没有 `navigator.clipboard`）：尝试 `document.execCommand('paste')` 兜底；仍失败才给一次温和提示「无法读取剪贴板，请改用 HTTPS 页面或手动 Ctrl+Shift+V 粘贴」，不再误报浏览器不支持
