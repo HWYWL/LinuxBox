@@ -11,8 +11,8 @@
   "arch": [
     "all"
   ],
-  "description": "在 OpenWrt 上运行带独立 IP 的完整 Linux 子系统：支持 Ubuntu、Debian、Alpine、Fedora、Rocky Linux、openEuler、Anolis OS、openSUSE、Arch Linux 共 9 个发行版 21 个版本，网页选择硬盘安装与切换，独立 DHCP IP、端口隔离、SSH 登录。",
-  "description_en": "Run a full Linux subsystem with its own DHCP IP address on OpenWrt. Supports 9 distributions and 21 versions (Ubuntu, Debian, Alpine, Fedora, Rocky Linux, openEuler, Anolis OS, openSUSE, Arch Linux), web-based install/switch with disk selection, isolated network and SSH access.",
+  "description": "在 OpenWrt 上运行带独立 IP 的完整 Linux 子系统：支持 Ubuntu、Debian、Alpine、Fedora、Rocky Linux、openEuler、Anolis OS、openSUSE、Arch Linux 共 9 个发行版 21 个版本，网页选择硬盘安装与切换，独立 DHCP IP、端口隔离、SSH 登录；并集成运行环境安装器（Python/Node.js/Go/Rust/Zig/Java/Deno/Bun/LuaJIT/PHP 一键装到数据盘）。",
+  "description_en": "Run a full Linux subsystem with its own DHCP IP address on OpenWrt. Supports 9 distributions and 21 versions (Ubuntu, Debian, Alpine, Fedora, Rocky Linux, openEuler, Anolis OS, openSUSE, Arch Linux), web-based install/switch with disk selection, isolated network and SSH access. Also integrates the runtime installer (Python, Node.js, Go, Rust, Zig, Java, Deno, Bun, LuaJIT, PHP) onto your data disk.",
   "tags": [
     "tool",
     "net"
