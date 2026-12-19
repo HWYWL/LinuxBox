@@ -5506,6 +5506,21 @@ html.lbx-page .main-right {
 		radial-gradient(900px 460px at 100% 0%, rgba(56, 189, 248, .10), transparent 60%),
 		linear-gradient(180deg, #F4F7FA 0%, #EEF2F6 46%, #EDF1F6 100%);
 }
+/* 顶部栏（含「收件箱」指示器）：桌面端整条隐藏，移动端只保留侧栏开关 .showSide */
+html.lbx-page header.bg-primary { display: none !important; }
+@media (max-width: 1024px) {
+	/* 移动端：保留原顶栏高度与侧栏开关，只隐藏「收件箱」指示器与品牌字 */
+	html.lbx-page header.bg-primary { display: block !important; height: auto; background: transparent !important; border-bottom: 0; box-shadow: none; }
+	html.lbx-page header.bg-primary .fill, html.lbx-page header.bg-primary .container { background: transparent !important; }
+	html.lbx-page header.bg-primary .brand, html.lbx-page header.bg-primary #indicators { display: none !important; }
+	html.lbx-page header.bg-primary > .fill > .container { position: relative; min-height: 48px; display: flex; align-items: center; }
+	html.lbx-page header.bg-primary .flex1 { display: flex; align-items: center; height: 48px; }
+	html.lbx-page header.bg-primary .showSide { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); margin: 0; color: #0F172A; }
+	html.lbx-page header.bg-primary .showSide::before { color: #0F172A !important; background: transparent !important; }
+	html.lbx-page[data-lbx-theme="dark"] header.bg-primary .showSide { color: #E2E8F0; }
+	html.lbx-page[data-lbx-theme="dark"] header.bg-primary .showSide::before { color: #E2E8F0 !important; }
+	html.lbx-page[data-lbx-theme="dark"] header.bg-primary .showSide { color: #E2E8F0; }
+}
 /* 顶部蓝条 → 浅色玻璃条 */
 html.lbx-page header.bg-primary {
 	background: rgba(255, 255, 255, .78) !important;
@@ -5569,6 +5584,10 @@ html.lbx-page footer { background: transparent; }
 	background: #F1F5F8; border: 1px solid rgba(15, 23, 42, .06); border-radius: 13px; padding: 4px; gap: 4px;
 	box-shadow: inset 0 1px 2px rgba(15, 23, 42, .06);
 }
+/* 两个切换方块等宽：列宽由最长标签（运行环境安装器）决定，短标签留白居中 */
+#lbx-root .lbx-tab-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#lbx-root .lbx-tab-list .lbx-tab { justify-content: center; white-space: nowrap; }
+#lbx-root .lbx-tab-list .lbx-tab { grid-row: 1; }
 #lbx-root .lbx-tab { color: #5B6675; border-radius: 10px; padding: 7px 15px; min-height: 34px; font-weight: 700; }
 #lbx-root .lbx-tab:hover { color: #0F172A; }
 #lbx-root .lbx-tab.lbx-tab-active { color: #ffffff; font-weight: 800; }
