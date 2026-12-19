@@ -8,12 +8,12 @@
   - 修复：`install_rust` 优先从官方 `rustup-init.sha256`（static.rust-lang.org，失败回退 rsproxy）读取当前校验值；读不到才回退 `versions.conf` 常量；常量同步更新为当前官方值（aarch64 `d1a89ace…`、x86_64 `a397e77f…`）
 - 运行环境安装器（原 HWYWL/runtime-env 仓库）**并入 LinuxBox**：`/usr/libexec/runtime-installer/*.sh`、`versions.conf`、`lib/`、`assets/` 与 `/etc/config/runtime_installer` 随 luci-app-linuxbox 一起发布；原 runtime-env 仓库已归档并指向本仓库
   - 新装 LinuxBox 即自带运行环境安装器后端，不再依赖单独安装 runtime-installer 包
-- **界面重构（Aurora Glass 深色主题）**：依据 UI/UX Pro Max 的 Developer Tool 暗色调色板 + Glassmorphism + Bento 栅格重做整套视觉
-  - `#lbx-root` 改为深色极光渐变面板（圆角 26px，teal/green/blue 极光光晕），卡片/瓦片/发行版卡片改为玻璃拟态（半透明 + backdrop-blur + 细边框 + 内高光）
-  - 顶部切换栏玻璃条 + 渐变指示条（teal→green）；Hero 大号 IP 使用等宽渐变文字；按钮主色改为 teal→green 渐变、危险按钮红橙渐变；圆形进度环/迷你条/进度条渐变
-  - 发行版卡片选中态：teal 描边 + 极光底色 + 光晕；版本卡片同理；输入框/下拉/复选/单选/模态/Toast/终端弹窗全部暗色化
-  - 内嵌的运行环境安装器（`#re-root`）同步暗色化（卡片、按钮、下拉、进度条、日志、复选框等），与 LinuxBox 外观统一
-  - 仅作用于 `#lbx-root`，不带 LuCI 主题；保留全部交互/动画与 `prefers-reduced-motion` 降级
+- **界面重构（浅色默认 · Mist Teal + Aurora Glass 深色）**：依据 UI/UX Pro Max 配色库（Productivity Tool teal #0D9488 / Trust blue #0F172A）重做视觉
+  - **默认浅色主题**：`#F8FAFC` 底 / `#FFFFFF` 卡 / `#0F172A` 文字 / `#0D9488` teal 主色 / `#E2E8F0` 边；hero 淡青极光 + 白底玻璃；按钮主色 teal→green 渐变；IP 等宽渐变文字；圆环/进度条渐变；发行版/版本卡选中 teal 描边 + 光晕
+  - **深色主题（Aurora Glass，原 Developer Tool 暗色）**：改为 `html.lbx-page[data-lbx-theme="dark"]` 作用域，可切换
+  - **覆盖 LuCI 主题的蓝白外层**：本页给 `html` 加 `lbx-page` class，顶部蓝条 `header.bg-primary`（含 `::after` 蓝色带）改浅色玻璃条 / 深色条、页面底换雾青渐变、左侧菜单高亮改 teal；离开页面自动清理
+  - **主题切换按钮**：顶部切换栏右侧月亮/太阳按钮，切换浅色 ↔ 深色，选择存 localStorage（默认浅色）
+  - 内嵌的运行环境安装器（`#re-root`）随主题浅/深同步配色
 - 版本 0.3.0 → 0.3.1
 
 ## v0.3.0 (2026-12-20)
