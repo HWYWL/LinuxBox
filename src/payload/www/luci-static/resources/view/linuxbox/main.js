@@ -5025,7 +5025,7 @@ return view.extend({
 #lbx-root .lbx-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 #lbx-root .lbx-tile { transition: transform .2s cubic-bezier(.23, 1, .32, 1), box-shadow .2s ease; } background: var(--lbx-card); border: 1px solid var(--lbx-border); border-radius: 18px; padding: 15px 16px 12px; position: relative; overflow: hidden; }
 #lbx-root .lbx-tile::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 2px; background: var(--lbx-border); opacity: .9; }
-#lbx-root .lbx-tile-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+#lbx-root .lbx-tile-head { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 10px; }
 #lbx-root .lbx-tile-ico { width: 28px; height: 28px; border-radius: 9px; background: var(--lbx-subtle); color: var(--lbx-accent); display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--lbx-border); }
 #lbx-root .lbx-tile-ico svg { width: 16px; height: 16px; }
 #lbx-root .lbx-tile-title { font-size: 13px; font-weight: 700; color: var(--lbx-ink); letter-spacing: .3px; }
@@ -5586,7 +5586,8 @@ html.lbx-page footer { background: transparent; }
 }
 /* 两个切换方块等宽：列宽由最长标签（运行环境安装器）决定，短标签留白居中 */
 #lbx-root .lbx-tab-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-#lbx-root .lbx-tab-list .lbx-tab { justify-content: center; white-space: nowrap; }
+#lbx-root .lbx-tab-list .lbx-tab { justify-content: center; white-space: nowrap; gap: 0; }
+#lbx-root .lbx-tab-ico { display: none; }
 #lbx-root .lbx-tab-list .lbx-tab { grid-row: 1; }
 #lbx-root .lbx-tab { color: #5B6675; border-radius: 10px; padding: 7px 15px; min-height: 34px; font-weight: 700; }
 #lbx-root .lbx-tab:hover { color: #0F172A; }
