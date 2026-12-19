@@ -5666,7 +5666,7 @@ html.lbx-page footer { background: transparent; }
 #lbx-root .lbx-os.lbx-active .lbx-os-check { background: linear-gradient(135deg, #0D9488, #22C55E); border-color: transparent; color: #ffffff; }
 #lbx-root .lbx-os-installed { color: #047857; background: #E6F6F0; }
 #lbx-root .lbx-os-tags i { background: #F1F5F8; color: #475569; border-color: #DCE4EC; }
-#lbx-root .lbx-os-arrow { color: #0D9488; }
+#lbx-root .lbx-os-arrow { color: #0F766E; }
 #lbx-root .lbx-ver { background: #ffffff; border: 1.5px solid #E1E8EF; border-radius: 14px; }
 #lbx-root .lbx-ver:not(:disabled):hover { border-color: rgba(13, 148, 136, .45); }
 #lbx-root .lbx-ver.lbx-active {
@@ -5697,7 +5697,7 @@ html.lbx-page footer { background: transparent; }
 }
 #lbx-root .lbx-btn-primary:hover:not(:disabled) { filter: brightness(1.06); background: var(--lbx-grad); }
 #lbx-root .lbx-btn-danger { border-color: transparent; color: #fff; background: linear-gradient(135deg, #DC2626, #F97316); box-shadow: 0 10px 22px -12px rgba(220, 38, 38, .7); }
-#lbx-root .lbx-btn-danger-ghost { color: #DC2626; border-color: rgba(220, 38, 38, .36); background: #FEE2E2; }
+#lbx-root .lbx-btn-danger-ghost { color: #B91C1C; border-color: rgba(220, 38, 38, .36); background: #FEE2E2; }
 #lbx-root .lbx-linkbtn { color: #0F766E; border-color: rgba(13, 148, 136, .3); background: rgba(13, 148, 136, .06); }
 #lbx-root .lbx-job { background: #ffffff; border: 1px solid rgba(15, 23, 42, .07); border-radius: 18px; }
 #lbx-root .lbx-job-pct b { color: #0D9488; font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; }
