@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.4.0 (2026-12-20)
+
+- **子系统主机名（独立 UTS + 可自定义）**：新增 `linuxbox hostname [名称]`，页面「高级设置 → 主机名」可改，默认 `linuxbox`
+  - 子系统内 sshd / 网页终端 / `linuxbox shell` / `linuxbox exec` 均通过子系统内 `unshare -u` 进入独立 UTS 命名空间并 `sethostname`：`hostname`、提示符 `\h` 显示子系统主机名，**宿主 OpenWrt 主机名不变**；修改后写入 `/etc/hostname` 与 `/etc/hosts`（127.0.1.1），重启 sshd 生效；DHCP 上报的 hostname 同步使用该名
+- **服务控制支持 systemd 发行版**：`systemctl` 风格发行版（openEuler / Ubuntu / Fedora / Rocky / Anolis / openSUSE）不再显示「未发现服务」
+  - 枚举 systemd 单元（`/etc/systemd/system`、`/usr/lib/systemd/system`…，带 Description），按 `/etc/systemd/system/*.wants/` 软链判定「已设自启」
+  - 「设自启 / 取消自启」通过写/删 wants 软链（等价 `systemctl enable/disable`）；`sshd.service` 可启停；其余服务因 PID1 为 OpenWrt procd 不运行 systemd，按钮置灰并提示
+  - Void (runit) 同样支持服务列表与 `/var/service` 自启软链
+- **新增发行版 Void Linux（xbps / runit）与 Gentoo（portage / emerge）**：`catalog` 11 个系统
+  - Void：官方 ROOTFS（`void-<arch>-ROOTFS-20250202.tar.xz`）+ 清华镜像 xbps 源；安装时先 `xbps-install -Sy xbps` 自我更新再装 curl / iproute2
+  - Gentoo：stage3 openrc（amd64 / arm64）+ 清华 portage 快照解压到 `/var/db/repos/gentoo`，`emerge net-misc/openssh` 编译安装；页面新增 Void / Gentoo 图标
+- **子系统日志查看**：新增「子系统日志」卡片与 `linuxbox logs [源] [行数]`，可查看 LinuxBox 宿主日志（`logread -e linuxbox`）、内核 dmesg 以及子系统 `/var/log/` 下的文本日志（如 dnf.log、dnf.log…）
+- **ARM 实机（aarch64，ImmortalWrt 25.12）实测**：openEuler 24.03、Void、Gentoo、Alpine 3.22.8、Ubuntu 26.04.1 均完成安装 / SSH 登录 / 主机名 / stop-start（详见 README 实测记录）
+- 版本 0.3.1 → 0.4.0
+
 ## v0.3.1 (2026-12-20)
 
 - 顶部导航栏第一个标签由「LinuxBox」改为「子系统」，与「运行环境安装器」更对应（品牌名与页面内文案保持 LinuxBox）

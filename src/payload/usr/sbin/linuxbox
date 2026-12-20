@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.3.1
+VERSION=0.4.0
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
@@ -40,6 +40,49 @@ MAC=$(cfg mac "")
 DHCP_TIMEOUT=$(cfg dhcp_timeout 25)
 CUR_OS=$(cfg os "")
 CUR_VER=$(cfg ver "")
+
+# 子系统主机名（UTS 命名空间隔离；默认 linuxbox）。只允许 RFC 952/1123 合法字符
+hostname_ok() {
+	case "$1" in
+		""|*[!A-Za-z0-9._-]*|*[.-]|.*) return 1 ;;
+	esac
+	[ "${#1}" -ge 1 ] && [ "${#1}" -le 63 ]
+}
+HOSTNAME=$(cfg hostname linuxbox)
+hostname_ok "$HOSTNAME" || HOSTNAME=linuxbox
+
+# 子系统 UTS 辅助：优先用子系统内的 unshare(util-linux) 新建 UTS 命名空间并设置主机名。
+# LinuxBox 的 PID1 是 OpenWrt 的 procd，不跑 systemd/openrc，chroot 进子系统后所有进程默认共享宿主
+# UTS（hostname 显示 OpenWrt）。通过 `unshare -u` 让 sshd / 终端 / exec 等进程拿到独立 UTS 并
+# sethostname，登录后 hostname 即显示子系统主机名，同时不影响宿主 OpenWrt。
+lbx_uts_bin() {
+	for _u in /usr/bin/unshare /bin/unshare; do
+		[ -x "$ROOTFS$_u" ] && { echo "$_u"; return 0; }
+	done
+	return 1
+}
+lbx_hostname_bin() {
+	for _h in /bin/hostname /usr/bin/hostname; do
+		[ -x "$ROOTFS$_h" ] && { echo "$_h"; return 0; }
+	done
+	return 1
+}
+# ns_uts_exec <命令...>：在 netns + chroot 的子系统里执行命令，并先进入独立 UTS 命名空间、
+# 设置主机名为 HOSTNAME。LinuxBox 的 PID1 是 OpenWrt procd（不跑 systemd/openrc），chroot 进
+# 子系统后默认共享宿主 UTS（hostname 显示 OpenWrt）；用子系统内 util-linux 的 `unshare -u` 新建
+# UTS 并 sethostname，只影响该进程树，宿主 OpenWrt 主机名不变。
+# 找不到 unshare 时降级为原来的直接执行。
+ns_uts_exec() {
+	[ "$#" -gt 0 ] || return 1
+	local u h
+	u=$(lbx_uts_bin) || { ip netns exec "$NS" chroot "$ROOTFS" "$@"; return $?; }
+	h=$(lbx_hostname_bin)
+	if [ -n "$h" ]; then
+		ip netns exec "$NS" chroot "$ROOTFS" "$u" -u /bin/sh -c "hostname '$HOSTNAME' 2>/dev/null; exec \"\$@\"" -- "$@"
+	else
+		ip netns exec "$NS" chroot "$ROOTFS" "$u" -u "$@"
+	fi
+}
 
 require_root() {
 	[ "$(id -u)" = "0" ] || { err "请以 root 运行"; exit 1; }
@@ -237,6 +280,13 @@ start_sshd() {
 	fi
 	# 统一 PID 文件位置（/run/sshd.pid），保证状态检测在 Ubuntu / Alpine 上都一致
 	rm -f "$ROOTFS/run/sshd.pid"
+	# 在独立 UTS 里起 sshd：ssh 登录后的会话 hostname 显示子系统主机名（而不是宿主 OpenWrt）
+	if ns_uts_exec /usr/sbin/sshd \
+		-o PidFile=/run/sshd.pid -o PermitRootLogin=yes -o PasswordAuthentication=yes >/dev/null 2>&1; then
+		log "sshd started"
+		return 0
+	fi
+	# 极少数发行版 unshare 不可用：降级为直接 chroot 启动
 	if ip netns exec "$NS" chroot "$ROOTFS" /usr/sbin/sshd \
 		-o PidFile=/run/sshd.pid -o PermitRootLogin=yes -o PasswordAuthentication=yes >/dev/null 2>&1; then
 		log "sshd started"
@@ -279,7 +329,7 @@ cmd_start() {
 	: > "$STATE_DIR/lease"
 	rm -f "$STATE_DIR/leasefail"
 	LINUXBOX_ROOTFS="$ROOTFS" ip netns exec "$NS" udhcpc -i "$GUEST_IF" -s /usr/libexec/linuxbox/udhcpc.script \
-		-x hostname:linuxbox -p "$STATE_DIR/udhcpc.pid" -b -t 6 -T 2 -A 3 \
+		-x hostname:$HOSTNAME -p "$STATE_DIR/udhcpc.pid" -b -t 6 -T 2 -A 3 \
 		>/dev/null 2>&1 </dev/null &
 
 	i=0
@@ -301,6 +351,7 @@ cmd_start() {
 		exit 1
 	fi
 
+	sync_guest_hostname >/dev/null 2>&1 || true
 	start_sshd || true
 
 	GW=$(lease_get ROUTER)
@@ -374,21 +425,25 @@ cmd_status() {
 cmd_shell() {
 	require_root
 	is_running || { err "LinuxBox 未运行，请先 linuxbox start"; exit 1; }
-	if [ -x "$ROOTFS/bin/bash" ]; then
+	_sh=/bin/sh; [ -x "$ROOTFS/bin/bash" ] && _sh=/bin/bash
+	_u=$(lbx_uts_bin) || true
+	_h=$(lbx_hostname_bin) || true
+	if [ -n "$_u" ] && [ -n "$_h" ]; then
+		# 独立 UTS 命名空间并设置主机名（提示符 \h 显示子系统主机名），再 exec 登录 shell
 		exec ip netns exec "$NS" chroot "$ROOTFS" /usr/bin/env -i \
 			HOME=/root TERM="${TERM:-xterm}" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-			/bin/bash -l
+			"$_u" -u /bin/sh -c "$_h '$HOSTNAME' 2>/dev/null; exec $_sh -l"
 	fi
 	exec ip netns exec "$NS" chroot "$ROOTFS" /usr/bin/env -i \
 		HOME=/root TERM="${TERM:-xterm}" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-		/bin/sh -l
+		"$_sh" -l
 }
 
 cmd_exec() {
 	require_root
 	[ "$#" -gt 0 ] || { err "用法: linuxbox exec <命令...>"; exit 1; }
 	is_running || { err "LinuxBox 未运行，请先 linuxbox start"; exit 1; }
-	exec ip netns exec "$NS" chroot "$ROOTFS" /usr/bin/env -i \
+	ns_uts_exec /usr/bin/env -i \
 		HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
 		/bin/sh -c "$*"
 }
@@ -554,7 +609,7 @@ term_server_start() {
 	fi
 	[ -s "$TERM_DIR/tls.crt" ] && [ -s "$TERM_DIR/tls.key" ] && { tls_cert="$TERM_DIR/tls.crt"; tls_key="$TERM_DIR/tls.key"; }
 	cat > "$TERM_DIR/config.json" <<EOF
-{"rootfs":"$ROOTFS","namespace":"$NS","shell":"$sh","path":"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","cols":100,"rows":30,"tls_cert":"$tls_cert","tls_key":"$tls_key"}
+{"rootfs":"$ROOTFS","namespace":"$NS","shell":"$sh","path":"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","cols":100,"rows":30,"tls_cert":"$tls_cert","tls_key":"$tls_key","hostname":"$HOSTNAME"}
 EOF
 	chmod 600 "$TERM_DIR/config.json" 2>/dev/null || true
 		# 后端看门狗不绑定宿主 PID（term-serve 是短命进程），仅按空闲时间自动退出。
@@ -647,6 +702,114 @@ cmd_passwd() {
 		err "设置 root 密码失败"
 		exit 1
 	fi
+}
+
+# ---------- 主机名（UTS 隔离 + 可自定义） ----------
+# 把主机名写入子系统 /etc/hostname 和 /etc/hosts 的 127.0.1.1 行
+sync_guest_hostname() {
+	[ -d "$ROOTFS/etc" ] || return 0
+	printf '%s\n' "$HOSTNAME" > "$ROOTFS/etc/hostname" 2>/dev/null || true
+	chmod 644 "$ROOTFS/etc/hostname" 2>/dev/null || true
+	if [ -f "$ROOTFS/etc/hosts" ]; then
+		if grep -qs '^127\.0\.1\.1[[:space:]]' "$ROOTFS/etc/hosts"; then
+			awk -v h="$HOSTNAME" 'BEGIN{FS=OFS=" "} /^127\.0\.1\.1([[:space:]]|$)/{ $0="127.0.1.1 " h } {print}' "$ROOTFS/etc/hosts" > "$ROOTFS/etc/hosts.lbtmp" 2>/dev/null && mv -f "$ROOTFS/etc/hosts.lbtmp" "$ROOTFS/etc/hosts" 2>/dev/null || true
+		else
+			printf '127.0.1.1 %s\n' "$HOSTNAME" >> "$ROOTFS/etc/hosts" 2>/dev/null || true
+		fi
+	fi
+	return 0
+}
+
+cmd_hostname() {
+	require_root
+	local new="$1"
+	if [ -z "$new" ]; then
+		info "hostname: $HOSTNAME"
+		if is_running; then
+			info "running : $(ip netns exec "$NS" chroot "$ROOTFS" cat /proc/sys/kernel/hostname 2>/dev/null | head -1)"
+		fi
+		return 0
+	fi
+	new=$(printf '%s' "$new" | tr -d ' \t\r\n' | cut -c1-63)
+	if [ -z "$new" ]; then
+		err "主机名不能为空"
+		exit 1
+	fi
+	if [ "${#new}" -gt 63 ]; then
+		err "主机名最多 63 个字符"
+		exit 1
+	fi
+	case "$new" in
+		-*|.*|*[!A-Za-z0-9._-]*) err "主机名只能包含字母、数字、点、短横线和下划线，且不能以 - 或 . 开头"; exit 1 ;;
+	esac
+	if ! command -v uci >/dev/null 2>&1; then
+		err "缺少 uci 命令"; exit 1
+	fi
+	uci set "linuxbox.main.hostname=$new" 2>/dev/null || { err "写入配置失败"; exit 1; }
+	uci commit linuxbox 2>/dev/null || true
+	HOSTNAME="$new"
+	sync_guest_hostname
+	# 如果子系统在运行，重启 sshd 以应用新的主机名（UTS 是 sshd 启动时的快照）
+	if is_running; then
+		if [ -x "$ROOTFS/usr/sbin/sshd" ]; then
+			_p=$(cat "$ROOTFS/run/sshd.pid" 2>/dev/null | head -1)
+			case "$_p" in ''|*[!0-9]*) ;; *) kill "$_p" 2>/dev/null || true; sleep 1; kill -9 "$_p" 2>/dev/null || true ;; esac
+			rm -f "$ROOTFS/run/sshd.pid" 2>/dev/null || true
+			start_sshd >/dev/null 2>&1 || true
+		fi
+	fi
+	info "主机名已更新为: $new"
+}
+
+# ---------- 子系统日志查看 ----------
+# linuxbox logs                列出可查看的日志源（JSON）
+# linuxbox logs <源> [行数]     输出某个日志末尾内容（默认 200 行）
+# 源：linuxbox（宿主 syslog 中 LinuxBox 相关记录）、kernel（内核 dmesg）、/var/log 下的文本日志文件名
+#     （如 syslog、messages、auth.log、secure、dnf.log…），也可写 /var/log/xxx 相对/绝对路径
+cmd_logs() {
+	require_root
+	local src="$1" lines="${2:-200}"
+	case "$lines" in ''|*[!0-9]*) lines=200 ;; esac
+	[ "$lines" -gt 0 ] || lines=200
+	[ "$lines" -le 2000 ] || lines=2000
+	if [ -z "$src" ]; then
+		{
+			printf '{"ok":true,"sources":[{"id":"linuxbox","name":"LinuxBox 宿主日志（启动 / SSH / 网络）"},{"id":"kernel","name":"内核日志（dmesg）"}'
+			if [ -d "$ROOTFS/var/log" ]; then
+				for _f in "$ROOTFS/var/log"/*; do
+					[ -f "$_f" ] || continue
+					_n=$(basename "$_f")
+					case "$_n" in README|*.gz|*.xz|*.bz2|btmp|wtmp|lastlog) continue ;; esac
+					# 只列可读文本（排除二进制：用 grep -Iq 判断）
+					grep -Iq . "$_f" 2>/dev/null || continue
+					printf ',{"id":"%s","name":"/var/log/%s"}' "$_n" "$_n"
+				done
+			fi
+			printf ']}\n'
+		}
+		return 0
+	fi
+	case "$src" in
+		linuxbox)
+			command -v logread >/dev/null 2>&1 && logread -e linuxbox 2>/dev/null | tail -n "$lines"
+			;;
+		kernel)
+			dmesg 2>/dev/null | tail -n "$lines"
+			;;
+		*)
+			_sf=""
+			case "$src" in
+				/*) _sf="$ROOTFS$src" ;;
+				*) _sf="$ROOTFS/var/log/$src" ;;
+			esac
+			# 禁止路径穿越
+			case "$src" in *..*) err "非法日志文件名"; exit 1 ;; esac
+			[ -f "$_sf" ] || { err "日志不存在: $src"; exit 1; }
+			grep -Iq . "$_sf" 2>/dev/null || { err "该文件不是文本日志: $src"; exit 1; }
+			tail -n "$lines" "$_sf" 2>/dev/null
+			;;
+	esac
+	return 0
 }
 
 # ---------- 后台安装任务 ----------
@@ -856,9 +1019,9 @@ cmd_info() {
 
 	if [ -x "$ROOTFS/bin/sh" ] && [ -f "$ROOTFS/etc/os-release" ]; then
 		installed=1
-		pretty=$(sed -n 's/^PRETTY_NAME=//p' "$ROOTFS/etc/os-release" | tr -d '"' | head -1)
+		pretty=$(sed -n 's/^PRETTY_NAME=//p' "$ROOTFS/etc/os-release" | sed -e 's/^\"//' -e 's/\"$//' -e "s/^'//" -e "s/'$//" | head -1)
 		pretty=$(printf '%s' "$pretty" | sed 's/ (Container Image)$//')
-		id=$(sed -n 's/^ID=//p' "$ROOTFS/etc/os-release" | tr -d '"' | head -1)
+		id=$(sed -n 's/^ID=//p' "$ROOTFS/etc/os-release" | sed -e 's/^\"//' -e 's/\"$//' -e "s/^'//" -e "s/'$//" | head -1)
 		ver=$(sed -n 's/^VERSION_ID=//p' "$ROOTFS/etc/os-release" | tr -d '"' | head -1)
 		[ -n "$pretty" ] || pretty="$id $ver"
 		if [ -f "$CATALOG" ] && lbx_infer_installed "$ROOTFS" 2>/dev/null; then
@@ -873,6 +1036,8 @@ cmd_info() {
 			fedora|rocky|openeuler|anolis) family="dnf" ;;
 			opensuse) family="zypper" ;;
 			arch) family="pacman" ;;
+			void) family="xbps" ;;
+			gentoo) family="portage" ;;
 			*) family="apt" ;;
 		esac
 		if [ -f "$ROOTFS/etc/alpine-release" ] || [ -x "$ROOTFS/apk" ]; then family="alpine"
@@ -880,6 +1045,8 @@ cmd_info() {
 		elif [ -x "$ROOTFS/usr/bin/apt-get" ] || [ -x "$ROOTFS/usr/sbin/apt-get" ]; then family="apt"
 		elif [ -x "$ROOTFS/usr/bin/zypper" ]; then family="zypper"
 		elif [ -x "$ROOTFS/usr/bin/pacman" ]; then family="pacman"
+		elif [ -x "$ROOTFS/usr/bin/xbps-install" ]; then family="xbps"
+		elif [ -x "$ROOTFS/usr/bin/emerge" ]; then family="portage"
 		fi
 		rootkb=$(rootfs_kb)
 		if is_running; then
@@ -961,6 +1128,7 @@ cmd_info() {
   "sshd": $sshd,
   "rootfs_kb": $rootkb,
   "custom_password": $custom_pw,
+  "hostname": $(jstr "$HOSTNAME"),
   "limits": {
     "mem_mb": $lim_mem,
     "cpu_pct": $lim_cpu,
@@ -1010,7 +1178,69 @@ svc_manager() {
 		echo openrc; return 0
 	fi
 	[ -d "$ROOTFS/etc/systemd/system" ] && { echo systemd-offline; return 0; }
+	if [ -d "$ROOTFS/etc/sv" ] && [ -x "$ROOTFS/usr/bin/runsvdir" ]; then
+		echo runit; return 0
+	fi
 	echo initd
+}
+
+# 列出 systemd 发行版的服务单元（注意：子系统 PID1 是 OpenWrt procd，systemd 并未运行，
+# 所以这里的 enabled 是「开机自启标记」（/etc/systemd/system/*.wants/ 下的软链，等同 systemctl enable
+# 的离线结果），running 依据进程是否存在推断；启停动作由 systemd 管理，不在子系统内运行）
+# 输出 JSON 数组（与 init.d 服务同结构，额外带 unit 字段与 manager=systemd-offline）
+svc_systemd_list() {
+	_seen=" "
+	{
+		echo '['
+		first=1
+		for _d in /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system /usr/local/lib/systemd/system; do
+			[ -d "$ROOTFS$_d" ] || continue
+			for _f in "$ROOTFS$_d"/*.service; do
+				[ -f "$_f" ] || continue
+				_bn=$(basename "$_f")
+				case "$_bn" in *@*|systemd-*|debug-shell*|emergency*|rescue*|initrd-*|*getty*) continue ;; esac
+				case "$_seen" in *" $_bn "*) continue ;; esac
+				_seen="$_seen$_bn "
+				_desc=$(sed -n 's/^Description=//p' "$_f" 2>/dev/null | head -1)
+				_en=0
+				for _w in "$ROOTFS"/etc/systemd/system/*.wants; do
+					[ -e "$_w/$_bn" ] || [ -L "$_w/$_bn" ] && { _en=1; break; }
+				done
+				_sn=${_bn%.service}
+				_run=0
+				# 只看子系统网络命名空间内的进程（/proc 与宿主共享 PID ns，直接扫 /proc 会把宿主进程误判）
+				for _np in $(ip netns pids "$NS" 2>/dev/null); do
+					[ "$(cat "/proc/$_np/comm" 2>/dev/null)" = "$_sn" ] && { _run=1; break; }
+				done
+				case "$_bn" in sshd.service|ssh.service) [ -f "$ROOTFS/run/sshd.pid" ] && _run=1 ;; esac
+				[ "$first" = 1 ] || echo ','
+				first=0
+				printf '{"name":%s,"desc":%s,"enabled":%s,"running":%s,"unit":%s,"manager":"systemd-offline"}' \
+					"$(jstr "$_bn")" "$(jstr "$_desc")" "$([ "$_en" = 1 ] && echo true || echo false)" "$([ "$_run" = 1 ] && echo true || echo false)" "$(jstr "$_bn")"
+			done
+		done
+		echo ']'
+	}
+}
+
+# 列出 Void Linux（runit）服务：/etc/sv/* 为服务定义，/var/service/<name> 软链为开机启用
+svc_runit_list() {
+	{
+		echo '['
+		first=1
+		for _d in "$ROOTFS"/etc/sv/*; do
+			[ -d "$_d" ] || continue
+			_n=$(basename "$_d")
+			case "$_n" in *~|*.dpkg-*) continue ;; esac
+			case "$_n" in agetty-*|getty-*|*) ;; esac
+			_en=0; [ -L "$ROOTFS/var/service/$_n" ] || [ -e "$ROOTFS/var/service/$_n" ] && _en=1
+			[ "$first" = 1 ] || echo ','
+			first=0
+			printf '{"name":%s,"desc":%s,"enabled":%s,"running":%s,"manager":"runit"}' \
+				"$(jstr "$_n")" "$(jstr "/etc/sv/$_n")" "$([ "$_en" = 1 ] && echo true || echo false)" "$([ "$_en" = 1 ] && echo true || echo false)"
+		done
+		echo ']'
+	}
 }
 
 # 输出 JSON 数组：[{name,desc,enabled,running,active}]
@@ -1018,6 +1248,8 @@ cmd_services() {
 	require_root
 	[ -x "$ROOTFS/bin/sh" ] || { echo '[]'; return 0; }
 	mgr=$(svc_manager)
+	[ "$mgr" = "systemd-offline" ] && { svc_systemd_list; return 0; }
+	[ "$mgr" = "runit" ] && { svc_runit_list; return 0; }
 	ip_v=$(lease_get IP 2>/dev/null)
 	ip_v=${ip_v%%/*}
 	# 用 chroot+sh 统一枚举（不依赖宿主命令）
@@ -1074,8 +1306,83 @@ cmd_service() {
 	if [ "$act" = "list" ]; then cmd_services; exit 0; fi
 	[ -n "$name" ] || { err "缺少服务名"; exit 1; }
 	case "$name" in *[!a-zA-Z0-9._-]*) err "非法服务名"; exit 1 ;; esac
-	[ -x "$ROOTFS/etc/init.d/$name" ] || { err "服务不存在: $name"; exit 1; }
 	mgr=$(svc_manager)
+	# ---------- systemd 发行版（systemd 未作为 PID1 运行）：离线管理开机自启，启停交给 sshd 特例/提示 ----------
+	if [ "$mgr" = "systemd-offline" ]; then
+		[ "$act" = "status" ] && { svc_systemd_list; exit 0; }
+		_unit="$name"; case "$_unit" in *.service) ;; *) _unit="$_unit.service" ;; esac
+		_uf=""
+		for _d in /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system /usr/local/lib/systemd/system; do
+			[ -f "$ROOTFS$_d/$_unit" ] && { _uf="$_d/$_unit"; break; }
+		done
+		[ -n "$_uf" ] || { err "服务不存在: $name"; exit 1; }
+		if [ "$act" = "enable" ] || [ "$act" = "disable" ]; then
+			# 读取 WantedBy=（默认 multi-user.target），写入 /etc/systemd/system/<target>.wants/<unit> 软链
+			_targets=$(sed -n 's/^WantedBy=//p' "$ROOTFS$_uf" 2>/dev/null | tr ' ' '\n' | grep -v '^$')
+			[ -n "$_targets" ] || _targets="multi-user.target"
+			if [ "$act" = "enable" ]; then
+				for _t in $_targets; do
+					mkdir -p "$ROOTFS/etc/systemd/system/$_t.wants" 2>/dev/null || true
+					ln -sf "/usr/lib/systemd/system/$_unit" "$ROOTFS/etc/systemd/system/$_t.wants/$_unit" 2>/dev/null || true
+				done
+				# 优先用 (等价的) 系统绝对路径；/etc 下有同名单元时指向 /etc
+				if [ -f "$ROOTFS/etc/systemd/system/$_unit" ]; then
+					for _t in $_targets; do ln -sf "/etc/systemd/system/$_unit" "$ROOTFS/etc/systemd/system/$_t.wants/$_unit" 2>/dev/null || true; done
+				fi
+			else
+				for _t in $_targets; do rm -f "$ROOTFS/etc/systemd/system/$_t.wants/$_unit" 2>/dev/null || true; done
+				rm -f "$ROOTFS/etc/systemd/system/$_unit" 2>/dev/null || true
+			fi
+			info "OK $act $name"
+			return 0
+		fi
+		# ----- 启动/停止/重启：systemd 未运行，仅 sshd 由 LinuxBox 自己拉起可用 -----
+		case "$_unit" in
+			sshd.service|ssh.service)
+				[ "$act" = "start" ] || [ "$act" = "restart" ] && { start_sshd || { err "启动 ssh 失败"; exit 1; }; info "OK $act $name"; return 0; }
+				[ "$act" = "stop" ] && {
+					_p=$(cat "$ROOTFS/run/sshd.pid" 2>/dev/null | head -1)
+					case "$_p" in ''|*[!0-9]*) ;; *) kill "$_p" 2>/dev/null || true; sleep 1; kill -9 "$_p" 2>/dev/null || true ;; esac
+					rm -f "$ROOTFS/run/sshd.pid" 2>/dev/null || true
+					info "OK stop $name"; return 0
+				}
+				;;
+		esac
+		if ! is_running; then err "LinuxBox 未运行，请先启动子系统"; exit 1; fi
+		err "systemd 发行版子系统以 chroot 运行（PID1 为 OpenWrt procd，systemd 未启动），无法在此启停 $name；可用「设自启 / 取消自启」管理开机自启"
+		exit 1
+	fi
+	# ---------- Void (runit)：/etc/sv/<name> 定义，/var/service/<name> 软链 = 开机启用 ----------
+	if [ "$mgr" = "runit" ]; then
+		[ "$act" = "status" ] && { svc_runit_list; exit 0; }
+		[ -d "$ROOTFS/etc/sv/$name" ] || { err "服务不存在: $name"; exit 1; }
+		if [ "$act" = "enable" ]; then
+			mkdir -p "$ROOTFS/var/service" 2>/dev/null || true
+			rm -f "$ROOTFS/var/service/$name" 2>/dev/null || true
+			ln -sf "/etc/sv/$name" "$ROOTFS/var/service/$name" 2>/dev/null || { err "无法启用开机自启"; exit 1; }
+			info "OK enable $name"; return 0
+		fi
+		if [ "$act" = "disable" ]; then
+			rm -f "$ROOTFS/var/service/$name" 2>/dev/null || true
+			info "OK disable $name"; return 0
+		fi
+		case "$name" in
+			sshd|ssh)
+				if [ "$act" = "stop" ] || [ "$act" = "restart" ]; then
+					_p=$(cat "$ROOTFS/run/sshd.pid" 2>/dev/null | head -1)
+					case "$_p" in ''|*[!0-9]*) ;; *) kill "$_p" 2>/dev/null || true; sleep 1; kill -9 "$_p" 2>/dev/null || true ;; esac
+					rm -f "$ROOTFS/run/sshd.pid" 2>/dev/null || true
+					[ "$act" = "stop" ] && { info "OK stop $name"; return 0; }
+				fi
+				start_sshd || { err "启动 ssh 失败"; exit 1; }
+				info "OK $act $name"; return 0
+				;;
+		esac
+		if ! is_running; then err "LinuxBox 未运行，请先启动子系统"; exit 1; fi
+		err "runit 发行版子系统以 chroot 运行（PID1 为 OpenWrt procd，runsvdir 未启动），无法在此启停 $name；可用「设自启 / 取消自启」管理 /var/service 软链"
+		exit 1
+	fi
+	[ -x "$ROOTFS/etc/init.d/$name" ] || { err "服务不存在: $name"; exit 1; }
 	if [ "$act" = "enable" ] || [ "$act" = "disable" ]; then
 		if [ "$mgr" = "systemd" ]; then
 			chroot "$ROOTFS" /usr/bin/systemctl "$act" "$name" >/dev/null 2>&1 || { err "systemctl $act $name 失败"; exit 1; }
@@ -1725,6 +2032,8 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
   service <动作> <服务名>       启动/停止/重启/启停自启（start|stop|restart|enable|disable）
   restore <文件> [--force]      从 tar.gz 快照恢复子系统 rootfs（需先停止或 --force）
   passwd <新密码>               设置子系统 root 密码
+  hostname [新主机名]           查看或设置子系统主机名（独立 UTS 命名空间）
+  logs [源] [行数]              查看子系统日志（linuxbox / kernel / /var/log 下的文件）
   catalog                       输出可安装的系统/版本（JSON）
   disks                         输出自动识别的硬盘列表（JSON）
   info                          输出状态、资源、硬盘、安装进度（JSON）
@@ -1762,6 +2071,8 @@ case "$1" in
 	service) shift; cmd_service "$@" ;;
 	restore) shift; cmd_restore "$@" ;;
 	passwd) shift; cmd_passwd "$@" ;;
+	hostname) shift; cmd_hostname "$@" ;;
+	logs) shift; cmd_logs "$@" ;;
 	catalog) shift; cmd_catalog "$@" ;;
 	disks) shift; cmd_disks "$@" ;;
 	info) shift; cmd_info "$@" ;;

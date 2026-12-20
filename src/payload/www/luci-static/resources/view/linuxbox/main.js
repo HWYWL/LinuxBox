@@ -1082,6 +1082,20 @@ function osLogoSVG(id, size) {
 			'<path d="M32 9 L55 54 H43.6 L39.3 44.5 H24.7 L20.4 54 H9 Z" fill="#ffffff"/>' +
 			'<path d="M32 25.5 L27.4 36 H36.6 Z" fill="#1793D1"/></svg>';
 	}
+	if (id === 'void') {
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo" aria-hidden="true">' +
+			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#478061"/>' +
+			'<circle cx="32" cy="32" r="19" fill="none" stroke="#ffffff" stroke-width="4.2"/>' +
+			'<path d="M32 13 A19 19 0 0 1 32 51 Z" fill="#ffffff"/>' +
+			'<circle cx="32" cy="32" r="6.2" fill="#478061"/></svg>';
+	}
+	if (id === 'gentoo') {
+		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo" aria-hidden="true">' +
+			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#54487A"/>' +
+			'<path d="M32 10 L50 21 V43 L32 54 L14 43 V21 Z" fill="none" stroke="#ffffff" stroke-width="3.4" stroke-linejoin="round"/>' +
+			'<path d="M23 38 L32 18 L41 38 L32 33 Z" fill="#ffffff"/>' +
+			'<circle cx="32" cy="24" r="3" fill="#8B7BC7"/></svg>';
+	}
 	if (id === 'alpine') {
 		return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" class="lbx-os-logo" aria-hidden="true">' +
 			'<rect x="2" y="2" width="60" height="60" rx="16" fill="#0D597F"/>' +
@@ -1747,6 +1761,9 @@ return view.extend({
 		el.btnSvcRefresh = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-svc-refresh' }, '刷新服务');
 		el.svcNote = E('span', { 'class': 'lbx-hint', id: 'lbx-svc-note' }, '');
 		el.limNote = E('span', { 'class': 'lbx-hint', id: 'lbx-limit-note' }, '');
+		el.hostName = E('input', { 'class': 'lbx-input', id: 'lbx-hostname', type: 'text', maxlength: '63', spellcheck: 'false', autocomplete: 'off', placeholder: 'linuxbox', 'aria-label': '子系统主机名' });
+		el.btnSaveHost = E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button', id: 'lbx-hostname-save' }, '保存主机名');
+		el.hostNote = E('span', { 'class': 'lbx-hint', id: 'lbx-hostname-note' }, '');
 
 		/* ---------- 子系统文件管理 ---------- */
 		el.fmPath = E('input', { 'class': 'lbx-input lbx-fm-path', id: 'lbx-fm-path', type: 'text', value: '/etc', spellcheck: 'false', autocomplete: 'off', 'aria-label': '子系统内路径' });
@@ -1765,6 +1782,20 @@ return view.extend({
 			el.fmContent,
 			E('div', { 'class': 'lbx-fm-editor-acts' }, [ el.fmSave, el.fmEditorNote ])
 		]);
+		/* ---------- 子系统日志 ---------- */
+		el.logSrc = E('select', { 'class': 'lbx-select', id: 'lbx-log-src', 'aria-label': '日志来源' }, [ E('option', { value: 'linuxbox' }, 'LinuxBox 宿主日志（启动 / SSH / 网络）') ]);
+		el.btnLogRefresh = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-log-refresh' }, '刷新日志');
+		el.logView = E('pre', { 'class': 'lbx-term-log lbx-log-view', id: 'lbx-log-view', tabindex: '0', 'aria-label': '日志内容' }, '（点击「刷新日志」加载）');
+		el.logNote = E('span', { 'class': 'lbx-hint', id: 'lbx-log-note' }, '');
+		var logCard = E('div', { 'class': 'lbx-card lbx-log-card', id: 'lbx-log-card' }, [
+			E('div', { 'class': 'lbx-sec-head' }, [
+				E('div', { 'class': 'lbx-h2' }, [ E('span', { 'class': 'lbx-h2-bar', 'aria-hidden': 'true' }), ' 子系统日志' ]),
+				el.logNote
+			]),
+			E('div', { 'class': 'lbx-fm-bar' }, [ el.logSrc, el.btnLogRefresh ]),
+			el.logView
+		]);
+
 		var fmCard = E('div', { 'class': 'lbx-card lbx-fm-card', id: 'lbx-fm-card' }, [
 			E('div', { 'class': 'lbx-sec-head' }, [
 				E('div', { 'class': 'lbx-h2' }, [ E('span', { 'class': 'lbx-h2-bar', 'aria-hidden': 'true' }), ' 子系统文件' ]),
@@ -1802,6 +1833,12 @@ return view.extend({
 				E('div', { 'class': 'lbx-adv-sec lbx-svc-sec' }, [
 					E('div', { 'class': 'lbx-adv-title lbx-svc-head' }, [ E('span', { 'class': 'lbx-svc-title' }, [ '服务控制 ', el.svcNote ]), el.btnSvcRefresh ]),
 					el.svcList
+				]),
+				E('div', { 'class': 'lbx-adv-sec lbx-host-sec' }, [
+					E('div', { 'class': 'lbx-adv-title' }, '主机名'),
+					E('div', { 'class': 'lbx-host-row' }, [ el.hostName, el.btnSaveHost ]),
+					el.hostNote,
+					E('div', { 'class': 'lbx-hint' }, '子系统独立 UTS 命名空间的主机名（默认 linuxbox）；修改后写入 /etc/hostname，并重启子系统内的 sshd，新登录与网页终端显示的 hostname 立即生效，宿主 OpenWrt 主机名不变。')
 				])
 			])
 		]);
@@ -1820,6 +1857,7 @@ return view.extend({
 			E('div', { 'class': 'lbx-bottom-grid' }, [ pwCard, ctlCard ]),
 			advCard,
 			fmCard,
+			logCard,
 			E('div', { 'class': 'lbx-foot' }, [
 				E('span', {}, [
 					'LinuxBox v' + (info.version || '') + ((info.arch_label || (info.host && info.host.arch_label)) ? ' · ' + (info.arch_label || info.host.arch_label) : '') + ' · 数据目录 ' + ((info.host && info.host.data_dir) || '/opt/linuxbox'),
@@ -2240,6 +2278,9 @@ return view.extend({
 		if (this.el.limitMem) this.el.limitMem.addEventListener('input', function() { self._limitsDirty = true; });
 		if (this.el.limitCpu) this.el.limitCpu.addEventListener('input', function() { self._limitsDirty = true; });
 		if (this.el.btnSaveLimits) this.el.btnSaveLimits.addEventListener('click', function() { self.saveLimits(); });
+		if (this.el.btnSaveHost) this.el.btnSaveHost.addEventListener('click', function() { self.saveHostname(); });
+		if (this.el.hostName) this.el.hostName.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); self.saveHostname(); } });
+		this._bindLogs();
 		if (this.el.btnSyncLimitsCg) this.el.btnSyncLimitsCg.addEventListener('click', function() { self.syncLimitsToCg(); });
 		if (this.el.btnBackup) this.el.btnBackup.addEventListener('click', function() { self.makeBackup(); });
 		if (this.el.btnRestore) this.el.btnRestore.addEventListener('click', function() { self.restoreBackup(); });
@@ -2798,6 +2839,81 @@ return view.extend({
 		});
 	},
 
+	/* ---------- 主机名 ---------- */
+	syncHostname: function(info) {
+		var el = this.el;
+		if (!el || !el.hostName) return;
+		if (document.activeElement === el.hostName) return;
+		var h = info && info.hostname ? String(info.hostname) : '';
+		if (h && el.hostName.value !== h) el.hostName.value = h;
+		setText(el.hostNote, h ? ('当前主机名：' + h) : '');
+	},
+
+	saveHostname: function() {
+		var self = this;
+		var v = String(this.el.hostName.value || '').trim().replace(/[^A-Za-z0-9._-]/g, '');
+		if (!v) { this.toast('主机名不能为空（仅字母、数字、点、短横线、下划线）', 'warn', 3000); return; }
+		if (v.length > 63) { this.toast('主机名最多 63 个字符', 'warn', 3000); return; }
+		this.el.btnSaveHost.disabled = true;
+		this._advExec(['hostname', v]).then(function(r) {
+			self.el.btnSaveHost.disabled = false;
+			if (!r.ok) { self.toast('保存主机名失败：' + (r.err || r.out || '未知错误'), 'err', 4000); return; }
+			self.toast('主机名已更新为 ' + v + '（子系统内生效）', 'ok', 3000);
+			self.refresh(true);
+		}).catch(function(e) {
+			self.el.btnSaveHost.disabled = false;
+			self.toast('保存主机名失败：' + (e && e.message ? e.message : e), 'err', 3500);
+		});
+	},
+
+	/* ---------- 子系统日志 ---------- */
+	_logSources: null,
+	loadLogSources: function(force) {
+		var self = this;
+		if (!force && this._logSources) return Promise.resolve(this._logSources);
+		return this._advExec(['logs']).then(function(r) {
+			var list = [];
+			if (r.ok) { try { list = (JSON.parse(r.out) || {}).sources || []; } catch (e) { list = []; } }
+			self._logSources = list;
+			var sel = self.el && self.el.logSrc;
+			if (sel) {
+				var cur = sel.value;
+				while (sel.firstChild) sel.removeChild(sel.firstChild);
+				for (var i = 0; i < list.length; i++) sel.appendChild(E('option', { value: list[i].id }, list[i].name || list[i].id));
+				// 保留上次选中的源；不存在则选第一个
+				var ok = false;
+				for (var j = 0; j < list.length; j++) if (list[j].id === cur) ok = true;
+				if (ok) sel.value = cur; else if (list.length) sel.value = list[0].id;
+			}
+			return list;
+		}).catch(function() { return []; });
+	},
+	refreshLogs: function() {
+		var self = this;
+		var sel = this.el && this.el.logSrc;
+		var src = sel ? sel.value : 'linuxbox';
+		if (!src) return;
+		if (this.el.btnLogRefresh) this.el.btnLogRefresh.disabled = true;
+		this._advExec(['logs', src, '200']).then(function(r) {
+			if (self.el.btnLogRefresh) self.el.btnLogRefresh.disabled = false;
+			var txt = r.ok ? (r.out || '') : ('读取失败：' + (r.err || r.out || '未知错误'));
+			if (self.el.logView) self.el.logView.textContent = txt || '（暂无日志）';
+			if (self.el.logView) self.el.logView.scrollTop = self.el.logView.scrollHeight;
+			setText(self.el.logNote, src === 'linuxbox' ? '宿主 syslog 中 LinuxBox 相关记录' : (src === 'kernel' ? '内核 dmesg（与宿主共享内核）' : ('/var/log/' + src)));
+		}).catch(function(e) {
+			if (self.el.btnLogRefresh) self.el.btnLogRefresh.disabled = false;
+			if (self.el.logView) self.el.logView.textContent = '读取失败：' + (e && e.message ? e.message : e);
+		});
+	},
+	_bindLogs: function() {
+		var self = this;
+		if (this.el.logSrc) this.el.logSrc.addEventListener('change', function() { self.refreshLogs(); });
+		if (this.el.btnLogRefresh) this.el.btnLogRefresh.addEventListener('click', function() {
+			self._logSources = null;
+			self.loadLogSources(true).then(function() { self.refreshLogs(); });
+		});
+	},
+
 	/* ---------- 快照备份 ---------- */
 	refreshBackups: function() {
 		var self = this;
@@ -3127,7 +3243,9 @@ return view.extend({
 		while (box.firstChild) box.removeChild(box.firstChild);
 		var info = this.state.info || {};
 		var runnable = !!info.running;
-		setText(this.el.svcNote, list.length ? ('共 ' + list.length + ' 个服务' + (runnable ? '' : '（子系统未运行，仅可查看/启停自启）')) : '未发现服务');
+		var isSystemd = list.length && list[0].manager === 'systemd-offline';
+		var isRunit = list.length && list[0].manager === 'runit';
+		setText(this.el.svcNote, list.length ? ('共 ' + list.length + ' 个服务' + (isSystemd ? '（systemd 发行版：可管理开机自启；启停仅 sshd，其余 systemd 服务需在子系统内操作）' : (isRunit ? '（runit 发行版：可管理开机自启；启停仅 sshd）' : (runnable ? '' : '（子系统未运行，仅可查看/启停自启）')))) : '未发现服务');
 		if (!list.length) {
 			box.appendChild(E('div', { 'class': 'lbx-hint' }, '子系统内没有 /etc/init.d 服务（部分精简镜像默认不带服务管理）'));
 			return;
@@ -3139,8 +3257,11 @@ return view.extend({
 				var bStart = E('button', { 'class': 'lbx-btn lbx-btn-mini', type: 'button' }, '启动');
 				var bStop = E('button', { 'class': 'lbx-btn lbx-btn-mini', type: 'button' }, '停止');
 				var bEn = E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-ghost', type: 'button' }, sv.enabled ? '取消自启' : '设自启');
-				bStart.disabled = !runnable || sv.running;
-				bStop.disabled = !runnable || !sv.running;
+				var sysd = sv.manager === 'systemd-offline' || sv.manager === 'runit';
+				var sysdRun = sysd && /^(sshd|ssh)(\.service)?$/.test(sv.name || '');
+				bStart.disabled = !runnable || sv.running || (sysd && !sysdRun);
+				bStop.disabled = !runnable || !sv.running || (sysd && !sysdRun);
+				if (sysd && !sysdRun) { bStart.title = 'systemd 未作为 PID1 运行，无法在页面启停此服务'; bStop.title = bStart.title; }
 				var doAct = function(act) {
 					self._advExec(['service', act, sv.name]).then(function(r) {
 						if (!r.ok) { self.toast(sv.name + ' ' + act + ' 失败：' + (r.err || r.out || ''), 'err', 4000); return; }
@@ -3228,7 +3349,13 @@ return view.extend({
 
 		/* ---------- 高级设置联动 ---------- */
 		this.syncLimits(info);
+		this.syncHostname(info);
 		if (info.installed) { this.refreshBackups(); this.loadServices(false); if (!this._fmLoaded) { this._fmLoaded = true; this.fmOpen('/etc'); } }
+		if (info.installed && !this._logsLoaded) {
+			this._logsLoaded = true;
+			var selfLogs = this;
+			this.loadLogSources(true).then(function() { selfLogs.refreshLogs(); });
+		}
 
 		/* ---------- 图表 ---------- */
 		var total = Number(host.disk_total_kb) || 0, free = Number(host.disk_free_kb) || 0;
@@ -5206,8 +5333,11 @@ return view.extend({
 /* ---------- 底部两栏 ---------- */
 #lbx-root .lbx-bottom-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 #lbx-root .lbx-adv-card { margin-top: 16px; }
-#lbx-root .lbx-adv-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+#lbx-root .lbx-adv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 #lbx-root .lbx-fm-card { margin-top: 16px; }
+#lbx-root .lbx-log-card { margin-top: 16px; }
+#lbx-root .lbx-log-card .lbx-fm-bar .lbx-select { flex: 1 1 280px; min-width: 0; height: 42px; }
+#lbx-root .lbx-log-view { max-height: 360px; min-height: 120px; margin: 0; }
 #lbx-root .lbx-fm-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
 #lbx-root .lbx-fm-path { flex: 1 1 220px; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
 #lbx-root .lbx-fm-bar .lbx-btn { flex: 0 0 auto; }
@@ -5234,6 +5364,9 @@ return view.extend({
 }
 #lbx-root .lbx-adv-sec { min-width: 0; padding: 12px 14px; border: 1px solid var(--lbx-border); border-radius: 14px; background: var(--lbx-subtle); display: flex; flex-direction: column; gap: 8px; }
 #lbx-root .lbx-adv-title { font-size: 13px; font-weight: 800; color: var(--lbx-ink); }
+#lbx-root .lbx-host-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#lbx-root .lbx-host-row .lbx-input { flex: 1 1 140px; min-width: 0; height: 42px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#lbx-root .lbx-host-row .lbx-btn { flex: 0 0 auto; }
 #lbx-root .lbx-limit-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: end; }
 #lbx-root .lbx-limit-field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--lbx-muted); min-width: 0; }
 #lbx-root .lbx-limit-field > span { font-weight: 600; }

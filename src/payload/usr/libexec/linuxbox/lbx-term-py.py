@@ -240,14 +240,26 @@ def spawn_pty(cfg, cols=100, rows=30, command=None):
                     py_in = cand
                     break
             env_argv = [env_bin, "-i", "HOME=/root", "TERM=xterm-256color", "COLORTERM=truecolor", "PATH=" + path]
-            # 子系统的内核 hostname 与宿主相同（OpenWrt），没有独立 UTS 命名空间；/etc/profile 的 \h
-            # 因而显示 OpenWrt。这里不额外包装（登录 shell 要读 /etc/profile，-c 包装会丢失登录语义），
-            # 改由前端 xterm 的提示符展示子系统名（root@alpine:~# 能力已在状态栏 target 显示）。
+            # 子系统在独立 UTS 命名空间里设置主机名（unshare -u + hostname），让提示符 \h / hostname
+            # 显示子系统主机名（默认 linuxbox），而不是宿主 OpenWrt 的主机名。
+            hostname = (cfg.get("hostname") or "").strip()
+            unshare_bin = None
+            for cand in ("/usr/bin/unshare", "/bin/unshare"):
+                if os.path.exists(os.path.join(rootfs, cand.lstrip("/"))):
+                    unshare_bin = cand
+                    break
+            hostname_bin = None
+            for cand in ("/bin/hostname", "/usr/bin/hostname"):
+                if os.path.exists(os.path.join(rootfs, cand.lstrip("/"))):
+                    hostname_bin = cand
+                    break
             if py_in:
                 inner = env_argv + [py_in, "-c", LAUNCHER_CODE, slave] + cmd
             else:
                 # chroot 切换后 cwd 为 /：先 cd /root 再 exec shell，让登录后的提示符显示 ~
                 inner = env_argv + ["/bin/sh", "-c", 'cd /root 2>/dev/null || cd /; exec "$0" "$@"', cmd[0]] + cmd[1:]
+            if unshare_bin and hostname and hostname_bin:
+                inner = [unshare_bin, "-u", "/bin/sh", "-c", "%s '%s' 2>/dev/null; exec \"$@\"" % (hostname_bin, hostname.replace("'", "")), "sh"] + inner
             argv = ["ip", "netns", "exec", ns, "/usr/sbin/chroot", rootfs] + inner
             os.execvpe("ip", argv, {"PATH": host_path, "TERM": "xterm-256color", "HOME": "/root"})
         except Exception as e:

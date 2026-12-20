@@ -9,7 +9,7 @@
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.3.1
+VERSION=0.4.0
 # 从 LuCI(rpcd) 启动时可能继承 umask 077，统一为 022，避免 rootfs 内文件（resolv.conf 等）只有 root 可读
 umask 022
 PKG_DIR=/usr/libexec/linuxbox
@@ -603,8 +603,15 @@ fi
 
 # ---------- 子系统基础配置 ----------
 configure_base() {
-	echo linuxbox > "$ROOTFS/etc/hostname"
-	grep -qs '^127.0.1.1[[:space:]]' "$ROOTFS/etc/hosts" || echo '127.0.1.1 linuxbox' >> "$ROOTFS/etc/hosts"
+	_lbx_host=$(uci -q get linuxbox.main.hostname 2>/dev/null)
+	case "$_lbx_host" in ''|*[!A-Za-z0-9._-]*|*[.-]|.*) _lbx_host=linuxbox ;; esac
+	[ "${#_lbx_host}" -le 63 ] || _lbx_host=linuxbox
+	echo "$_lbx_host" > "$ROOTFS/etc/hostname"
+	if grep -qs '^127.0.1.1[[:space:]]' "$ROOTFS/etc/hosts"; then
+		awk -v h="$_lbx_host" 'BEGIN{FS=OFS=" "} /^127.0.1.1([[:space:]]|$)/{ $0="127.0.1.1 " h } {print}' "$ROOTFS/etc/hosts" > "$ROOTFS/etc/hosts.lbtmp" 2>/dev/null && mv -f "$ROOTFS/etc/hosts.lbtmp" "$ROOTFS/etc/hosts" 2>/dev/null || true
+	else
+		printf '127.0.1.1 %s\n' "$_lbx_host" >> "$ROOTFS/etc/hosts" 2>/dev/null || true
+	fi
 	# 阻止维护脚本尝试启动服务（子系统不用 systemd/openrc）
 	cat > "$ROOTFS/usr/sbin/policy-rc.d" <<'EOF'
 #!/bin/sh
@@ -804,6 +811,37 @@ EOF
 					"$ROOTFS/etc/pacman.conf"
 			fi
 			;;
+		void)
+			# xbps 默认指向境外 repo-default.voidlinux.org；/etc/xbps.d 里同名文件覆盖 /usr/share/xbps.d
+			# x86_64 仓库在 current 根目录，aarch64 在 current/aarch64 子目录
+			mkdir -p "$ROOTFS/etc/xbps.d"
+			case "$LBX_TAG" in
+				x86_64) _void_repo="https://mirrors.tuna.tsinghua.edu.cn/voidlinux/current" ;;
+				*) _void_repo="https://mirrors.tuna.tsinghua.edu.cn/voidlinux/current/$LBX_TAG" ;;
+			esac
+			echo "repository=$_void_repo" > "$ROOTFS/etc/xbps.d/00-repository-main.conf"
+			;;
+		gentoo)
+			# stage3 自带 portage 的 repos.conf（sync-uri 默认 rsync://rsync.gentoo.org）；改清华镜像，
+			# 安装时用 portage 快照（portage-latest.tar.xz）直接解压到 /var/db/repos/gentoo，免去 rsync/emerge --sync
+			mkdir -p "$ROOTFS/etc/portage/repos.conf"
+			_repo_dir=$(sed -n 's/^location[[:space:]]*=[[:space:]]*//p' "$ROOTFS/etc/portage/repos.conf/gentoo.conf" 2>/dev/null | head -1)
+			[ -n "$_repo_dir" ] || _repo_dir="/var/db/repos/gentoo"
+			cat > "$ROOTFS/etc/portage/repos.conf/gentoo.conf" <<EOF
+[DEFAULT]
+main-repo = gentoo
+
+[gentoo]
+location = $_repo_dir
+sync-type = rsync
+sync-uri = rsync://mirrors.tuna.tsinghua.edu.cn/gentoo-portage
+auto-sync = no
+EOF
+			mkdir -p "$ROOTFS/etc/portage/make.conf.d" 2>/dev/null || true
+			if ! grep -qs '^GENTOO_MIRRORS=' "$ROOTFS/etc/portage/make.conf" 2>/dev/null; then
+				printf '\nGENTOO_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/gentoo"\nMAKEOPTS="-j%d"\n' "$(nproc 2>/dev/null || echo 4)" >> "$ROOTFS/etc/portage/make.conf"
+			fi
+			;;
 	esac
 }
 configure_base
@@ -903,6 +941,41 @@ if [ "$IMG_FAMILY" = "arch" ]; then
 	job_set packages 80 "安装 openssh / iproute2（约 1 分钟）..."
 	run_pm "pacman 安装" "pacman -S --noconfirm --needed openssh iproute2" \
 		|| job_fail "pacman 安装 openssh 等组件失败"
+fi
+if [ "$IMG_FAMILY" = "void" ]; then
+	# Void rootfs 自带 openssh / iproute2 / xbps（版本很老），xbps 会要求先自我更新
+	# （"The 'xbps' package must be updated, please run xbps-install -u xbps"），再装其它包
+	job_set packages 72 "xbps 自我更新 ..."
+	run_pm "xbps 更新" "xbps-install -Sy xbps" || true
+	if [ -x "$ROOTFS/usr/bin/xbps-install" ]; then
+		run_pm "xbps update" "xbps-install -y xbps" || true
+	fi
+	job_set packages 80 "安装 openssh / iproute2 / curl ..."
+	if [ -x "$ROOTFS/usr/bin/sshd" ] || [ -x "$ROOTFS/usr/sbin/sshd" ]; then
+		run_pm "xbps 安装" "xbps-install -Sy curl ca-certificates iproute2" || true
+	else
+		run_pm "xbps 安装" "xbps-install -Sy openssh curl ca-certificates iproute2" \
+			|| job_fail "xbps 安装 openssh 等组件失败"
+	fi
+fi
+if [ "$IMG_FAMILY" = "gentoo" ]; then
+	# stage3 是极简 portage 环境：先解压 portage 快照到 /var/db/repos/gentoo（免 emerge --sync），
+	# 再 emerge net-misc/openssh。清华镜像快照：snapshots/portage-latest.tar.xz
+	job_set packages 72 "下载 portage 快照（约 50 MB）..."
+	_px="$ROOTFS/var/db/repos/gentoo"
+	mkdir -p "$_px" 2>/dev/null || true
+	_pshot="/tmp/portage-latest.tar.xz"
+	if curl -fsSL --connect-timeout 20 --max-time 600 -o "$_pshot" "https://mirrors.tuna.tsinghua.edu.cn/gentoo/snapshots/portage-latest.tar.xz" >>"$LOG" 2>&1; then
+		tar -xJf "$_pshot" -C "$_px" --strip-components=1 >>"$LOG" 2>&1 || true
+		rm -f "$_pshot"
+	fi
+	if [ ! -d "$_px/net-misc/openssh" ]; then
+		job_log "portage 快照解压失败，改用 emerge --sync"
+		run_pm "emerge --sync" "emerge --sync --quiet" || job_fail "portage 同步失败"
+	fi
+	job_set packages 78 "emerge net-misc/openssh（源码编译，约 2–5 分钟）..."
+	run_pm "emerge openssh" "emerge --ask=n --quiet net-misc/openssh" \
+		|| job_fail "emerge net-misc/openssh 失败"
 fi
 [ -x "$ROOTFS/usr/sbin/sshd" ] || job_fail "openssh-server 未安装成功（请查看日志）"
 

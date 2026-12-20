@@ -310,6 +310,37 @@ img_lookup() {
 			esac
 			IMG_INSTALLED_MB=850
 			;;
+		void:rolling)
+			[ "$LBX_BIG_ARCH" = 1 ] || return 1
+			IMG_FAMILY="void"; IMG_FMT="tar.xz"; IMG_LABEL="滚动更新"; IMG_PRETTY="Void Linux"
+			IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/voidlinux/live/current https://repo-fastly.voidlinux.org/live/current https://repo-default.voidlinux.org/live/current"
+			case "$LBX_TAG" in
+				x86_64)
+					IMG_FILE="void-x86_64-ROOTFS-20250202.tar.xz"
+					IMG_SHA="3f48e6673ac5907a897d913c97eb96edbfb230162731b4016562c51b3b8f1876"; IMG_SIZE=48895416 ;;
+				aarch64)
+					IMG_FILE="void-aarch64-ROOTFS-20250202.tar.xz"
+					IMG_SHA="01a30f17ae06d4d5b322cd579ca971bc479e02cc284ec1e5a4255bea6bac3ce6"; IMG_SIZE=45789416 ;;
+				*) return 1 ;;
+			esac
+			IMG_INSTALLED_MB=330
+			;;
+		gentoo:rolling)
+			[ "$LBX_BIG_ARCH" = 1 ] || return 1
+			IMG_FAMILY="gentoo"; IMG_FMT="tar.xz"; IMG_LABEL="滚动更新"; IMG_PRETTY="Gentoo Linux"
+			case "$LBX_TAG" in
+				x86_64)
+					IMG_FILE="stage3-amd64-openrc-20261217T134558Z.tar.xz"
+					IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/gentoo/releases/amd64/autobuilds/20261217T134558Z https://gentoo.osuosl.org/releases/amd64/autobuilds/20261217T134558Z"
+					IMG_SHA="ba54f1dd515effee931447f3b995f1bcfb935b64bf6ef07e531d9e32b5e2a7ff"; IMG_SIZE=278025716 ;;
+				aarch64)
+					IMG_FILE="stage3-arm64-openrc-20261213T224835Z.tar.xz"
+					IMG_MIRRORS="https://mirrors.tuna.tsinghua.edu.cn/gentoo/releases/arm64/autobuilds/20261213T224835Z https://gentoo.osuosl.org/releases/arm64/autobuilds/20261213T224835Z"
+					IMG_SHA="e01df9e7e050e3c78a50f1c99337f33269ea395f09380fc56987e33446942718"; IMG_SIZE=246693036 ;;
+				*) return 1 ;;
+			esac
+			IMG_INSTALLED_MB=1200
+			;;
 		*) return 1 ;;
 	esac
 	IMG_SIZE_MB=$(awk -v b="$IMG_SIZE" 'BEGIN{printf "%.1f", b/1048576}')
@@ -344,7 +375,7 @@ lbx_infer_installed() {
 		if [ -z "$_os" ]; then
 			_id=$(sed -n 's/^ID=//p' "$_r/etc/os-release" | tr -d '"' | head -1)
 			case "$_id" in
-				alpine|ubuntu|debian|fedora|arch) _os="$_id" ;;
+				alpine|ubuntu|debian|fedora|arch|void|gentoo) _os="$_id" ;;
 				archarm) _os="arch" ;;
 				rocky|rockylinux) _os="rocky" ;;
 				openEuler|openeuler) _os="openeuler" ;;
@@ -361,6 +392,9 @@ lbx_infer_installed() {
 			[ "$_os" = "opensuse" ] && [ "$_id" = "opensuse-tumbleweed" ] && _ver="tumbleweed"
 			# Arch 为滚动版，os-release 没有 VERSION_ID（只有 BUILD_ID=rolling）
 			[ "$_os" = "arch" ] && _ver="rolling"
+			# Void / Gentoo 为滚动版，VERSION_ID 不是版本号，统一映射为 rolling
+			[ "$_os" = "void" ] && _ver="rolling"
+			[ "$_os" = "gentoo" ] && _ver="rolling"
 		fi
 	fi
 	[ -n "$_os" ] && [ -n "$_ver" ] || return 1
@@ -603,6 +637,52 @@ EOF
       "color2": "#33AADD",
       "family": "arch",
       "tags": ["pacman", "rolling", "最新软件"],
+      "versions": [
+$_cur_vers
+      ]
+    }
+EOF
+)
+		_sys_add "$_j"
+	fi
+
+	# Void Linux
+	_cur_vers=""
+	if img_lookup void rolling; then _ver_add "$(_ver_json "rolling" "滚动更新" "无 LTS" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false true "极简 · 独立 init")"; fi
+	if [ -n "$_cur_vers" ]; then
+		_j=$(cat <<EOF
+    {
+      "id": "void",
+      "name": "Void Linux",
+      "tagline": "独立实现 · xbps 生态",
+      "desc": "独立开发的滚动发行版，使用 xbps 包管理、runit 服务管理，无 systemd；软件包精简且更新快，适合喜欢轻量与折腾的用户。",
+      "color": "#478061",
+      "color2": "#5AB97E",
+      "family": "void",
+      "tags": ["xbps", "runit", "滚动"],
+      "versions": [
+$_cur_vers
+      ]
+    }
+EOF
+)
+		_sys_add "$_j"
+	fi
+
+	# Gentoo Linux
+	_cur_vers=""
+	if img_lookup gentoo rolling; then _ver_add "$(_ver_json "rolling" "滚动更新" "无 LTS" "$IMG_SIZE_MB" "$IMG_INSTALLED_MB" false true "源码编译 · portage")"; fi
+	if [ -n "$_cur_vers" ]; then
+		_j=$(cat <<EOF
+    {
+      "id": "gentoo",
+      "name": "Gentoo",
+      "tagline": "源码编译 · portage 生态",
+      "desc": "基于源码编译（portage / emerge）的高度可定制发行版，stage3 极简起步、按需编译；安装耗时较长但可完全掌控每个包。",
+      "color": "#54487A",
+      "color2": "#8B7BC7",
+      "family": "gentoo",
+      "tags": ["portage", "emerge", "可定制"],
       "versions": [
 $_cur_vers
       ]

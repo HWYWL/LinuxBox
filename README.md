@@ -4,7 +4,7 @@
 
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
-> 安装包：`dist/linuxbox-0.3.1.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+> 安装包：`dist/linuxbox-0.4.0.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
 >
 > 开源地址：<https://github.com/HWYWL/LinuxBox> · 下载发布页：<https://github.com/HWYWL/LinuxBox/releases>
 
@@ -68,6 +68,8 @@
 | openSUSE Leap | 16.1 | zypper | amd64 / arm64 | ~37–39 MB / ~380 MB |
 | openSUSE Tumbleweed | 滚动版 | zypper | amd64 / arm64 | ~41–46 MB / ~380 MB |
 | Arch Linux | rolling（无 LTS） | pacman | x86_64 / aarch64 | ~171–179 MB / ~850 MB |
+| Void Linux | rolling（无 LTS） | xbps | x86_64 / aarch64 | ~44–47 MB / ~330 MB |
+| Gentoo Linux | rolling（stage3 openrc） | portage / emerge | x86_64 / aarch64 | ~235–265 MB / ~1.2 GB |
 
 镜像类型与校验：
 - **Ubuntu / Alpine**：`tar.gz`（Ubuntu Base 官方镜像 / Alpine minirootfs），SHA256 内置于 `catalog.sh`。
@@ -94,31 +96,34 @@
 - **开机自启**：`/etc/init.d/linuxbox`（S99）在 `br-lan` 就绪后自动恢复网络与 sshd。
 - **升级不丢系统**：重复运行安装包默认只升级程序与修复配置，不会覆盖已有 rootfs；`--reinstall` 才会清空重装。
 - **高级设置**（页面底部）：cgroup v2 资源限制（内存 MB / CPU %，保存到 uci 并在重启后生效）、rootfs 快照备份与恢复（`linuxbox backup/restore/backups`，保存到数据目录 `backups/`）、子系统服务控制（自动探测 systemd / OpenRC `/etc/init.d`，支持启动/停止/设自启）
+- **子系统主机名**：独立 UTS 命名空间，默认 `linuxbox`；页面「高级设置 → 主机名」或 `linuxbox hostname <名称>` 自定义，子系统内 `hostname` / 提示符 / 网页终端显示子系统主机名，宿主 OpenWrt 主机名不受影响
+- **服务控制**：OpenRC / init.d 系统可启停与设自启；systemd 发行版（openEuler / Ubuntu / Fedora / Rocky / Anolis / openSUSE）列出 systemd 单元并可离线「设自启」（写/删 wants 软链，`sshd` 可启停）；Void (runit) 支持 `/var/service` 自启软链
+- **子系统日志**：页面「子系统日志」卡片 / `linuxbox logs [源] [行数]`，查看 LinuxBox 宿主日志（`logread -e linuxbox`）、内核 dmesg 及子系统 `/var/log/` 下文本日志
 
 ## 快速使用
 
 ```sh
 # 安装 / 升级程序与 LuCI 页面（在 OpenWrt 上以 root 运行；全新设备不会自动装系统，随后打开页面选系统与硬盘）
-sh linuxbox-0.3.1.run
+sh linuxbox-0.4.0.run
 
 # 安装或切换到指定系统（命令行）
-sh linuxbox-0.3.1.run --os alpine --ver 3.22.8
-sh linuxbox-0.3.1.run --os ubuntu --ver 22.04.5 --reinstall
-sh linuxbox-0.3.1.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
-sh linuxbox-0.3.1.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
-sh linuxbox-0.3.1.run --os openeuler --ver 26.09     # openEuler 26.09 创新版（最新）
-sh linuxbox-0.3.1.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
-sh linuxbox-0.3.1.run --os anolis --ver 23.5         # Anolis OS 23.5
-sh linuxbox-0.3.1.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
-sh linuxbox-0.3.1.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
-sh linuxbox-0.3.1.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
+sh linuxbox-0.4.0.run --os alpine --ver 3.22.8
+sh linuxbox-0.4.0.run --os ubuntu --ver 22.04.5 --reinstall
+sh linuxbox-0.4.0.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
+sh linuxbox-0.4.0.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
+sh linuxbox-0.4.0.run --os openeuler --ver 26.09     # openEuler 26.09 创新版（最新）
+sh linuxbox-0.4.0.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
+sh linuxbox-0.4.0.run --os anolis --ver 23.5         # Anolis OS 23.5
+sh linuxbox-0.4.0.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
+sh linuxbox-0.4.0.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
+sh linuxbox-0.4.0.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
 
 # 查看自动识别到的硬盘（JSON，含容量/可用空间/是否已挂载/是否当前使用）
 linuxbox disks
 
 # 安装到指定硬盘（硬盘 ID 来自 linuxbox disks，也可以是页面下拉选择）
 linuxbox install alpine 3.22.8 '' 1 'dev:/dev/sdb'
-sh linuxbox-0.3.1.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
+sh linuxbox-0.4.0.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
 
 # 查看状态与 IP
 linuxbox status
@@ -145,7 +150,7 @@ linuxbox start
 linuxbox restart
 
 # 卸载并清理虚拟网络与数据目录
-sh linuxbox-0.3.1.run --uninstall
+sh linuxbox-0.4.0.run --uninstall
 # 或
 linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 ```
@@ -156,7 +161,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 ### 一个 `.run` 搞定 24 / 25 与 iStore 卡片
 
-`dist/linuxbox-0.3.1.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。`.run` 载荷内嵌标准软件包，安装时直接调用宿主包管理器安装（24.x 用 `opkg install` 安装 ipk，25.x 用 `apk add --allow-untrusted` 安装 apk）：
+`dist/linuxbox-0.4.0.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。`.run` 载荷内嵌标准软件包，安装时直接调用宿主包管理器安装（24.x 用 `opkg install` 安装 ipk，25.x 用 `apk add --allow-untrusted` 安装 apk）：
 
 - 软件包登记进系统包数据库（`opkg list-installed` / `apk info` 可见 `luci-app-linuxbox` 与 `app-meta-linuxbox`）；
 - iStore 应用清单与会图标随 `app-meta-linuxbox` 包安装，并自动把 `/tmp/run/istore-meta` 软链指向宿主 meta 目录、清 iStore 已安装缓存。
@@ -169,16 +174,16 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 | 文件 | 适用宿主 | 安装方式 |
 |---|---|---|
-| `luci-app-linuxbox_0.3.1-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.3.1-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
-| `luci-app-linuxbox_0.3.1-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.3.1-r1.apk` | 同上 | 元数据包 |
+| `luci-app-linuxbox_0.4.0-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.4.0-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
+| `luci-app-linuxbox_0.4.0-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.4.0-r1.apk` | 同上 | 元数据包 |
 
 `SHA256SUMS` 包含以上 4 个文件的校验值。
 
 **iStore 本地手动安装**：
 
-- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.3.1.run`（一个文件通吃 24/25，并带卡片）。上传后只安装程序与 LuCI 页面，**不会自动下载/安装任何 Linux 系统**（避免默认落到空间不足的硬盘）：打开 LinuxBox 页面选择系统、版本和安装硬盘后再点「开始安装」；已装系统的设备重复运行只升级程序与页面、保留原有 rootfs。如需命令行一键直装，用 `sh linuxbox-0.3.1.run --os alpine --ver 3.22.8 [--disk dev:/dev/sdb1]`。
+- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.4.0.run`（一个文件通吃 24/25，并带卡片）。上传后只安装程序与 LuCI 页面，**不会自动下载/安装任何 Linux 系统**（避免默认落到空间不足的硬盘）：打开 LinuxBox 页面选择系统、版本和安装硬盘后再点「开始安装」；已装系统的设备重复运行只升级程序与页面、保留原有 rootfs。如需命令行一键直装，用 `sh linuxbox-0.4.0.run --os alpine --ver 3.22.8 [--disk dev:/dev/sdb1]`。
 - **从商店方式（ipk/apk）**：按顺序上传主包 `luci-app-linuxbox_...ipk`（apk 宿主为 `...apk`）再上传元数据包 `app-meta-linuxbox_...ipk`（或 `.apk`）；与 `.run` 效果相同（`.run` 本身就是这两个包的打包封装），都支持 iStore 卡片上的「卸载」「升级」。
 
 > 说明：
@@ -257,6 +262,20 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 | 端口与 OpenWrt 冲突 | netns 拥有独立协议栈；OpenWrt 的 22/80/443/53 与子系统内的同号端口互不影响 |
 | 与宿主/局域网互通 | veth 桥接到 `br-lan`，二层直通；不使用 macvlan，因此没有“宿主无法访问容器 IP”的问题 |
 | 开机后未恢复 | init 脚本注册 S99，在 network/dnsmasq 之后执行 `linuxbox start`；即使 boot 时 DHCP 慢，等几秒也会拿到地址 |
+
+### 新增 ARM 实机实测（v0.4.0，ImmortalWrt 25.12 aarch64 `192.168.1.1`，2GB 内存，数据盘 111.7GB ext4）
+
+| 测试项 | 结果 |
+|---|---|
+| 主机名（UTS 隔离） | `linuxbox hostname mybox` → 子系统 `hostname` / SSH 登录 / 网页终端（`root@mybox:~#`）显示 `mybox`；宿主 `/proc/sys/kernel/hostname` 仍为 `ImmortalWrt`；ssh 进程在独立 UTS（`/proc/<pid>/ns/uts` 与宿主不同） |
+| 服务控制 · systemd（openEuler 24.03） | `linuxbox services` 列出 19 个 systemd 单元（含 sshd.service 运行中/已设自启）；`service disable/enable sshd.service` 写删 `multi-user.target.wants` 软链生效；非 sshd 服务启停提示不可用 |
+| 服务控制 · runit（Void） | `linuxbox services` 列出 22 个 `/etc/sv` 服务（manager=runit）；`service enable/disable` 写删 `/var/service` 软链 |
+| 安装 Void Linux（xbps，aarch64） | 下载 45.8MB ROOTFS 校验通过 → 解压 → xbps 源改清华镜像 → `xbps-install -Sy xbps` 自我更新（0.59.2→0.60.7）→ 安装 curl/iproute2 → SSH 登录正常，`curl --version` 可用，主机名 `mybox` |
+| 安装 Gentoo（portage，aarch64） | stage3 openrc 246MB 下载校验 → 解压 → portage 快照解压到 `/var/db/repos/gentoo` → `emerge net-misc/openssh` 编译安装（约 4–5 分钟）→ SSH 登录成功，`/etc/os-release` Gentoo Linux，服务列表 26 个 OpenRC 服务 |
+| 安装 Alpine 3.22.8（aarch64） | 下载 4MB → apk 安装 openssh-server 等 → SSH 正常，hostname `mybox` |
+| 安装 Ubuntu 26.04.1（aarch64） | apt 清华源安装成功，SSH 正常，hostname `mybox`；`linuxbox services` 26 个 systemd 单元（ssh.service / sshd.service 运行中） |
+| stop/start 与 init.d 重启 | Gentoo 停启后 IP 不变（192.168.1.139）、hostname 保持 `mybox`、SSH 恢复；`/etc/init.d/linuxbox restart` 后宿主 hostname 仍 `ImmortalWrt` |
+| 子系统日志 | `linuxbox logs` 列出源（linuxbox / kernel / /var/log/dnf.log 等）；页面「子系统日志」卡片可切换源并查看尾部 |
 
 ## 实测记录
 
@@ -455,11 +474,11 @@ dist/                                # 构建产物
 
 ## 已知限制与后续计划
 
-- 共享 OpenWrt 内核：不能在子系统内加载内核模块或换内核；`uname -r` 显示 OpenWrt 内核版本；UTS 主机名暂与宿主共享。
+- 共享 OpenWrt 内核：不能在子系统内加载内核模块或换内核；`uname -r` 显示 OpenWrt 内核版本。UTS 主机名已通过 `unshare -u` 隔离（默认 `linuxbox`，可自定义，v0.4.0 起）。
 - 仅自动启动 `sshd`；其他服务可通过 `linuxbox exec` 手动启动（后续可加 supervisor / rc 脚本机制）。
 - 仅 IPv4 DHCP 状态展示。
 - 尚未在 ARM 实体路由器上整机实测（镜像校验、架构映射与目录/逻辑已验证）；v0.2.3 - v0.2.21 新增系统的 OpenWrt 25（apk）路径未单独复测（沿用 0.2.2 已验证的 apk 宿主逻辑与通用安装流程）；openEuler / Anolis / Rocky 的 ARM64 镜像仅校验了 SHA256（Rocky 来自官方 CHECKSUM，Anolis 8.10 ARM64 实算，openEuler 26.09 aarch64 来自官方 sha256sum）与文件结构，openSUSE arm64 与 Arch Linux ARM（arm64）仅核对目录结构、`os-release` 与仓库可用性，均未在 ARM 实机安装。
-- 已支持 Ubuntu / Debian / Alpine / Fedora / Rocky / openEuler / Anolis OS / openSUSE / Arch Linux（9 个系统、21 个版本，页面 3×3 卡片）；后续可选：Void / Gentoo / NixOS、ARM 实体机实测（ipk / apk 安装包已提供本地构建与安装）。
+- 已支持 Ubuntu / Debian / Alpine / Fedora / Rocky / openEuler / Anolis OS / openSUSE / Arch Linux / Void Linux / Gentoo（11 个系统、23 个版本）；NixOS 需要 systemd 作为 init，不适合 chroot 方案，暂不支持。
 - Fedora / Rocky / openEuler / Anolis 为容器基础镜像，默认不含 systemd 运行环境与部分常用工具；子系统内需要时可用 `dnf` / `microdnf` 自行安装（`ps`、`hostname`、`iputils`、`procps-ng` 已随安装器装入）。
 - Anolis OS 镜像为完整基础 rootfs，下载体积较大（8.10 约 211 MB / ARM64 约 237 MB；23.5 约 317 MB / ARM64 约 407 MB），建议在带宽充足时安装；页面与 CLI 会按“下载体积”显示大小。
 - Fedora 官方采用约 13 个月滚动支持，不提供 LTS 版本，因此 Fedora 仅提供 45；需要长期支持时可选 Rocky Linux、openEuler、openSUSE Leap 或 Debian / Ubuntu LTS。
