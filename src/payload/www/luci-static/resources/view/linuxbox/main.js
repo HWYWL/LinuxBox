@@ -1286,7 +1286,8 @@ return view.extend({
 		var self = this;
 		var lbxP = Promise.all([
 			this.execJSON(['catalog']),
-			this.execJSON(this._subArgs(['info'])),
+			/* info 输出较大，LuCI json.field 上限可能截断 stdout；用带 file 兜底的 _fetchInfo */
+			this._fetchInfo(),
 			/* 子系统列表：渲染 load 阶段就拉好，避免 ubus 串行加锁导致芯片延迟出现 */
 			fs.exec('/usr/sbin/linuxbox', ['list']).then(function(res) {
 				var out = (res && res.stdout) ? String(res.stdout).trim() : '';
@@ -1443,7 +1444,14 @@ return view.extend({
 				])
 			]);
 			var rb0 = rootErr.querySelector('#lbx-reload');
-			if (rb0) rb0.addEventListener('click', function() { location.reload(); });
+			if (rb0) rb0.addEventListener('click', function() {
+				/* 先强制刷新本页 JS 缓存（LuCI view 的 ?v= 随核心版本，升级插件不会变），再重载 */
+				try {
+					fetch('/luci-static/resources/view/linuxbox/main.js', { cache: 'reload' })
+						.then(function() { location.reload(); })
+						.catch(function() { location.reload(); });
+				} catch (e) { location.reload(); }
+			});
 			return rootErr;
 		}
 
@@ -4231,15 +4239,21 @@ return view.extend({
 					return (info && typeof info === 'object') ? info : { ok: false, error: '返回内容不是有效 JSON' };
 				} catch (e) { /* fallthrough to file */ }
 			}
-			/* stdout 为空：可能是 LuCI json.field 输出上限（code -8）丢弃了大输出 → 让后端写文件再读 */
+			/* stdout 为空或解析失败：LuCI json.field 上限（code -8）会丢弃大输出 → 让后端写文件再读 */
 			var tmp = '/tmp/run/linuxbox/info.' + (self.subId || 'linuxbox') + '.json';
-			return fs.exec('/usr/sbin/linuxbox', self._subArgs(['info', 'file'])).then(function() {
+			return fs.exec('/usr/sbin/linuxbox', self._subArgs(['info', 'file'])).then(function(r2) {
+				/* info file 也可能因输出上限丢 stdout，但此时文件已写好，直接读 */
 				return fs.read(tmp);
 			}).then(function(txt) {
 				try {
 					var info2 = JSON.parse(String(txt || ''));
 					return (info2 && typeof info2 === 'object') ? info2 : { ok: false, error: '返回内容不是有效 JSON' };
 				} catch (e2) { return { ok: false, error: '返回内容不是有效 JSON' }; }
+			}).catch(function(e2) {
+				/* 文件读取失败：兜底再直接执行一次 info（覆盖状态目录刚重建的竞态） */
+				return self.execJSON(self._subArgs(['info'])).then(function(info3) {
+					return (info3 && info3.ok) ? info3 : { ok: false, error: '返回内容不是有效 JSON' };
+				});
 			});
 		}).catch(function(e) {
 			return { ok: false, error: String(e && e.message ? e.message : e) };
