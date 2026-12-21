@@ -60,7 +60,7 @@ if [ -f "$VIEWDIR/main.js" ]; then
 fi
 chmod 755 "$MAIN/root/usr/sbin/linuxbox" "$MAIN/root/etc/init.d/linuxbox" \
 	"$MAIN/root/usr/libexec/linuxbox/"*.sh "$MAIN/root/usr/libexec/linuxbox/udhcpc.script" \
-	"$MAIN/root/usr/libexec/linuxbox/lbx-term-py.py" "$MAIN/root/www/linuxbox-term-cgi" "$MAIN/root/www/linuxbox-backup-cgi" "$MAIN/root/www/linuxbox-files-cgi" "$MAIN/root/www/linuxbox-sandbox-cgi"
+	"$MAIN/root/usr/libexec/linuxbox/lbx-term-py.py" "$MAIN/root/www/linuxbox-term-cgi" "$MAIN/root/www/linuxbox-backup-cgi" "$MAIN/root/www/linuxbox-files-cgi" "$MAIN/root/www/linuxbox-sandbox-cgi" "$MAIN/root/www/linuxbox-storage-cgi"
 chmod 755 "$MAIN/root/usr/libexec/runtime-installer/"*.sh
 chmod 644 "$MAIN/root/usr/libexec/runtime-installer/versions.conf" "$MAIN/root/usr/libexec/runtime-installer/lib/"* "$MAIN/root/usr/libexec/runtime-installer/assets/"* "$MAIN/root/etc/config/runtime_installer"
 chmod 644 "$MAIN/root/usr/libexec/linuxbox/config.default" \
@@ -85,7 +85,7 @@ chmod 644 "$MAIN/root/lib/apk/packages/"*
 # ---------- 主程序包脚本 ----------
 cat > "$WORK/scripts/main-setup" <<'EOF'
 chmod 755 /usr/sbin/linuxbox /etc/init.d/linuxbox /usr/libexec/linuxbox/*.sh /usr/libexec/linuxbox/udhcpc.script 2>/dev/null || true
-chmod 755 /usr/libexec/linuxbox/lbx-term-py.py /www/linuxbox-term-cgi /www/linuxbox-backup-cgi /www/linuxbox-files-cgi /www/linuxbox-sandbox-cgi 2>/dev/null || true
+chmod 755 /usr/libexec/linuxbox/lbx-term-py.py /www/linuxbox-term-cgi /www/linuxbox-backup-cgi /www/linuxbox-files-cgi /www/linuxbox-sandbox-cgi /www/linuxbox-storage-cgi 2>/dev/null || true
 chmod 644 /etc/config/linuxbox /usr/libexec/linuxbox/config.default /usr/share/luci/menu.d/luci-app-linuxbox.json /usr/share/rpcd/acl.d/luci-app-linuxbox.json 2>/dev/null || true
 chmod 755 /usr/libexec/runtime-installer/*.sh 2>/dev/null || true
 chmod 644 /usr/libexec/runtime-installer/versions.conf /usr/libexec/runtime-installer/lib/* /usr/libexec/runtime-installer/assets/* /etc/config/runtime_installer 2>/dev/null || true
@@ -163,7 +163,7 @@ cat > "$WORK/scripts/post-deinstall" <<'EOF'
 [ -n "${IPKG_INSTROOT}" ] && exit 0
 rm -f /etc/config/linuxbox /etc/config/linuxbox-opkg /etc/config/runtime_installer /etc/config/runtime_installer-opkg 2>/dev/null || true
 rm -rf /tmp/run/linuxbox /tmp/luci-indexcache* /tmp/luci-modulecache /tmp/cache/istore/installed.json 2>/dev/null || true
-rm -f /www/cgi-bin/lbx-term /www/cgi-bin/lbx-backup /www/cgi-bin/lbx-files /www/cgi-bin/lbx-sandbox 2>/dev/null || true
+rm -f /www/cgi-bin/lbx-term /www/cgi-bin/lbx-backup /www/cgi-bin/lbx-files /www/cgi-bin/lbx-sandbox /www/cgi-bin/lbx-storage 2>/dev/null || true
 rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true
 [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 exit 0

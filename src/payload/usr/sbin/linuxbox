@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.6.0
+VERSION=0.7.0
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
@@ -19,6 +19,7 @@ CATALOG=/usr/libexec/linuxbox/catalog.sh
 DISKS_SH=/usr/libexec/linuxbox/disks.sh
 INSTALLER=/usr/libexec/linuxbox/install.sh
 SBX_SH=/usr/libexec/linuxbox/sandbox.sh
+STORAGE_SH=/usr/libexec/linuxbox/storage.sh
 
 log() { logger -t linuxbox "$*" 2>/dev/null || true; }
 info() { echo "$*"; }
@@ -28,6 +29,7 @@ err() { echo "错误: $*" >&2; }
 [ -f "$CATALOG" ] && . "$CATALOG"
 [ -f "$DISKS_SH" ] && . "$DISKS_SH"
 [ -f "$SBX_SH" ] && . "$SBX_SH"
+[ -f "$STORAGE_SH" ] && . "$STORAGE_SH"
 
 cfg() {
 	local v
@@ -504,6 +506,8 @@ umount_path() {
 
 unmount_rootfs() {
 	local d
+	# 先卸载数据卷（挂在 rootfs 内部，必须在 rootfs 自绑卸载之前），再卸虚拟文件系统
+	lbx_vol_unmount_all 2>/dev/null || true
 	# 自绑的 rootfs 挂载要放在子挂载之后卸载（否则子挂载会成为独立挂点、卸载顺序反了）
 	for d in dev/pts dev proc sys; do
 		umount_path "$ROOTFS/$d" || true
@@ -557,6 +561,8 @@ mount_rootfs() {
 		unmount_rootfs
 		return 1
 	fi
+	# 数据卷（共享目录）：按配置 bind mount 进子系统（失败不阻塞启动，记录日志）
+	lbx_vol_reconcile >/dev/null 2>&1 || true
 	return 0
 }
 
@@ -809,6 +815,7 @@ term_setup_cgi() {
 	[ -f /www/linuxbox-backup-cgi ] && { chmod 755 /www/linuxbox-backup-cgi 2>/dev/null || true; ln -sf ../linuxbox-backup-cgi /www/cgi-bin/lbx-backup 2>/dev/null || true; }
 	[ -f /www/linuxbox-files-cgi ] && { chmod 755 /www/linuxbox-files-cgi 2>/dev/null || true; ln -sf ../linuxbox-files-cgi /www/cgi-bin/lbx-files 2>/dev/null || true; }
 	[ -f /www/linuxbox-sandbox-cgi ] && { chmod 755 /www/linuxbox-sandbox-cgi 2>/dev/null || true; ln -sf ../linuxbox-sandbox-cgi /www/cgi-bin/lbx-sandbox 2>/dev/null || true; }
+	[ -f /www/linuxbox-storage-cgi ] && { chmod 755 /www/linuxbox-storage-cgi 2>/dev/null || true; ln -sf ../linuxbox-storage-cgi /www/cgi-bin/lbx-storage 2>/dev/null || true; }
 	[ -f /etc/config/uhttpd ] || return 0
 	command -v uci >/dev/null 2>&1 || return 0
 	cur=$(uci -q get uhttpd.main.cgi_prefix 2>/dev/null)
@@ -3010,8 +3017,8 @@ cmd_uninstall() {
 		fi
 		rm -f /usr/lib/opkg/meta/linuxbox.json /lib/apk/meta/linuxbox.json \
 			/www/luci-static/resources/app-icons/linuxbox.png /tmp/cache/istore/installed.json \
-			/www/cgi-bin/lbx-term /www/cgi-bin/lbx-backup /www/cgi-bin/lbx-files /www/cgi-bin/lbx-sandbox \
-			/www/linuxbox-term-cgi /www/linuxbox-backup-cgi /www/linuxbox-files-cgi /www/linuxbox-sandbox-cgi 2>/dev/null || true
+			/www/cgi-bin/lbx-term /www/cgi-bin/lbx-backup /www/cgi-bin/lbx-files /www/cgi-bin/lbx-sandbox /www/cgi-bin/lbx-storage \
+			/www/linuxbox-term-cgi /www/linuxbox-backup-cgi /www/linuxbox-files-cgi /www/linuxbox-sandbox-cgi /www/linuxbox-storage-cgi 2>/dev/null || true
 		rm -rf "$STATE_DIR" /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null
 		rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true
 		[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
@@ -3023,7 +3030,7 @@ cmd_uninstall() {
 	rm -f /usr/share/luci/menu.d/luci-app-linuxbox.json
 	rm -f /usr/share/rpcd/acl.d/luci-app-linuxbox.json
 	rm -rf /www/luci-static/resources/view/linuxbox
-	rm -f /www/linuxbox-term-cgi /www/cgi-bin/lbx-term /www/linuxbox-backup-cgi /www/cgi-bin/lbx-backup /www/linuxbox-files-cgi /www/cgi-bin/lbx-files /www/linuxbox-sandbox-cgi /www/cgi-bin/lbx-sandbox
+	rm -f /www/linuxbox-term-cgi /www/cgi-bin/lbx-term /www/linuxbox-backup-cgi /www/cgi-bin/lbx-backup /www/linuxbox-files-cgi /www/cgi-bin/lbx-files /www/linuxbox-sandbox-cgi /www/cgi-bin/lbx-sandbox /www/linuxbox-storage-cgi /www/cgi-bin/lbx-storage
 	rm -f /www/luci-static/resources/app-icons/linuxbox.svg
 	rm -f /usr/lib/opkg/meta/linuxbox.json /lib/apk/meta/linuxbox.json \
 		/www/luci-static/resources/app-icons/linuxbox.png /tmp/cache/istore/installed.json 2>/dev/null || true
@@ -3085,6 +3092,16 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
                                 一次性隔离沙箱：粘贴/上传/URL 脚本或二进制，在独立 netns + chroot + cgroup 中运行
                                 run 参数：--net none|net|lan --mem MB --cpu % --timeout 秒 --name 名称
                                           --kind auto|sh|exec --keep --url URL（默认从 stdin 读取内容）
+  volume [list|add|set|rm|apply]
+                                数据卷：把宿主目录 bind mount 进子系统（共享文件 / 数据盘 / NAS）
+                                add/set 参数：--name 名称 --src 宿主目录 [--dst 子系统路径] [--mode rw|ro]
+                                              [--subs *|id1,id2] [--enabled 0|1]
+  storage overview              容量统计（数据盘、各子系统、备份、缓存、沙箱缓存，JSON）
+  storage clean backups-keep <保留份数> [子系统ID]
+  storage clean backups-older <天数> [子系统ID]
+  storage clean caches [子系统ID]      清理子系统包管理器缓存（apt/apk/dnf/pacman/zypper/xbps）
+  storage clean sandbox-cache          清理沙箱基础环境缓存（Alpine minirootfs）
+  storage clean sandbox-logs           清理已结束沙箱的日志
   uninstall [--keep-data]       卸载并清理网络、页面与文件
   version                       版本号
 EOF
@@ -3099,7 +3116,10 @@ if [ -f "$STATE_DIR/.args.$$" ]; then
 	rm -f "$STATE_DIR/.args.$$"
 fi
 # 用换行重新构造参数数组（ash 无数组）
+# 注意：必须关闭 glob，否则 `--subs *` 之类的参数会被展开成当前目录文件名（参数已被引号保护过，此处禁止再次扩展）
 set --
+_LBX_NOGL=0
+case $- in *f*) ;; *) _LBX_NOGL=1; set -f ;; esac
 _IFS_SAVE="$IFS"
 IFS='
 '
@@ -3108,6 +3128,7 @@ for _a in $_LBX_ARGS; do
 	set -- "$@" "$_a"
 done
 IFS="$_IFS_SAVE"
+[ "$_LBX_NOGL" = 1 ] && set +f
 unset _LBX_ARGS _a
 
 case "$1" in
@@ -3144,6 +3165,8 @@ case "$1" in
 	install-stop) shift; cmd_install_stop "$@" ;;
 	sandbox) shift; cmd_sandbox "$@" ;;
 	sandbox-worker) shift; cmd_sandbox_worker "$@" ;;
+	volume) shift; cmd_volume "$@" ;;
+	storage) shift; cmd_storage "$@" ;;
 	uninstall) shift; cmd_uninstall "$@" ;;
 	list) shift; cmd_list "$@" ;;
 	add) shift; cmd_add "$@" ;;

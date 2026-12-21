@@ -5,7 +5,7 @@ chmod 644 /etc/config/linuxbox /usr/libexec/linuxbox/config.default /usr/share/l
 chmod 755 /usr/libexec/runtime-installer/*.sh 2>/dev/null || true
 chmod 644 /usr/libexec/runtime-installer/versions.conf /usr/libexec/runtime-installer/lib/* /usr/libexec/runtime-installer/assets/* /etc/config/runtime_installer 2>/dev/null || true
 [ -f /etc/config/runtime_installer ] || [ ! -f /usr/libexec/runtime-installer/versions.conf ] || { printf "config runtime_installer\n\toption path ''\n\toption target ''\n\toption comps ''\n\toption mode 'skip'\n" > /etc/config/runtime_installer; chmod 644 /etc/config/runtime_installer; }
-chmod 755 /www/linuxbox-term-cgi /www/linuxbox-backup-cgi /www/linuxbox-files-cgi /www/linuxbox-sandbox-cgi /usr/libexec/linuxbox/lbx-term-py.py 2>/dev/null || true
+chmod 755 /www/linuxbox-term-cgi /www/linuxbox-backup-cgi /www/linuxbox-files-cgi /www/linuxbox-sandbox-cgi /www/linuxbox-storage-cgi /usr/libexec/linuxbox/lbx-term-py.py 2>/dev/null || true
 chmod 644 /www/luci-static/resources/view/linuxbox/xterm.js /www/luci-static/resources/view/linuxbox/xterm.css /www/luci-static/resources/view/linuxbox/addon-fit.js 2>/dev/null || true
 [ -x /usr/sbin/linuxbox ] && /usr/sbin/linuxbox term-setup-cgi >/dev/null 2>&1 || true
 [ -f /etc/config/linuxbox ] || { [ -f /usr/libexec/linuxbox/config.default ] && cp /usr/libexec/linuxbox/config.default /etc/config/linuxbox; }

@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.7.0 (2026-12-21)
+
+- **新增「存储」标签页（顶部第四个导航，`#tab=storage`）**：数据卷（bind mount）+ 容量清理，x86 / ARM 通用
+  - **数据卷**：把宿主数据盘 / USB / NAS 目录 `bind mount` 进子系统（目标路径如 `/mnt/share/<名称>`），支持 `rw` 读写与 `ro` 只读（`remount,ro,bind`）、单/多子系统共享或「全部子系统（包括以后新增的）」；子系统启动自动挂载、停止自动卸载，运行中新建/编辑/启停/删除立即同步到运行中的子系统
+  - **安全校验**：源目录仅允许 `/mnt`、`/media`、`/srv`、`/opt`、`/usr/local`、`/data`、`/share` 等数据目录或真实挂载盘（禁止 `/tmp`、`/etc`、`/var` 等系统目录，不存在时在允许范围内自动创建）；目标路径仅允许 `/mnt`、`/media`、`/srv`、`/data`、`/home`、`/share`、`/workspace`、`/opt` 子路径，禁止 `..` 与特殊字符；同名数据卷或同目标路径且子系统有交集时拒绝；删除数据卷只卸载并移除配置，不删源文件
+  - **容量清理**：容量概览（数据盘总量/已用/可用、`/tmp`、各子系统 rootfs / 备份 / 包管理器缓存 / 已挂载数据卷、备份列表、沙箱基础缓存与日志）；旧备份按每个子系统保留最新 N 份（1/2/3/5/10）或按天数清理；包管理器缓存逐子系统或一键清理 apt / apk / dnf / libdnf5 / yum / pacman / zypper / xbps；沙箱基础环境缓存与已结束沙箱日志清理（运行中沙箱日志保留）；所有清理按钮先显示预计释放空间并二次确认，完成后提示删除项与释放空间并自动刷新
+  - **后端**：`src/payload/usr/libexec/linuxbox/storage.sh`（`linuxbox volume list|add|set|rm|apply`、`linuxbox storage overview|clean …`），挂载点记录在 `<子系统状态目录>/vol.mounts`，`mount_rootfs` / `unmount_rootfs` 自动挂载与卸载；CGI `/cgi-bin/lbx-storage`（同源校验、id 白名单、参数走 argv）；安装/卸载/升级与构建脚本同步接入 `lbx-storage` 软链
+  - **修复**：主脚本参数重构时关闭 glob（`set -f`），`--subs *` 等含 `*` 的参数不再被展开为当前目录文件名；`volume set` 支持部分字段更新（未传字段沿用现有值）；`enabled` 支持 `0/1/true/false/no/off`
+  - **前端**：顶部切换栏扩为四列（子系统 / 运行环境安装器 / 沙箱 / 存储），存储页含概览 Hero、容量概览卡、数据卷卡（列表徽章 + 新建/编辑/停用启用/删除弹窗）、容量清理卡；浅色/深色主题与移动端适配（表单说明长路径自动换行）
+- 版本 0.6.0 → 0.7.0
+
 ## v0.6.0 (2026-12-21)
 
 - **新增「沙箱」标签页（顶部第三个导航）**：在 OpenWrt 上一次性隔离运行脚本或二进制，全部基于 LinuxBox 底层能力（netns / veth / chroot / cgroup v2 / rootfs 下载与校验），不依赖商店应用

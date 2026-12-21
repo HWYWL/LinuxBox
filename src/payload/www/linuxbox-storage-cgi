@@ -1,0 +1,171 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+# LinuxBox 存储 CGI（uhttpd /cgi-bin/lbx-storage），代理到 /usr/sbin/linuxbox：
+#   GET  /cgi-bin/lbx-storage?action=overview
+#        -> 容量总览（数据盘、子系统、数据卷、备份、缓存、沙箱缓存，JSON）
+#   POST /cgi-bin/lbx-storage?action=vol-add&name=..&src=..&dst=..&mode=rw|ro&subs=*|a,b&enabled=1
+#   POST /cgi-bin/lbx-storage?action=vol-set&id=vol_xxxxxx&name=..&src=..&dst=..&mode=..&subs=..&enabled=..
+#   POST /cgi-bin/lbx-storage?action=vol-rm&id=vol_xxxxxx
+#   POST /cgi-bin/lbx-storage?action=clean&target=backups-keep&n=2[&sub=linuxbox]
+#        target: backups-keep | backups-older | caches | sandbox-cache | sandbox-logs
+# 安全：同源校验；id / 子系统 ID 白名单；所有参数走 argv 数组，不经 shell。
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+
+LBX = "/usr/sbin/linuxbox"
+MAX_BODY = 1024 * 1024
+VOL_RE = re.compile(r"^vol_[a-z0-9]{4,12}$")
+SUB_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
+NUM_RE = re.compile(r"^[0-9]{1,4}$")
+
+
+def split_qs(qs):
+    out = {}
+    for kv in qs.split("&"):
+        if not kv:
+            continue
+        k, _, v = kv.partition("=")
+        out[urllib.parse.unquote_plus(k)] = urllib.parse.unquote_plus(v)
+    return out
+
+
+def reply(status, obj):
+    body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    sys.stdout.write("Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n"
+                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+                     "Content-Length: %d\r\nConnection: close\r\n\r\n" % (status, len(body)))
+    sys.stdout.flush()
+    sys.stdout.buffer.write(body)
+    sys.stdout.buffer.flush()
+    sys.exit(0)
+
+
+def same_origin():
+    origin = os.environ.get("HTTP_ORIGIN", "")
+    host = os.environ.get("HTTP_HOST", "")
+    if not origin or origin == "null" or not host:
+        return True
+    o = urllib.parse.urlparse(origin)
+    return o.netloc.lower() == host.lower()
+
+
+def read_body():
+    try:
+        clen = int(os.environ.get("CONTENT_LENGTH") or 0)
+    except ValueError:
+        clen = 0
+    if clen > MAX_BODY:
+        reply("413 Payload Too Large", {"ok": False, "error": "请求体过大"})
+    if clen <= 0:
+        return b""
+    try:
+        return sys.stdin.buffer.read(min(clen, MAX_BODY))
+    except Exception:
+        return b""
+
+
+def run_lbx(args, timeout=60):
+    try:
+        p = subprocess.run([LBX] + args, input=b"", stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 1, b"", json.dumps({"ok": False, "error": "命令执行超时"}, ensure_ascii=False).encode("utf-8")
+    except Exception as e:
+        return 1, b"", json.dumps({"ok": False, "error": "执行失败: %s" % e}, ensure_ascii=False).encode("utf-8")
+    return p.returncode, p.stdout, p.stderr
+
+
+def pass_json(rc, out, err):
+    txt = (out or b"").decode("utf-8", "replace").strip()
+    try:
+        obj = json.loads(txt)
+    except Exception:
+        msg = (err or b"").decode("utf-8", "replace").strip() or txt or "命令执行失败"
+        reply("200 OK", {"ok": False, "error": msg})
+    if rc != 0 and isinstance(obj, dict) and obj.get("ok") is not False:
+        obj["ok"] = False
+    reply("200 OK", obj)
+
+
+def check_vol(qs):
+    vid = qs.get("id", "")
+    if not VOL_RE.match(vid):
+        reply("400 Bad Request", {"ok": False, "error": "非法数据卷 ID"})
+    return vid
+
+
+def vol_args(qs):
+    args = []
+    for key, flag in (("name", "--name"), ("src", "--src"), ("dst", "--dst"),
+                      ("mode", "--mode"), ("subs", "--subs"), ("enabled", "--enabled")):
+        if key in qs:
+            args += [flag, qs.get(key, "")]
+    return args
+
+
+def main():
+    if not same_origin():
+        reply("403 Forbidden", {"ok": False, "error": "cross-origin request denied"})
+    method = os.environ.get("REQUEST_METHOD", "GET").upper()
+    qs = split_qs(os.environ.get("QUERY_STRING", ""))
+    action = qs.get("action", "")
+
+    if action == "overview":
+        if method != "GET":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        pass_json(*run_lbx(["storage", "overview"], timeout=150))
+
+    if action == "vol-add":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        read_body()
+        pass_json(*run_lbx(["volume", "add"] + vol_args(qs), timeout=60))
+
+    if action == "vol-set":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        read_body()
+        vid = check_vol(qs)
+        pass_json(*run_lbx(["volume", "set", vid] + vol_args(qs), timeout=60))
+
+    if action == "vol-rm":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        read_body()
+        vid = check_vol(qs)
+        pass_json(*run_lbx(["volume", "rm", vid], timeout=60))
+
+    if action == "clean":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        read_body()
+        target = qs.get("target", "")
+        sub = qs.get("sub", "").strip()
+        if sub and not SUB_RE.match(sub):
+            reply("400 Bad Request", {"ok": False, "error": "非法子系统 ID"})
+        n = qs.get("n", "").strip()
+        args = ["storage", "clean"]
+        if target in ("backups-keep", "backups-older"):
+            if not NUM_RE.match(n):
+                reply("400 Bad Request", {"ok": False, "error": "参数 n 不合法"})
+            args += [target, n]
+            if sub:
+                args.append(sub)
+        elif target == "caches":
+            args.append("caches")
+            if sub:
+                args.append(sub)
+        elif target in ("sandbox-cache", "sandbox-logs"):
+            args.append(target)
+        else:
+            reply("400 Bad Request", {"ok": False, "error": "unknown clean target"})
+        pass_json(*run_lbx(args, timeout=150))
+
+    reply("400 Bad Request", {"ok": False, "error": "unknown action"})
+
+
+if __name__ == "__main__":
+    main()

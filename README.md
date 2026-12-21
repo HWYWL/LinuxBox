@@ -4,7 +4,7 @@
 
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
-## 沙箱（v0.6.0）
+## 沙箱（v0.7.0）
 
 页面顶部导航新增「沙箱」标签页：在路由器上**一次性隔离运行**脚本或二进制，全部基于 LinuxBox 底层能力（独立 netns / veth / chroot / cgroup v2 / rootfs 下载与 SHA256 校验）：
 
@@ -20,6 +20,35 @@
 - **命令行**：`linuxbox sandbox run --net net --mem 256 --cpu 50 --timeout 30 --name demo --keep --url https://...`（默认从 stdin 读取内容）、`linuxbox sandbox list|status|stop|keep|rm`
 - **CGI**：`/cgi-bin/lbx-sandbox`（`action=run|list|status|log|stop|keep|rm`，同源校验，参数走 argv 不经 shell）
 
+## 存储（v0.7.0）
+
+页面顶部导航新增「存储」标签页（第四个导航，`#tab=storage`），包含**数据卷**与**容量清理**两块，x86 / ARM 通用（基于内核 `mount --bind` 与常规文件统计，不依赖特定架构）：
+
+### 数据卷（bind mount）
+
+把宿主数据盘、USB 或 NAS 上的目录挂进子系统，文件始终保存在宿主目录中：
+
+| 能力 | 说明 |
+|---|---|
+| 挂载方式 | 宿主目录 `bind mount` 到子系统内目标路径（如 `/mnt/share/data`）；`rw` 读写 / `ro` 只读（`remount,ro,bind`） |
+| 多子系统共享 | 可指定一个或多个子系统，或选「全部子系统（包括以后新增的）」；同一源目录可同时挂给多个子系统共享同一份文件 |
+| 生命周期 | 子系统启动（`mount_rootfs`）自动挂载、停止（`unmount_rootfs`）自动卸载；运行中新建/编辑/启停/删除立即同步到运行中的子系统，无需重启 |
+| 安全校验 | 源目录仅允许 `/mnt`、`/media`、`/srv`、`/opt`、`/usr/local`、`/data`、`/share` 等数据目录或真实挂载盘（禁止 `/tmp`、`/etc`、`/var` 等系统目录）；目标路径仅允许 `/mnt`、`/media`、`/srv`、`/data`、`/home`、`/share`、`/workspace`、`/opt` 下的子路径，禁止 `..` 与特殊字符；同名数据卷、同目标路径且子系统有交集时拒绝 |
+| 数据安全 | 删除数据卷仅移除配置并从运行中的子系统卸载，**不会删除源目录与其中的文件** |
+| 页面 | 「数据卷」卡片：列表显示读写/只读、已停用、源目录不存在徽章与已挂载子系统；「新建数据卷 / 编辑 / 停用·启用 / 删除（二次确认）」，弹窗内可勾选全部或指定子系统、默认目标路径 `/mnt/share/<名称>` |
+| 命令行 | `linuxbox volume list`、`linuxbox volume add --name N --src S [--dst D] [--mode rw\|ro] [--subs *\|a,b] [--enabled 0\|1]`、`linuxbox volume set <ID> [字段...]`（支持部分更新）、`linuxbox volume rm <ID>`、`linuxbox volume apply` |
+
+### 容量清理
+
+- **容量看板**：数据盘总量/已用/可用（`df`）、`/tmp`（内存盘）、各子系统 rootfs / 备份 / 包管理器缓存 / 已挂载数据卷占用、备份列表（最多显示最新 60 条）、沙箱基础环境缓存与日志大小
+- **旧备份清理**：按每个子系统保留最新 N 份（1/2/3/5/10），或删除早于指定天数的备份
+- **包管理器缓存清理**：逐子系统或一键清理全部 `apt`（`/var/cache/apt/archives`、`/var/lib/apt/lists`）、`apk`、`dnf` / `libdnf5`、`yum`、`pacman`、`zypper` / `zypp`、`xbps` 缓存，运行中的子系统也可安全清理（下次安装软件自动重新下载）
+- **沙箱缓存与日志**：删除 `/tmp/run/linuxbox/sandbox/base`（Alpine minirootfs，下次运行重新下载校验）；清理已结束沙箱的日志（运行中沙箱的日志保留）
+- **二次确认**：所有清理按钮先弹出确认框显示预计释放空间，确认后执行并提示删除项数与释放空间；仅清理可再生成的缓存与备份，子系统文件、数据卷源目录与已安装运行环境不受影响
+- **命令行**：`linuxbox storage overview`（JSON）、`linuxbox storage clean backups-keep <N> [子系统ID]`、`linuxbox storage clean backups-older <天数> [子系统ID]`、`linuxbox storage clean caches [子系统ID]`、`linuxbox storage clean sandbox-cache`、`linuxbox storage clean sandbox-logs`
+- **CGI**：`/cgi-bin/lbx-storage`（`action=overview`；`vol-add` / `vol-set` / `vol-rm`；`clean&target=backups-keep|backups-older|caches|sandbox-cache|sandbox-logs`；同源校验、id 白名单、参数走 argv 不经 shell）
+- 数据卷配置保存在 `/etc/config/linuxbox` 的 `config volume 'vol_xxxxxx'` 段（`name / src / dst / mode / subs / enabled`）；各子系统运行中已挂载项记录在 `/tmp/run/linuxbox/<子系统>/vol.mounts`，停止时按此卸载
+
 ## 多子系统（v0.5.12）
 
 可以同时运行多个 Linux 子系统，每个子系统都有独立的 netns / veth / IP / MAC / hostname / rootfs / 数据目录 / 配置与自启项，互不干扰。
@@ -34,7 +63,7 @@
 
 每个子系统可单独配置网络（DHCP / 静态 IP / 仅网关）与启动自启项（支持依赖、端口等待、常驻守护）；页面「网络模式」「启动自启项」两张卡片直接管理，命令行对应 `linuxbox network set …` 与 `linuxbox autostart add|del|run|log`。
 
-> 安装包：`dist/linuxbox-0.6.0.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+> 安装包：`dist/linuxbox-0.7.0.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
 >
 > 开源地址：<https://github.com/HWYWL/LinuxBox> · 下载发布页：<https://github.com/HWYWL/LinuxBox/releases>
 
@@ -114,7 +143,7 @@
 ## 特性
 
 - **LuCI 页面**（`服务 → LinuxBox 子系统`）：实时仪表盘（CPU 折线、内存/磁盘/rootfs 占用环）、系统与版本卡片、安装进度与终端日志、顶部「打开终端」内嵌 xterm.js 的子系统 SSH 终端弹窗（自动登录交互式 shell，支持 Tab 补全 / 历史 / 作业控制 / Ctrl+C / 全屏程序，鼠标选区自动复制并提示「已复制」、右键菜单复制/粘贴/全选/清屏、Ctrl+Shift+C/V、底部快捷键条）、root 密码修改、启动/停止/重启/卸载。
-- **顶部导航切换「子系统 / 运行环境安装器」**：同一页面顶部切换栏切换两个界面（带滑动指示条、键盘 ←/→、`#tab=runtime` 记忆）；「运行环境安装器」一键把 Python / Node.js / Go / Rust / Zig / Java / Deno / Bun / LuaJIT / PHP 安装到数据盘（原独立 runtime-env 应用已并入本仓库，随 LinuxBox 一并发布）
+- **顶部导航切换「子系统 / 运行环境安装器 / 沙箱 / 存储」**：同一页面顶部切换栏切换四个界面（带滑动指示条、键盘 ←/→、`#tab=runtime` / `#tab=sandbox` / `#tab=storage` 记忆与深链）；「运行环境安装器」一键把 Python / Node.js / Go / Rust / Zig / Java / Deno / Bun / LuaJIT / PHP 安装到数据盘（原独立 runtime-env 应用已并入本仓库，随 LinuxBox 一并发布）；「沙箱」一次性隔离运行脚本/二进制；「存储」管理数据卷（bind mount）与容量清理
 - **自动识别硬盘、下拉选择安装位置**：自动扫描内置存储（OpenWrt 系统盘）与已插入的硬盘/分区，页面下拉框直接选择装在哪块盘；未挂载的 ext4 / f2fs 分区会在安装时自动挂载并配置开机自动挂载，切换硬盘成功后自动清理原硬盘上的 LinuxBox 数据。
 - **选完即装**：选择系统与版本 → 确认 → 后台立即开始安装，页面实时显示百分比、步骤条与日志，可随时取消。
 - **可换系统、可重装**：换系统 / 换版本 / 同系统重装都走同一套自动流程（停止旧实例 → 清理挂载 → 重新下载解压 → 重建网络 → 安装 SSH → 启动）。
@@ -134,26 +163,26 @@
 
 ```sh
 # 安装 / 升级程序与 LuCI 页面（在 OpenWrt 上以 root 运行；全新设备不会自动装系统，随后打开页面选系统与硬盘）
-sh linuxbox-0.6.0.run
+sh linuxbox-0.7.0.run
 
 # 安装或切换到指定系统（命令行）
-sh linuxbox-0.6.0.run --os alpine --ver 3.22.8
-sh linuxbox-0.6.0.run --os ubuntu --ver 22.04.5 --reinstall
-sh linuxbox-0.6.0.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
-sh linuxbox-0.6.0.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
-sh linuxbox-0.6.0.run --os openeuler --ver 26.09     # openEuler 26.09 创新版（最新）
-sh linuxbox-0.6.0.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
-sh linuxbox-0.6.0.run --os anolis --ver 23.5         # Anolis OS 23.5
-sh linuxbox-0.6.0.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
-sh linuxbox-0.6.0.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
-sh linuxbox-0.6.0.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
+sh linuxbox-0.7.0.run --os alpine --ver 3.22.8
+sh linuxbox-0.7.0.run --os ubuntu --ver 22.04.5 --reinstall
+sh linuxbox-0.7.0.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
+sh linuxbox-0.7.0.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
+sh linuxbox-0.7.0.run --os openeuler --ver 26.09     # openEuler 26.09 创新版（最新）
+sh linuxbox-0.7.0.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
+sh linuxbox-0.7.0.run --os anolis --ver 23.5         # Anolis OS 23.5
+sh linuxbox-0.7.0.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
+sh linuxbox-0.7.0.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
+sh linuxbox-0.7.0.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
 
 # 查看自动识别到的硬盘（JSON，含容量/可用空间/是否已挂载/是否当前使用）
 linuxbox disks
 
 # 安装到指定硬盘（硬盘 ID 来自 linuxbox disks，也可以是页面下拉选择）
 linuxbox install alpine 3.22.8 '' 1 'dev:/dev/sdb'
-sh linuxbox-0.6.0.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
+sh linuxbox-0.7.0.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
 
 # 查看状态与 IP
 linuxbox status
@@ -179,8 +208,22 @@ linuxbox stop
 linuxbox start
 linuxbox restart
 
+# 数据卷（宿主目录 bind mount 进子系统；* 表示全部子系统）
+linuxbox volume add --name share --src /mnt/mmcblk0p6/share --dst /mnt/share/share --mode rw --subs '*'
+linuxbox volume list
+linuxbox volume set vol_ab12cd --mode ro          # 运行中立即切换只读
+linuxbox volume rm vol_ab12cd                     # 仅卸载并移除配置，不删源文件
+
+# 容量总览与清理（JSON；清理前会显示可释放空间）
+linuxbox storage overview
+linuxbox storage clean backups-keep 3             # 每个子系统保留最新 3 份备份
+linuxbox storage clean backups-older 30           # 删除 30 天前的备份
+linuxbox storage clean caches alpine3228          # 清理指定子系统的包管理器缓存（省略 ID 为全部）
+linuxbox storage clean sandbox-cache              # 清理沙箱基础环境缓存
+linuxbox storage clean sandbox-logs               # 清理已结束沙箱的日志
+
 # 卸载并清理虚拟网络与数据目录
-sh linuxbox-0.6.0.run --uninstall
+sh linuxbox-0.7.0.run --uninstall
 # 或
 linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 ```
@@ -191,7 +234,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 ### 一个 `.run` 搞定 24 / 25 与 iStore 卡片
 
-`dist/linuxbox-0.6.0.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。`.run` 载荷内嵌标准软件包，安装时直接调用宿主包管理器安装（24.x 用 `opkg install` 安装 ipk，25.x 用 `apk add --allow-untrusted` 安装 apk）：
+`dist/linuxbox-0.7.0.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。`.run` 载荷内嵌标准软件包，安装时直接调用宿主包管理器安装（24.x 用 `opkg install` 安装 ipk，25.x 用 `apk add --allow-untrusted` 安装 apk）：
 
 - 软件包登记进系统包数据库（`opkg list-installed` / `apk info` 可见 `luci-app-linuxbox` 与 `app-meta-linuxbox`）；
 - iStore 应用清单与会图标随 `app-meta-linuxbox` 包安装，并自动把 `/tmp/run/istore-meta` 软链指向宿主 meta 目录、清 iStore 已安装缓存。
@@ -204,16 +247,16 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 | 文件 | 适用宿主 | 安装方式 |
 |---|---|---|
-| `luci-app-linuxbox_0.6.0-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.6.0-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
-| `luci-app-linuxbox_0.6.0-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.6.0-r1.apk` | 同上 | 元数据包 |
+| `luci-app-linuxbox_0.7.0-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.7.0-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
+| `luci-app-linuxbox_0.7.0-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.7.0-r1.apk` | 同上 | 元数据包 |
 
 `SHA256SUMS` 包含以上 4 个文件的校验值。
 
 **iStore 本地手动安装**：
 
-- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.6.0.run`（一个文件通吃 24/25，并带卡片）。上传后只安装程序与 LuCI 页面，**不会自动下载/安装任何 Linux 系统**（避免默认落到空间不足的硬盘）：打开 LinuxBox 页面选择系统、版本和安装硬盘后再点「开始安装」；已装系统的设备重复运行只升级程序与页面、保留原有 rootfs。如需命令行一键直装，用 `sh linuxbox-0.6.0.run --os alpine --ver 3.22.8 [--disk dev:/dev/sdb1]`。
+- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.7.0.run`（一个文件通吃 24/25，并带卡片）。上传后只安装程序与 LuCI 页面，**不会自动下载/安装任何 Linux 系统**（避免默认落到空间不足的硬盘）：打开 LinuxBox 页面选择系统、版本和安装硬盘后再点「开始安装」；已装系统的设备重复运行只升级程序与页面、保留原有 rootfs。如需命令行一键直装，用 `sh linuxbox-0.7.0.run --os alpine --ver 3.22.8 [--disk dev:/dev/sdb1]`。
 - **从商店方式（ipk/apk）**：按顺序上传主包 `luci-app-linuxbox_...ipk`（apk 宿主为 `...apk`）再上传元数据包 `app-meta-linuxbox_...ipk`（或 `.apk`）；与 `.run` 效果相同（`.run` 本身就是这两个包的打包封装），都支持 iStore 卡片上的「卸载」「升级」。
 
 > 说明：
@@ -463,11 +506,15 @@ src/
       install.sh                     # 依赖、目标硬盘挂载、下载校验、解压、装 sshd、密码、进度任务
       catalog.sh                     # 镜像目录（系统 / 版本 / 镜像地址 / SHA256 / 大小）
       disks.sh                       # 硬盘自动识别、文件系统识别、UUID 查找
+      sandbox.sh                     # 沙箱：netns/chroot/cgroup v2 一次性隔离运行脚本或二进制
+      storage.sh                     # 存储：数据卷（bind mount）与容量统计 / 清理
       udhcpc.script                  # netns 内 DHCP 回调：配 IP/路由/DNS
       config.default                 # UCI 默认配置（data_dir、接口名、MAC、os/ver 等）
     usr/share/luci/menu.d/luci-app-linuxbox.json     # 菜单注册
     usr/share/rpcd/acl.d/luci-app-linuxbox.json      # ACL 授权
     www/luci-static/resources/view/linuxbox/main.js  # LuCI 页面
+    www/linuxbox-storage-cgi                         # 存储 CGI（/cgi-bin/lbx-storage）
+    www/linuxbox-sandbox-cgi                         # 沙箱 CGI（/cgi-bin/lbx-sandbox）
     www/luci-static/resources/app-icons/linuxbox.svg # 图标
   istore/
     app-meta-linuxbox/               # iStore 元数据包内容：linuxbox.json、logo.png、Makefile（上架 openwrt-app-meta 用，保留 BuildPackage 注释行）
@@ -515,6 +562,8 @@ dist/                                # 构建产物
 - Arch Linux 本身没有 LTS 版本，只有滚动更新（rolling），因此 Arch 仅提供 `rolling` 一个版本；滚动更新后软件包较新，但也可能出现上游破坏性变更。Arm64 设备上的 Arch 实际为 Arch Linux ARM（`ID=archarm`），软件源与 x86_64 官方源不同。
 - openSUSE Leap 16.0 支持至 2034 年、16.1 为 2026-11 发布的最新稳定版（24 个月支持）；Tumbleweed 为滚动版。openSUSE / Arch 与 Fedora / Rocky 类似为容器基础镜像，默认不含 systemd 运行环境，软件需用 `zypper` / `pacman` 自行安装。
 - Arch 镜像体积较大（下载约 179 MB，安装后约 850 MB），建议预留 1GB 以上空间。
+- 数据卷基于宿主 `bind mount`：源目录需宿主已可访问（NFS / CIFS 等网络文件系统请先在宿主挂载）；只读通过 `mount -o remount,ro,bind` 实现；若子系统内仍有进程占用已停用/删除的挂载点，卸载会退化为懒卸载（`umount -l`），进程退出后释放。
+- 容量统计用 `du` 按目录块大小估算（rootfs 跳过其下挂载点），硬链接与块取整会带来少量偏差；包管理器缓存按常见目录（`var/cache/apt/archives`、`var/lib/apt/lists`、`apk`、`dnf`/`libdnf5`、`yum`、`pacman`、`zypper`/`zypp`、`xbps`）统计。
 
 ## License
 
