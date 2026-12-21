@@ -4740,17 +4740,24 @@ return view.extend({
 		/* 已有子系统：弹窗里选择「新建子系统并安装」还是「重装当前子系统」 */
 		var targetNew = null;
 		if (info.installed) {
-			body.push(E('div', { 'class': 'lbx-mhint', style: 'margin-top:6px' }, '当前子系统已安装系统，请选择安装方式：'));
+			body.push(E('div', { 'class': 'lbx-mhint', style: 'margin-top:14px;font-weight:600;color:var(--lbx-ink)' }, '当前子系统已安装系统，请选择安装方式：'));
 			targetNew = E('input', {
 				type: 'radio', name: 'lbx-install-target', value: 'new',
 				id: 'lbx-target-new', checked: 'checked'
 			});
 			body.push(E('label', { 'class': 'lbx-install-target', 'for': 'lbx-target-new' }, [
-				targetNew, E('span', {}, '新建子系统「' + self._autoSubName(sys, ver) + '」：以系统名+版本号命名，独立配置与 IP，当前子系统保持不变')
+				targetNew,
+				E('span', { 'class': 'lbx-install-target-txt' }, [
+					E('b', {}, '新建子系统「' + self._autoSubName(sys, ver) + '」'),
+					E('span', {}, '以系统名 + 版本号命名，独立配置与 IP，当前子系统保持不变')
+				])
 			]));
 			body.push(E('label', { 'class': 'lbx-install-target', 'for': 'lbx-target-reinstall' }, [
 				E('input', { type: 'radio', name: 'lbx-install-target', value: 'reinstall', id: 'lbx-target-reinstall' }),
-				E('span', {}, '重装当前子系统：清空当前 rootfs 重新安装，系统内软件与数据会丢失')
+				E('span', { 'class': 'lbx-install-target-txt' }, [
+					E('b', {}, '重装当前子系统'),
+					E('span', {}, '清空当前 rootfs 重新安装，系统内软件与数据会丢失')
+				])
 			]));
 			body.push(E('div', { 'class': 'lbx-mwarn' },
 				diskChanged
@@ -7322,10 +7329,21 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tab-rt #re-root .re-error { 
 	html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tab { padding: 7px 11px; font-size: 12.5px; }
 	html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-hero { padding: 18px 16px 16px; border-radius: 18px; }
 	html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-card, html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tile, html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-os { border-radius: 16px; }
+}
 
 /* ---- 安装弹窗：新建子系统 / 重装当前子系统 ---- */
-#lbx-root .lbx-install-target { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; margin-top: 6px; border: 1px solid var(--lbx-border); border-radius: 9px; background: var(--lbx-subtle); font-size: 12.5px; line-height: 1.45; cursor: pointer; }
-#lbx-root .lbx-install-target input { margin-top: 2px; accent-color: #0D9488; flex: 0 0 auto; }
+#lbx-root .lbx-install-target { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-top: 8px; border: 1px solid var(--lbx-border); border-radius: 12px; background: var(--lbx-subtle); font-size: 12.5px; line-height: 1.5; cursor: pointer; transition: border-color .16s ease, background .16s ease, box-shadow .16s ease; }
+#lbx-root .lbx-install-target:hover { border-color: rgba(24, 163, 186, .45); }
+#lbx-root .lbx-install-target input { margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--lbx-accent); flex: 0 0 auto; cursor: pointer; }
+#lbx-root .lbx-install-target-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#lbx-root .lbx-install-target-txt b { font-size: 13px; font-weight: 700; color: var(--lbx-ink); line-height: 1.45; word-break: break-word; }
+#lbx-root .lbx-install-target-txt span { font-size: 12px; line-height: 1.55; color: var(--lbx-muted); }
+#lbx-root .lbx-install-target:has(input:checked) { border-color: var(--lbx-accent); background: rgba(13, 148, 136, .08); box-shadow: 0 0 0 1px var(--lbx-accent) inset; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-install-target { background: rgba(148, 163, 184, .08); border-color: rgba(148, 163, 184, .18); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-install-target:hover { border-color: rgba(45, 212, 191, .5); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-install-target:has(input:checked) { border-color: var(--lbx-accent); background: rgba(45, 212, 191, .12); box-shadow: 0 0 0 1px var(--lbx-accent) inset; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-install-target-txt b { color: #f1f5f9; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-install-target-txt span { color: #94a3b8; }
 /* ---- 子系统无刷新切换：即时反馈 + 交叉淡入 ---- */
 #lbx-root.lbx-sub-switching .lbx-tabs-panel { opacity: .42; transform: translateY(-4px); filter: blur(1px); transition: opacity .18s ease, transform .18s ease, filter .18s ease; }
 #lbx-root .lbx-subchip-pending { animation: lbxChipPulse 1s ease-in-out infinite; }
