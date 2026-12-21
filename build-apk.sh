@@ -89,7 +89,7 @@ chmod 644 /www/luci-static/resources/view/linuxbox/xterm.js /www/luci-static/res
 rm -f /usr/share/luci/menu.d/luci-app-runtime-installer.json 2>/dev/null || true
 rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache /tmp/luci-theme-cache 2>/dev/null || true
 if [ -x /etc/init.d/rpcd ]; then
-	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+	/etc/init.d/rpcd restart >/dev/null 2>&1 || true
 fi
 EOF
 cat > "$WORK/scripts/post-install" <<'EOF'
