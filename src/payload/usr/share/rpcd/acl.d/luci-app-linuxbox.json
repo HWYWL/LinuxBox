@@ -1,6 +1,6 @@
 {
 	"luci-app-linuxbox": {
-		"description": "LinuxBox 子系统管理（安装/切换系统、状态与资源、root 密码）与运行环境安装器（运行时安装/版本/镜像）",
+		"description": "LinuxBox 子系统管理（安装/切换系统、状态与资源、root 密码）、运行环境安装器（运行时安装/版本/镜像）与一次性隔离沙箱（脚本/二进制运行、网络访问与文件变更）",
 		"read": {
 			"file": {
 				"/usr/sbin/linuxbox": [

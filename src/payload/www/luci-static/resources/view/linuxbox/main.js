@@ -3,7 +3,7 @@
 'require fs';
 
 /* 页面脚本版本：与后台 linuxbox version 比对；不一致时提示刷新，避免长开标签页继续跑旧脚本 */
-var LBX_UI_VERSION = '0.5.12';
+var LBX_UI_VERSION = '0.6.0';
 var LBX_VIEW_FILE = 'main_v' + LBX_UI_VERSION.replace(/\./g, '') + '.js';
 
 function createRuntimeInstallerView() {
@@ -1138,6 +1138,18 @@ function brandLogoSVG(size) {
 		'<path d="M33 42 L47 42" fill="none" stroke="#ffffff" stroke-width="4.2" stroke-linecap="round"/></svg>';
 }
 
+function sbxHeroSVG() {
+	return '<svg viewBox="0 0 48 48" width="44" height="44" role="img" aria-label="沙箱">' +
+		'<defs><linearGradient id="lbx-sbx-g" x1="0" y1="0" x2="1" y2="1">' +
+		'<stop offset="0" stop-color="#0D9488"/><stop offset="0.55" stop-color="#14B8A6"/><stop offset="1" stop-color="#22C55E"/>' +
+		'</linearGradient></defs>' +
+		'<rect x="2" y="2" width="44" height="44" rx="13" fill="url(#lbx-sbx-g)"/>' +
+		'<rect x="10" y="12" width="28" height="24" rx="6" fill="none" stroke="#ffffff" stroke-width="2.4" opacity="0.95"/>' +
+		'<path d="M17 21l5 4-5 4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+		'<path d="M25.5 29h6.5" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>' +
+		'</svg>';
+}
+
 function iconSVG(name) {
 	var p = {
 		disk: '<ellipse cx="12" cy="6.5" rx="7.5" ry="3.2"/><path d="M4.5 6.5v5c0 1.8 3.4 3.2 7.5 3.2s7.5-1.4 7.5-3.2v-5"/><path d="M4.5 11.5v5c0 1.8 3.4 3.2 7.5 3.2s7.5-1.4 7.5-3.2v-5"/>',
@@ -1361,19 +1373,19 @@ return view.extend({
 		var q = (typeof location !== 'undefined' && location.search) ? location.search : '';
 		var m = /[#&?](?:tab|view)=([a-z-]+)/i.exec(h + '&' + q);
 		var t = m ? m[1].toLowerCase() : 'linuxbox';
-		if (t !== 'runtime') t = 'linuxbox';
+		if (t !== 'runtime' && t !== 'sandbox') t = 'linuxbox';
 		this.tab = t;
 		return t;
 	},
 
 	tabSet: function(t, opts) {
-		t = (t === 'runtime') ? 'runtime' : 'linuxbox';
+		t = (t === 'runtime' || t === 'sandbox') ? t : 'linuxbox';
 		if (this.tab === t) return;
 		this.tab = t;
 		try {
 			if (typeof history !== 'undefined' && history.replaceState) {
 				var base = location.href.replace(/#.*$/, '').replace(/[?&]tab=[a-z-]+/i, '');
-				history.replaceState(null, '', base + (t === 'linuxbox' ? '' : '#tab=runtime'));
+				history.replaceState(null, '', base + (t === 'linuxbox' ? '' : '#tab=' + t));
 			}
 		} catch (e) { /* ignore */ }
 		this._tabApply(t, opts || {});
@@ -1383,14 +1395,19 @@ return view.extend({
 		var st = this.state;
 		var lbxPanel = (this.el && this.el.tabLbx) || document.getElementById('lbx-tab-linuxbox');
 		var rtPanel = (this.el && this.el.tabRt) || document.getElementById('lbx-tab-runtime');
-		if (!lbxPanel || !rtPanel) return;
+		var sbPanel = (this.el && this.el.tabSb) || document.getElementById('lbx-tab-sandbox');
+		if (!lbxPanel || !rtPanel || !sbPanel) return;
 		var isRt = (t === 'runtime');
+		var isSb = (t === 'sandbox');
+		var isLbx = !isRt && !isSb;
 		// 面板切换：active 属性 + 交叉淡入
-		lbxPanel.hidden = isRt;
+		lbxPanel.hidden = !isLbx;
 		rtPanel.hidden = !isRt;
-		if (this.el && this.el.subBar) this.el.subBar.hidden = isRt;
-		lbxPanel.classList.toggle('lbx-tab-on', !isRt);
+		sbPanel.hidden = !isSb;
+		if (this.el && this.el.subBar) this.el.subBar.hidden = !isLbx;
+		lbxPanel.classList.toggle('lbx-tab-on', isLbx);
 		rtPanel.classList.toggle('lbx-tab-on', isRt);
+		sbPanel.classList.toggle('lbx-tab-on', isSb);
 		var tabBtns = (this.el && this.el.root ? this.el.root : document).querySelectorAll('.lbx-tab');
 		for (var i = 0; i < tabBtns.length; i++) {
 			var b = tabBtns[i];
@@ -1398,18 +1415,21 @@ return view.extend({
 			b.classList.toggle('lbx-tab-active', on);
 			b.setAttribute('aria-selected', on ? 'true' : 'false');
 		}
-		// 子系统 views：在 runtime tab 暂停 LinuxBox 轮询与终端会话，回来时恢复
+		// 子系统视图：切到「运行环境安装器 / 沙箱」时暂停 LinuxBox 轮询与终端会话，回到子系统时恢复
 		if (st) {
-			if (isRt) {
+			if (!isLbx) {
 				if (this.timer) { clearTimeout(this.timer); this.timer = null; }
 				if (this._term) { try { this._termClose(this._term); } catch (e) {} }
-			} else if (typeof opts.prev === 'undefined' || opts.prev === 'runtime') {
+			} else if (typeof opts.prev === 'undefined' || opts.prev !== 'linuxbox') {
 				this.startPoll(true);
 			}
 		}
 		// 运行环境安装器：首次显示时渲染，之后刷新
 		if (isRt) this._rtEnsure(opts && opts.rtData, this.el && this.el.tabRt);
 		else if (this._rt) { try { this._rt.stopPoll && this._rt.stopPoll(); } catch (e) {} }
+		// 沙箱：首次显示时构建，之后轮询列表
+		if (isSb) this._sbxEnsure();
+		else this._sbxStopPoll();
 	},
 
 	_rtEnsure: function(data, hostOverride) {
@@ -1454,6 +1474,824 @@ return view.extend({
 					}).catch(function() {});
 				}
 			} catch (e) {}
+		}
+	},
+
+	/* ---------- 沙箱：一次性隔离运行脚本 / 二进制（lbx-sandbox CGI） ---------- */
+	_sbxAjax: function(qs, opt) {
+		opt = opt || {};
+		var init = { method: opt.method || 'GET', credentials: 'same-origin', cache: 'no-store' };
+		if (init.method === 'POST') init.headers = { 'Content-Type': 'application/octet-stream' };
+		if (typeof opt.body !== 'undefined' && opt.body !== null) init.body = opt.body;
+		return fetch('/cgi-bin/lbx-sandbox?' + qs, init).then(function(res) {
+			if (res && res.status === 404) return { ok: false, error: '沙箱接口不可用：未找到 /cgi-bin/lbx-sandbox（请重新安装 LinuxBox 以部署 lbx-sandbox CGI）' };
+			return res.text();
+		}).then(function(txt) {
+			if (txt && typeof txt === 'object') return txt;
+			try {
+				var j = JSON.parse(txt);
+				return (j && typeof j === 'object') ? j : { ok: false, error: '接口返回格式异常' };
+			} catch (e) {
+				return { ok: false, error: '沙箱接口暂不可用（请确认已重新安装 LinuxBox 以部署 lbx-sandbox CGI）' };
+			}
+		}).catch(function(e) {
+			return { ok: false, error: '请求失败：' + (e && e.message ? e.message : e) };
+		});
+	},
+
+	_sbxStopPoll: function() {
+		if (this._sbxTimer) { clearTimeout(this._sbxTimer); this._sbxTimer = null; }
+	},
+
+	_sbxHasRunning: function() {
+		var items = (this._sbxData && this._sbxData.items) || [];
+		for (var i = 0; i < items.length; i++) if (items[i] && items[i].state !== 'done') return true;
+		return false;
+	},
+
+	_sbxKick: function() {
+		if (this.tab !== 'sandbox') return;
+		if (this._sbxReq) { this._sbxKickSoon = true; return; }
+		this._sbxPoll();
+	},
+
+	_sbxStartPoll: function(delay) {
+		var self = this;
+		this._sbxStopPoll();
+		if (this.tab !== 'sandbox' || document.hidden) return;
+		var wait = (typeof delay === 'number') ? delay : (this._sbxHasRunning() ? 1000 : 3500);
+		this._sbxTimer = window.setTimeout(function() {
+			self._sbxTimer = null;
+			self._sbxPoll();
+		}, wait);
+	},
+
+	_sbxPoll: function() {
+		var self = this;
+		if (this.tab !== 'sandbox' || this._sbxReq) return;
+		this._sbxReq = true;
+		this._sbxAjax('action=list').then(function(j) {
+			self._sbxReq = false;
+			self._sbxData = j || { ok: false, items: [] };
+			if (self.tab !== 'sandbox') return;
+			self._sbxRenderList();
+			var cur = self._sbxSel;
+			if (cur && self._sbxFind(cur)) self._sbxFetchLog(cur);
+			self._sbxStartPoll(self._sbxKickSoon ? 60 : undefined);
+			self._sbxKickSoon = false;
+		});
+	},
+
+	_sbxFetchLog: function(id) {
+		var self = this;
+		this._sbxLogReq = this._sbxLogReq || {};
+		if (!id || this._sbxLogReq[id]) return;
+		this._sbxLogReq[id] = true;
+		this._sbxAjax('action=log&id=' + encodeURIComponent(id)).then(function(j) {
+			self._sbxLogReq[id] = false;
+			if (!j || !j.ok) return;
+			var cur = self._sbxLogs[id] || (self._sbxLogs[id] = { log: '', size: 0, truncated: false });
+			cur.log = String(j.log || '');
+			cur.size = j.size || 0;
+			cur.truncated = !!j.truncated;
+			if (self._sbxSel === id) self._sbxApplyLog(id);
+		});
+	},
+
+	_sbxApplyLog: function(id) {
+		var el = this._sbxEl;
+		if (!el || !el.log) return;
+		var cur = this._sbxLogs[id];
+		if (!cur) return;
+		var pre = el.log;
+		var nearBottom = (pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30);
+		if (pre.__lbxLog !== cur.log) {
+			pre.__lbxLog = cur.log;
+			pre.textContent = cur.log;
+			if (cur.log) pre.scrollTop = pre.scrollHeight;
+			else if (pre.__lbxLogInit) pre.scrollTop = 0;
+		} else if (cur.log && nearBottom) {
+			pre.scrollTop = pre.scrollHeight;
+		}
+		pre.__lbxLogInit = true;
+		if (el.logEmpty) el.logEmpty.hidden = !!cur.log;
+	},
+
+	_sbxElapsed: function(it) {
+		if (!it) return 0;
+		if (it.duration_ms > 0) return it.duration_ms / 1000;
+		if (!it.started_at) return 0;
+		return Math.max(0, (Date.now() / 1000) - it.started_at);
+	},
+
+	_sbxDur: function(sec) {
+		sec = Number(sec) || 0;
+		if (sec <= 0) return '—';
+		if (sec < 1) return Math.round(sec * 1000) + ' 毫秒';
+		if (sec < 60) return (Math.round(sec * 10) / 10).toFixed(1).replace(/\.0$/, '') + ' 秒';
+		return fmtDur(Math.round(sec));
+	},
+
+	_sbxClock: function(ts) {
+		ts = Number(ts) || 0;
+		if (!ts) return '';
+		var d = new Date(ts * 1000), now = new Date();
+		var p = function(n) { return (n < 10 ? '0' : '') + n; };
+		var sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+		return (sameDay ? '' : p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ') + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+	},
+
+	_sbxFind: function(id) {
+		var items = (this._sbxData && this._sbxData.items) || [];
+		for (var i = 0; i < items.length; i++) if (items[i] && items[i].id === id) return items[i];
+		return null;
+	},
+
+	_sbxStatus: function(it) {
+		if (!it) return { label: '未知', cls: 'mute' };
+		if (it.state !== 'done') {
+			if (it.state === 'running') return { label: '运行中', cls: 'run' };
+			if (it.state === 'queued' || !it.phase || it.phase === '等待启动') return { label: '排队中', cls: 'info' };
+			return { label: '准备中', cls: 'info' };
+		}
+		if (it.kept_as || it.converted) return { label: '已保留为子系统', cls: 'ok' };
+		switch (it.status) {
+			case 'ok': return { label: '完成', cls: 'ok' };
+			case 'timeout': return { label: '超时终止', cls: 'warn' };
+			case 'oom': return { label: '内存超限', cls: 'err' };
+			case 'stopped': return { label: '已停止', cls: 'mute' };
+			case 'failed': return { label: '启动失败', cls: 'err' };
+			default: return { label: '执行失败', cls: 'err' };
+		}
+	},
+
+	_sbxEnsure: function() {
+		var host = (this.el && this.el.tabSb) || document.getElementById('lbx-tab-sandbox');
+		if (!host) return;
+		if (!this._sbxMounted || !host.firstChild) {
+			this._sbxBuild(host);
+			this._sbxMounted = true;
+		}
+		this._sbxStartPoll(0);
+	},
+
+	_sbxBuild: function(host) {
+		var self = this;
+		this._sbxSrc = 'paste';
+		this._sbxMode = 'net';
+		this._sbxFile = null;
+		this._sbxSel = null;
+		this._sbxLogs = {};
+		this._sbxLogReq = {};
+		this._sbxData = this._sbxData || { ok: false, items: [] };
+
+		var el = {};
+		this._sbxEl = el;
+
+		var srcBtn = function(src, label) {
+			return E('button', { 'class': 'lbx-sbx-src-tab' + (src === 'paste' ? ' lbx-sbx-src-on' : ''), type: 'button', role: 'tab', 'aria-selected': src === 'paste' ? 'true' : 'false', 'data-sbx-src': src }, label);
+		};
+		var netCard = function(mode, title, desc) {
+			var on = (mode === 'net');
+			return E('button', { 'class': 'lbx-sbx-net' + (on ? ' lbx-sbx-net-on' : ''), type: 'button', role: 'radio', 'aria-checked': on ? 'true' : 'false', 'data-sbx-net': mode }, [
+				E('span', { 'class': 'lbx-sbx-net-head' }, [
+					E('span', { 'class': 'lbx-sbx-radio', 'aria-hidden': 'true' }),
+					E('b', {}, title)
+				]),
+				E('span', { 'class': 'lbx-sbx-net-desc' }, desc)
+			]);
+		};
+
+		/* 1) 介绍条 */
+		var hero = E('div', { 'class': 'lbx-sbx-hero' }, [
+			E('span', { 'class': 'lbx-sbx-hero-ico', 'aria-hidden': 'true' }),
+			E('div', { 'class': 'lbx-sbx-hero-txt' }, [
+				E('div', { 'class': 'lbx-sbx-hero-title' }, [ '沙箱 ', E('small', {}, 'ONE-SHOT SANDBOX') ]),
+				E('div', { 'class': 'lbx-sbx-hero-sub' }, '一次性隔离运行脚本或二进制：独立 netns + chroot + cgroup v2，可限制内存、CPU 与时长；实时查看输出、网络访问与文件变更。退出即销毁，也可一键保留为子系统。')
+			]),
+			E('div', { 'class': 'lbx-sbx-hero-chips' }, [
+				E('span', {}, 'Alpine 3.22.8'),
+				E('span', {}, '独立 netns'),
+				E('span', {}, 'chroot'),
+				E('span', {}, 'cgroup v2')
+			])
+		]);
+
+		/* 2) 运行表单 */
+		el.code = E('textarea', { 'class': 'lbx-sbx-code', id: 'lbx-sbx-code', rows: '7', spellcheck: 'false', autocomplete: 'off', placeholder: '#!/bin/sh\necho "hello from sandbox"\nuname -a\nip addr' });
+		el.fileInput = E('input', { type: 'file', id: 'lbx-sbx-file', 'class': 'lbx-sbx-fileinput' });
+		el.fileInfo = E('div', { 'class': 'lbx-sbx-fileinfo', id: 'lbx-sbx-fileinfo', hidden: '' }, [
+			E('span', {}, [ '已选择：', E('b', { id: 'lbx-sbx-filename' }, '') ]),
+			E('button', { type: 'button', id: 'lbx-sbx-fileclear' }, '清除')
+		]);
+		el.fileName = el.fileInfo.querySelector('#lbx-sbx-filename');
+		el.fileClear = el.fileInfo.querySelector('#lbx-sbx-fileclear');
+		el.url = E('input', { 'class': 'lbx-input lbx-sbx-url', id: 'lbx-sbx-url', type: 'text', placeholder: 'https://example.com/script.sh', spellcheck: 'false', autocomplete: 'off' });
+
+		el.mem = E('input', { 'class': 'lbx-input', id: 'lbx-sbx-mem', type: 'number', value: '256', min: '32', max: '4096', inputmode: 'numeric', step: '1' });
+		el.cpu = E('input', { 'class': 'lbx-input', id: 'lbx-sbx-cpu', type: 'number', value: '50', min: '1', max: '800', inputmode: 'numeric', step: '1' });
+		el.timeout = E('input', { 'class': 'lbx-input', id: 'lbx-sbx-timeout', type: 'number', value: '30', min: '1', max: '3600', inputmode: 'numeric', step: '1' });
+		el.name = E('input', { 'class': 'lbx-input', id: 'lbx-sbx-name', type: 'text', placeholder: '可选，如 hello-test', maxlength: '16', spellcheck: 'false', autocomplete: 'off' });
+		el.keep = E('input', { type: 'checkbox', id: 'lbx-sbx-keep' });
+		el.netNote = E('div', { 'class': 'lbx-sbx-note', id: 'lbx-sbx-netnote' }, '仅出网：可经网关 DNS 解析并访问公网，nft 规则阻断访问局域网、路由器管理页与私网网段。');
+		el.dockTitle = E('b', { id: 'lbx-sbx-dock-title' }, '粘贴脚本或命令');
+		el.dockSub = E('small', { id: 'lbx-sbx-dock-sub' }, '');
+		el.runBtn = E('button', { 'class': 'lbx-btn lbx-btn-primary lbx-btn-lg', type: 'button', id: 'lbx-sbx-run' }, '运行沙箱');
+
+		var formCard = E('div', { 'class': 'lbx-card lbx-sbx-form' }, [
+			E('div', { 'class': 'lbx-sec-head' }, [
+				E('div', {}, [
+					E('div', { 'class': 'lbx-sbx-card-title' }, '新建运行'),
+					E('div', { 'class': 'lbx-sbx-card-sub' }, '粘贴脚本、上传文件或填写脚本链接；未勾选「退出后保留环境」时，运行结束立即销毁 rootfs、网络与 cgroup，不残留任何文件。')
+				]),
+				E('button', { 'class': 'lbx-sbx-linkbtn', type: 'button', id: 'lbx-sbx-sample' }, '填入示例脚本')
+			]),
+			E('div', { 'class': 'lbx-sbx-src-tabs', role: 'tablist', 'aria-label': '脚本来源' }, [
+				srcBtn('paste', '粘贴脚本'),
+				srcBtn('file', '上传文件'),
+				srcBtn('url', 'URL 链接')
+			]),
+			E('div', { 'class': 'lbx-sbx-pane', 'data-pane': 'paste' }, [ el.code ]),
+			E('div', { 'class': 'lbx-sbx-pane', 'data-pane': 'file', hidden: '' }, [
+				E('label', { 'class': 'lbx-sbx-drop', for: 'lbx-sbx-file' }, [
+					el.fileInput,
+					E('span', { 'class': 'lbx-sbx-drop-ico', 'aria-hidden': 'true' }, '⇪'),
+					E('span', { 'class': 'lbx-sbx-drop-txt' }, [
+						E('b', {}, '点击选择脚本或二进制文件'),
+						E('small', {}, 'shell / Python 等脚本（#!/bin/sh、#!/usr/bin/env python3…）或静态编译 ELF 二进制，最大 12 MB')
+					])
+				]),
+				el.fileInfo
+			]),
+			E('div', { 'class': 'lbx-sbx-pane', 'data-pane': 'url', hidden: '' }, [
+				el.url,
+				E('div', { 'class': 'lbx-sbx-hint' }, '由 OpenWrt 宿主下载脚本（最长 30 秒），随后复制进沙箱离线执行；基础系统 Alpine minirootfs 首次运行自动下载并校验。')
+			]),
+			E('div', { 'class': 'lbx-sbx-label' }, '网络模式'),
+			E('div', { 'class': 'lbx-sbx-nets', role: 'radiogroup', 'aria-label': '网络模式' }, [
+				netCard('none', '完全断网', '仅有 lo 回环，无网卡、无默认路由，任何网络访问都会失败'),
+				netCard('net', '仅出网', '可访问互联网（DNS / HTTP）；nft 规则阻断局域网、路由器管理页与私网网段'),
+				netCard('lan', '可访问局域网', '接入 br-lan 通过 DHCP 获取地址，可访问路由器与局域网内设备')
+			]),
+			el.netNote,
+			E('div', { 'class': 'lbx-sbx-grid' }, [
+				E('div', { 'class': 'lbx-sbx-field' }, [ E('label', { for: 'lbx-sbx-mem' }, '内存上限（MB）'), el.mem, E('small', {}, '32 – 4096，超出即 OOM 终止') ]),
+				E('div', { 'class': 'lbx-sbx-field' }, [ E('label', { for: 'lbx-sbx-cpu' }, 'CPU 上限（%）'), el.cpu, E('small', {}, '相对单核百分比，100 = 1 核') ]),
+				E('div', { 'class': 'lbx-sbx-field' }, [ E('label', { for: 'lbx-sbx-timeout' }, '超时（秒）'), el.timeout, E('small', {}, '1 – 3600，到时强制终止') ]),
+				E('div', { 'class': 'lbx-sbx-field' }, [ E('label', { for: 'lbx-sbx-name' }, '名称（可选）'), el.name, E('small', {}, '最多 16 个字符，便于在记录中识别') ])
+			]),
+			E('label', { 'class': 'lbx-sbx-keep', for: 'lbx-sbx-keep' }, [
+				el.keep,
+				E('span', { 'class': 'lbx-sbx-keep-txt' }, [
+					E('b', {}, '退出后保留环境（可保留为子系统）'),
+					E('small', {}, '运行结束后暂存 rootfs 以便一键「保留为子系统」（默认关闭开机自启，可在子系统页启动、进入终端或 SSH）；不勾选则退出即销毁，不留痕迹。')
+				])
+			]),
+			E('div', { 'class': 'lbx-sbx-dock' }, [
+				E('div', { 'class': 'lbx-sbx-dock-info' }, [ el.dockTitle, el.dockSub ]),
+				el.runBtn
+			])
+		]);
+
+		/* 3) 运行记录 */
+		el.count = E('span', { 'class': 'lbx-sbx-count', id: 'lbx-sbx-count' }, '0');
+		el.base = E('div', { 'class': 'lbx-sbx-card-sub', id: 'lbx-sbx-base' }, '');
+		el.items = E('div', { 'class': 'lbx-sbx-items', id: 'lbx-sbx-items' }, []);
+		var listCard = E('div', { 'class': 'lbx-card lbx-sbx-listcard' }, [
+			E('div', { 'class': 'lbx-sec-head' }, [
+				E('div', {}, [
+					E('div', { 'class': 'lbx-sbx-card-title' }, [ '运行记录 ', el.count ]),
+					el.base
+				]),
+				E('div', { 'class': 'lbx-sbx-listacts' }, [
+					E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-ghost', type: 'button', id: 'lbx-sbx-refresh' }, '刷新')
+				])
+			]),
+			el.items
+		]);
+
+		/* 4) 详情 */
+		el.dTitle = E('b', { 'class': 'lbx-sbx-detail-title', id: 'lbx-sbx-d-title' }, '');
+		el.dBadge = E('span', { 'class': 'lbx-sbx-badge lbx-sbx-badge-mute', id: 'lbx-sbx-d-badge' }, '');
+		el.dErr = E('div', { 'class': 'lbx-sbx-err', id: 'lbx-sbx-d-err', hidden: '' }, '');
+		el.dStats = E('div', { 'class': 'lbx-sbx-stats', id: 'lbx-sbx-d-stats' }, []);
+		el.log = E('pre', { 'class': 'lbx-sbx-log', id: 'lbx-sbx-d-log', tabindex: '0' }, '');
+		el.logEmpty = E('div', { 'class': 'lbx-sbx-empty lbx-sbx-empty-sm', id: 'lbx-sbx-d-logempty', hidden: '' }, '');
+		el.logSub = E('span', { 'class': 'lbx-sbx-blk-sub', id: 'lbx-sbx-logsub' }, '');
+		el.conns = E('div', { 'class': 'lbx-sbx-conns', id: 'lbx-sbx-d-conns' }, []);
+		el.connSub = E('span', { 'class': 'lbx-sbx-blk-sub', id: 'lbx-sbx-d-connsub' }, '');
+		el.files = E('div', { 'class': 'lbx-sbx-files', id: 'lbx-sbx-d-files' }, []);
+		el.fileSub = E('span', { 'class': 'lbx-sbx-blk-sub', id: 'lbx-sbx-d-filesub' }, '');
+		el.detail = E('div', { 'class': 'lbx-card lbx-sbx-detail', id: 'lbx-sbx-detail', hidden: '' }, [
+			E('div', { 'class': 'lbx-sec-head' }, [
+				E('div', { 'class': 'lbx-sbx-detail-head' }, [ el.dTitle, el.dBadge ]),
+				E('div', { 'class': 'lbx-sbx-detail-acts' }, [
+					E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-ghost', type: 'button', id: 'lbx-sbx-d-close' }, '收起')
+				])
+			]),
+			el.dErr,
+			el.dStats,
+			E('div', { 'class': 'lbx-sbx-blk' }, [
+				E('div', { 'class': 'lbx-sbx-blk-head' }, [ E('b', {}, '实时输出'), el.logSub ]),
+				el.log,
+				el.logEmpty
+			]),
+			E('div', { 'class': 'lbx-sbx-two' }, [
+				E('div', { 'class': 'lbx-sbx-blk' }, [
+					E('div', { 'class': 'lbx-sbx-blk-head' }, [ E('b', {}, '网络访问记录'), el.connSub ]),
+					el.conns
+				]),
+				E('div', { 'class': 'lbx-sbx-blk' }, [
+					E('div', { 'class': 'lbx-sbx-blk-head' }, [ E('b', {}, '文件变更'), el.fileSub ]),
+					el.files
+				])
+			])
+		]);
+
+		host.appendChild(hero);
+		host.appendChild(formCard);
+		host.appendChild(listCard);
+		host.appendChild(el.detail);
+
+		try { var ico = hero.querySelector('.lbx-sbx-hero-ico'); if (ico) ico.innerHTML = sbxHeroSVG(); } catch (e) { /* ignore */ }
+
+		/* 事件绑定 */
+		var srcTabs = formCard.querySelectorAll('.lbx-sbx-src-tab');
+		for (var si = 0; si < srcTabs.length; si++) {
+			(srcTabs[si]).addEventListener('click', function() { self._sbxSetSrc(this.getAttribute('data-sbx-src')); });
+		}
+		var netCards = formCard.querySelectorAll('.lbx-sbx-net');
+		for (var ni = 0; ni < netCards.length; ni++) {
+			(netCards[ni]).addEventListener('click', function() { self._sbxSetNet(this.getAttribute('data-sbx-net')); });
+		}
+		formCard.querySelector('#lbx-sbx-sample').addEventListener('click', function() { self._sbxFillSample(); });
+		el.code.addEventListener('input', function() { self._sbxUpdateDock(); });
+		el.code.addEventListener('keydown', function(ev) {
+			if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') { ev.preventDefault(); self._sbxRun(); }
+		});
+		el.fileInput.addEventListener('change', function() {
+			self._sbxFile = (el.fileInput.files && el.fileInput.files[0]) || null;
+			self._sbxRenderFileInfo();
+		});
+		el.fileClear.addEventListener('click', function(ev) { ev.preventDefault(); self._sbxClearFile(); });
+		el.url.addEventListener('input', function() { self._sbxUpdateDock(); });
+		el.url.addEventListener('keydown', function(ev) {
+			if (ev.key === 'Enter') { ev.preventDefault(); self._sbxRun(); }
+		});
+		[el.mem, el.cpu, el.timeout, el.name].forEach(function(n) { n.addEventListener('input', function() { self._sbxUpdateDock(); }); });
+		el.keep.addEventListener('change', function() { self._sbxUpdateDock(); });
+		el.runBtn.addEventListener('click', function() { self._sbxRun(); });
+		listCard.querySelector('#lbx-sbx-refresh').addEventListener('click', function() {
+			self._sbxKickSoon = true;
+			self._sbxKick();
+		});
+		el.items.addEventListener('click', function(ev) {
+			var t = ev.target;
+			if (!t || !t.closest) return;
+			var btn = t.closest('[data-sbx-act]');
+			var row = t.closest('[data-sbx-id]');
+			var id = (btn && btn.getAttribute('data-sbx-id')) || (row && row.getAttribute('data-sbx-id'));
+			if (btn && id) { ev.preventDefault(); ev.stopPropagation(); self._sbxAct(btn.getAttribute('data-sbx-act'), id); return; }
+			if (row && id) self._sbxSelect(id);
+		});
+		el.items.addEventListener('keydown', function(ev) {
+			if (ev.key !== 'Enter' && ev.key !== ' ') return;
+			var row = ev.target && ev.target.closest ? ev.target.closest('[data-sbx-id]') : null;
+			if (!row || (ev.target && ev.target.closest('[data-sbx-act]'))) return;
+			ev.preventDefault();
+			self._sbxSelect(row.getAttribute('data-sbx-id'));
+		});
+		el.detail.querySelector('#lbx-sbx-d-close').addEventListener('click', function() { self._sbxSelect(null); });
+
+		this._sbxRenderList();
+		this._sbxRenderFileInfo();
+		this._sbxUpdateDock();
+	},
+
+	_sbxSetSrc: function(src) {
+		if (src !== 'paste' && src !== 'file' && src !== 'url') src = 'paste';
+		this._sbxSrc = src;
+		var el = this._sbxEl;
+		if (!el || !el.code) return;
+		var host = el.code.closest ? el.code.closest('.lbx-sbx-form') : null;
+		if (!host) return;
+		var tabs = host.querySelectorAll('.lbx-sbx-src-tab');
+		for (var i = 0; i < tabs.length; i++) {
+			var on = tabs[i].getAttribute('data-sbx-src') === src;
+			tabs[i].classList.toggle('lbx-sbx-src-on', on);
+			tabs[i].setAttribute('aria-selected', on ? 'true' : 'false');
+		}
+		var panes = host.querySelectorAll('.lbx-sbx-pane');
+		for (var p = 0; p < panes.length; p++) {
+			panes[p].hidden = panes[p].getAttribute('data-pane') !== src;
+		}
+		this._sbxUpdateDock();
+	},
+
+	_sbxSetNet: function(mode) {
+		if (mode !== 'none' && mode !== 'net' && mode !== 'lan') mode = 'net';
+		this._sbxMode = mode;
+		var el = this._sbxEl;
+		if (!el || !el.netNote) return;
+		var host = el.netNote.closest ? el.netNote.closest('.lbx-sbx-form') : null;
+		if (!host) return;
+		var cards = host.querySelectorAll('.lbx-sbx-net');
+		for (var i = 0; i < cards.length; i++) {
+			var on = cards[i].getAttribute('data-sbx-net') === mode;
+			cards[i].classList.toggle('lbx-sbx-net-on', on);
+			cards[i].setAttribute('aria-checked', on ? 'true' : 'false');
+		}
+		setText(el.netNote, mode === 'none'
+			? '完全断网：沙箱内只有 lo 回环网卡，无默认路由，任何网络访问都会失败。'
+			: (mode === 'lan'
+				? '可访问局域网：新建 veth 接入 br-lan 并走 DHCP 获取地址，可访问路由器与局域网内设备。'
+				: '仅出网：可经网关 DNS 解析并访问公网，nft 规则阻断访问局域网、路由器管理页与私网网段。'));
+		this._sbxUpdateDock();
+	},
+
+	_sbxNumVal: function(node, min, max, def) {
+		var v = parseInt((node && node.value) || '', 10);
+		if (isNaN(v)) v = def;
+		return Math.max(min, Math.min(max, v));
+	},
+
+	_sbxUpdateDock: function() {
+		var el = this._sbxEl;
+		if (!el || !el.dockSub) return;
+		var src = this._sbxSrc || 'paste';
+		var ready = false;
+		if (src === 'paste') ready = !!(el.code && el.code.value && el.code.value.trim());
+		else if (src === 'file') ready = !!this._sbxFile;
+		else ready = /^https?:\/\//i.test(((el.url && el.url.value) || '').trim());
+		setText(el.dockTitle, ready ? '配置就绪' : (src === 'paste' ? '粘贴脚本或命令' : (src === 'file' ? '选择脚本或二进制文件' : '填写脚本链接')));
+		var mem = this._sbxNumVal(el.mem, 32, 4096, 256);
+		var cpu = this._sbxNumVal(el.cpu, 1, 800, 50);
+		var to = this._sbxNumVal(el.timeout, 1, 3600, 30);
+		var mode = this._sbxMode || 'net';
+		var netName = mode === 'none' ? '完全断网' : (mode === 'lan' ? '可访问局域网' : '仅出网');
+		setText(el.dockSub, '内存 ' + mem + ' MB · CPU ' + cpu + '% · 超时 ' + to + ' 秒 · ' + netName + (el.keep && el.keep.checked ? ' · 退出后保留环境' : ' · 退出即销毁'));
+	},
+
+	_sbxFillSample: function() {
+		var el = this._sbxEl;
+		if (!el || !el.code) return;
+		this._sbxSetSrc('paste');
+		el.code.value = '#!/bin/sh\n' +
+			'echo "hello from LinuxBox sandbox"\n' +
+			'echo "uid=$(id -u)  kernel=$(uname -r)"\n' +
+			'echo "--- interfaces ---"\n' +
+			'ip -o addr 2>/dev/null || ifconfig 2>/dev/null || true\n' +
+			'echo "--- outbound test ---"\n' +
+			'wget -qO- -T 3 http://mirrors.tuna.tsinghua.edu.cn/ 2>/dev/null | head -c 100; echo\n' +
+			'echo "done"\n';
+		this._sbxUpdateDock();
+		try { el.code.focus(); } catch (e) { /* ignore */ }
+	},
+
+	_sbxClearFile: function() {
+		this._sbxFile = null;
+		var el = this._sbxEl;
+		if (el && el.fileInput) { try { el.fileInput.value = ''; } catch (e) { /* ignore */ } }
+		this._sbxRenderFileInfo();
+	},
+
+	_sbxRenderFileInfo: function() {
+		var el = this._sbxEl;
+		if (!el || !el.fileInfo) return;
+		if (!this._sbxFile) {
+			el.fileInfo.hidden = true;
+			setText(el.fileName, '');
+		} else {
+			el.fileInfo.hidden = false;
+			setText(el.fileName, this._sbxFile.name + '（' + fmtBytes(this._sbxFile.size) + '）');
+		}
+		this._sbxUpdateDock();
+	},
+
+	_sbxFileBytes: function(f) {
+		if (f && typeof f.arrayBuffer === 'function') return f.arrayBuffer();
+		return new Promise(function(resolve, reject) {
+			var r = new FileReader();
+			r.onload = function() { resolve(r.result); };
+			r.onerror = function() { reject(r.error || new Error('读取文件失败')); };
+			r.readAsArrayBuffer(f);
+		});
+	},
+
+	_sbxSetRunBtn: function(busy) {
+		var btn = this._sbxEl && this._sbxEl.runBtn;
+		if (!btn) return;
+		btn.disabled = !!busy;
+		setText(btn, busy ? '正在启动…' : '运行沙箱');
+	},
+
+	_sbxRun: function() {
+		if (this._sbxRunBusy) return;
+		var self = this;
+		var el = this._sbxEl;
+		if (!el || !el.runBtn) return;
+		var src = this._sbxSrc || 'paste';
+		var mode = this._sbxMode || 'net';
+		var mem = this._sbxNumVal(el.mem, 32, 4096, 256);
+		var cpu = this._sbxNumVal(el.cpu, 1, 800, 50);
+		var to = this._sbxNumVal(el.timeout, 1, 3600, 30);
+		el.mem.value = String(mem); el.cpu.value = String(cpu); el.timeout.value = String(to);
+		var name = ((el.name && el.name.value) || '').trim().slice(0, 16);
+		var keep = !!(el.keep && el.keep.checked);
+		var qs = 'action=run&net=' + encodeURIComponent(mode) + '&mem=' + mem + '&cpu=' + cpu + '&timeout=' + to + '&keep=' + (keep ? '1' : '0') + (name ? '&name=' + encodeURIComponent(name) : '');
+		var bodyP;
+		if (src === 'paste') {
+			var text = (el.code && el.code.value) || '';
+			if (!text.trim()) { this.toast('请粘贴要运行的脚本或命令', 'warn', 3000); return; }
+			if (text.length > 12 * 1024 * 1024) { this.toast('脚本内容过大（最大 12 MB）', 'err', 3600); return; }
+			qs += '&kind=auto';
+			bodyP = Promise.resolve(text);
+		} else if (src === 'file') {
+			var f = this._sbxFile;
+			if (!f) { this.toast('请先选择脚本或二进制文件', 'warn', 3000); return; }
+			if (f.size > 12 * 1024 * 1024) { this.toast('文件过大（最大 12 MB）', 'err', 3600); return; }
+			bodyP = this._sbxFileBytes(f);
+		} else {
+			var url = ((el.url && el.url.value) || '').trim();
+			if (!/^https?:\/\//i.test(url)) { this.toast('请输入 http:// 或 https:// 开头的链接', 'warn', 3200); return; }
+			qs += '&kind=auto&url=' + encodeURIComponent(url);
+			bodyP = Promise.resolve(null);
+		}
+		this._sbxRunBusy = true;
+		this._sbxSetRunBtn(true);
+		bodyP.then(function(body) {
+			return self._sbxAjax(qs, { method: 'POST', body: (body === null || typeof body === 'undefined') ? '' : body });
+		}).catch(function(e) {
+			return { ok: false, error: '读取内容失败：' + (e && e.message ? e.message : e) };
+		}).then(function(j) {
+			self._sbxRunBusy = false;
+			self._sbxSetRunBtn(false);
+			if (!j || !j.ok) {
+				self.toast('运行失败：' + ((j && j.error) || '未知错误'), 'err', 6000);
+				return;
+			}
+			self.toast('沙箱已启动：' + (j.name || j.id) + '（' + j.id + '）', 'ok', 3200);
+			self._sbxSel = j.id;
+			self._sbxLogs[j.id] = { log: '', size: 0, truncated: false };
+			if (src === 'paste' && el.code) el.code.value = '';
+			if (src === 'file') self._sbxClearFile();
+			if (el.log) { el.log.__lbxLog = ''; el.log.__lbxLogInit = false; el.log.textContent = ''; }
+			self._sbxRenderDetail();
+			self._sbxKickSoon = true;
+			self._sbxKick();
+			try { el.detail.scrollIntoView({ block: 'nearest', behavior: prefersReduced() ? 'auto' : 'smooth' }); } catch (e) { /* ignore */ }
+		});
+	},
+
+	_sbxSelect: function(id) {
+		this._sbxSel = id || null;
+		var el = this._sbxEl;
+		if (id) {
+			if (!this._sbxLogs[id]) this._sbxLogs[id] = { log: '', size: 0, truncated: false };
+			if (el && el.log) { el.log.__lbxLog = ''; el.log.__lbxLogInit = false; el.log.textContent = ''; el.log.scrollTop = 0; }
+			this._sbxFetchLog(id);
+			var it = this._sbxFind(id);
+			if (it && it.state !== 'done') this._sbxStartPoll(700);
+		}
+		this._sbxRenderList();
+		if (id && el && el.detail) {
+			try { el.detail.scrollIntoView({ block: 'nearest', behavior: prefersReduced() ? 'auto' : 'smooth' }); } catch (e) { /* ignore */ }
+		}
+	},
+
+	_sbxAct: function(act, id) {
+		if (!act || !id) return;
+		if (act === 'detail') { this._sbxSelect(id); return; }
+		if (act === 'stop') { this._sbxStop(id); return; }
+		if (act === 'rm') { this._sbxRemove(id); return; }
+		if (act === 'keep') { this._sbxKeep(id); return; }
+		if (act === 'open') {
+			var it = this._sbxFind(id);
+			if (it && it.kept_as) this._sbxOpenSub(it.kept_as);
+			return;
+		}
+	},
+
+	_sbxStop: function(id) {
+		var self = this;
+		this._sbxActBusy = this._sbxActBusy || {};
+		if (this._sbxActBusy[id]) return;
+		this._sbxActBusy[id] = 'stop';
+		this.toast('正在停止沙箱 ' + id + '…', '', 2500);
+		this._sbxAjax('action=stop&id=' + encodeURIComponent(id), { method: 'POST', body: '' }).then(function(j) {
+			self._sbxActBusy[id] = null;
+			if (!j || !j.ok) { self.toast('停止失败：' + ((j && j.error) || '未知错误'), 'err', 5000); return; }
+			self.toast('已停止沙箱 ' + id, 'ok', 2600);
+			self._sbxKickSoon = true;
+			self._sbxKick();
+		});
+	},
+
+	_sbxRemove: function(id) {
+		var self = this;
+		var it = this._sbxFind(id) || {};
+		var extra = (it.state !== 'done') ? '该沙箱正在运行，将先被停止。' : '';
+		this.modalConfirm('删除沙箱记录', '确定删除沙箱「' + (it.name || id) + '」（' + id + '）吗？' + extra + '将清理日志与暂存的 rootfs，已保留的子系统不受影响。', '删除', 'danger', function() {
+			if (self._sbxActBusy && self._sbxActBusy[id]) return;
+			self._sbxActBusy = self._sbxActBusy || {};
+			self._sbxActBusy[id] = 'rm';
+			self._sbxAjax('action=rm&id=' + encodeURIComponent(id), { method: 'POST', body: '' }).then(function(j) {
+				self._sbxActBusy[id] = null;
+				if (!j || !j.ok) { self.toast('删除失败：' + ((j && j.error) || '未知错误'), 'err', 5000); return; }
+				if (self._sbxSel === id) self._sbxSel = null;
+				self.toast('已删除沙箱 ' + id, 'ok', 2400);
+				self._sbxKickSoon = true;
+				self._sbxKick();
+			});
+		});
+	},
+
+	_sbxKeep: function(id) {
+		var self = this;
+		var it = this._sbxFind(id) || {};
+		if (it.converted || it.kept_as) { this.toast('该沙箱已保留为子系统：' + (it.kept_as || ''), '', 3000); return; }
+		var defName = String(it.name || '').replace(/^沙箱$/, '');
+		if (!defName) defName = 'sbx' + String(id).replace(/^sb/, '');
+		defName = defName.slice(0, 16);
+		this.modalPrompt('保留为子系统', '将沙箱当前文件系统保存为一个新的子系统（默认关闭开机自启，可在「子系统」页启动、进入终端或 SSH）。请输入子系统名称（最多 16 个字符）：', defName, '保留', function(v) {
+			var nm = String(v || '').trim().slice(0, 16);
+			self._sbxKeepDo(id, nm);
+		}, '取消');
+	},
+
+	_sbxKeepDo: function(id, nm) {
+		var self = this;
+		if (this._sbxActBusy && this._sbxActBusy[id]) return;
+		this._sbxActBusy = this._sbxActBusy || {};
+		this._sbxActBusy[id] = 'keep';
+		this.toast('正在保留为子系统…', '', 5000);
+		var qs = 'action=keep&id=' + encodeURIComponent(id) + (nm ? '&name=' + encodeURIComponent(nm) : '');
+		this._sbxAjax(qs, { method: 'POST', body: '' }).then(function(j) {
+			self._sbxActBusy[id] = null;
+			if (!j || !j.ok) { self.toast('保留失败：' + ((j && j.error) || '未知错误'), 'err', 6500); return; }
+			self.toast('已保留为子系统「' + (j.name || id) + '」（' + j.sub_id + '）', 'ok', 4200);
+			try { self._reloadSubs(); } catch (e) { /* ignore */ }
+			self._sbxKickSoon = true;
+			self._sbxKick();
+		});
+	},
+
+	_sbxOpenSub: function(subId) {
+		if (!subId) return;
+		var self = this;
+		this.tabSet('linuxbox');
+		window.setTimeout(function() {
+			try { self._reloadSubs(); } catch (e) { /* ignore */ }
+			try { self._switchSub(subId, { force: true }); } catch (e) { /* ignore */ }
+		}, 160);
+	},
+
+	_sbxRenderList: function() {
+		var el = this._sbxEl;
+		if (!el || !el.items) return;
+		var self = this;
+		var j = this._sbxData || {};
+		var items = (j && j.items) || [];
+		setText(el.count, String(items.length));
+		if (el.base) {
+			if (!j.ok) setText(el.base, (j.error || '沙箱接口不可用'));
+			else setText(el.base, (j.base_ready ? '基础环境已缓存（Alpine ' + (j.base_version || '') + '）' : '首次运行自动下载并校验基础环境（Alpine ' + (j.base_version || '') + '）') + ' · 同时最多运行 ' + (j.max_active || 4) + ' 个');
+		}
+		while (el.items.firstChild) el.items.removeChild(el.items.firstChild);
+		if (!j.ok) {
+			el.items.appendChild(E('div', { 'class': 'lbx-sbx-empty' }, [
+				E('b', {}, '无法获取沙箱列表'),
+				E('small', {}, j.error || '请确认已重新安装 LinuxBox 与 lbx-sandbox CGI')
+			]));
+			this._sbxRenderDetail();
+			return;
+		}
+		if (!items.length) {
+			el.items.appendChild(E('div', { 'class': 'lbx-sbx-empty' }, [
+				E('b', {}, '还没有运行记录'),
+				E('small', {}, '在上方粘贴脚本或上传文件，点击「运行沙箱」即可在隔离环境中执行。')
+			]));
+		}
+		var exists = false;
+		for (var i = 0; i < items.length; i++) {
+			if (items[i].id === this._sbxSel) exists = true;
+			el.items.appendChild(this._sbxRow(items[i]));
+		}
+		if (!exists) this._sbxSel = null;
+		this._sbxRenderDetail();
+	},
+
+	_sbxRow: function(it) {
+		var self = this;
+		var stt = this._sbxStatus(it);
+		var running = (it.state !== 'done');
+		var on = (it.id === this._sbxSel);
+		var netName = it.net_mode === 'none' ? '完全断网' : (it.net_mode === 'lan' ? '可访问局域网' : '仅出网');
+		var durSec = running ? this._sbxElapsed(it) : Math.max(0, (it.duration_ms || 0) / 1000);
+		var meta = [];
+		meta.push(E('span', { 'class': 'lbx-sbx-mchip' }, [ E('i', {}, '网络'), netName ]));
+		meta.push(E('span', { 'class': 'lbx-sbx-mchip' }, [ E('i', {}, '内存'), (it.mem_mb || 0) + ' MB' ]));
+		meta.push(E('span', { 'class': 'lbx-sbx-mchip' }, [ E('i', {}, 'CPU'), (it.cpu_pct || 0) + '%' ]));
+		meta.push(E('span', { 'class': 'lbx-sbx-mchip' }, [ E('i', {}, '超时'), (it.timeout_sec || 0) + ' 秒' ]));
+		meta.push(E('span', { 'class': 'lbx-sbx-mchip' }, [ E('i', {}, running ? '已运行' : '耗时'), this._sbxDur(durSec) ]));
+		if (!running) meta.push(E('span', { 'class': 'lbx-sbx-mchip' }, [ E('i', {}, '退出码'), String(it.exit_code == null ? '—' : it.exit_code) ]));
+		if (it.peak_kb) meta.push(E('span', { 'class': 'lbx-sbx-mchip' }, [ E('i', {}, '峰值内存'), fmtKB(it.peak_kb) ]));
+		if (it.ip) meta.push(E('span', { 'class': 'lbx-sbx-mchip' }, [ E('i', {}, 'IP'), it.ip ]));
+		if (it.kept_as) meta.push(E('span', { 'class': 'lbx-sbx-mchip' }, [ E('i', {}, '子系统'), it.kept_as ]));
+
+		var acts = [];
+		if (running) acts.push(E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-danger-ghost', type: 'button', 'data-sbx-act': 'stop', 'data-sbx-id': it.id }, '停止'));
+		if (!running && !(it.kept_as || it.converted) && it.has_rootfs) acts.push(E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-keep', type: 'button', 'data-sbx-act': 'keep', 'data-sbx-id': it.id }, '保留为子系统'));
+		if (it.kept_as) acts.push(E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-keep', type: 'button', 'data-sbx-act': 'open', 'data-sbx-id': it.id }, '前往子系统'));
+		acts.push(E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-ghost', type: 'button', 'data-sbx-act': 'detail', 'data-sbx-id': it.id }, '详情'));
+		acts.push(E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-danger-ghost', type: 'button', 'data-sbx-act': 'rm', 'data-sbx-id': it.id }, '删除'));
+
+		return E('div', { 'class': 'lbx-sbx-item' + (on ? ' lbx-sbx-item-on' : '') + (running ? ' lbx-sbx-item-run' : ''), 'data-sbx-id': it.id, role: 'button', tabindex: '0', 'aria-label': (it.name || it.id) + ' ' + stt.label + '，点击查看详情' }, [
+			E('div', { 'class': 'lbx-sbx-item-main' }, [
+				E('div', { 'class': 'lbx-sbx-item-top' }, [
+					E('span', { 'class': 'lbx-sbx-badge lbx-sbx-badge-' + stt.cls }, running ? [ E('i', { 'class': 'lbx-sbx-pulse', 'aria-hidden': 'true' }), stt.label ] : stt.label),
+					E('b', { 'class': 'lbx-sbx-name' }, it.name || '沙箱'),
+					E('code', { 'class': 'lbx-sbx-idtxt' }, it.id),
+					E('span', { 'class': 'lbx-sbx-time' }, this._sbxClock(it.created_at))
+				]),
+				E('div', { 'class': 'lbx-sbx-meta' }, meta)
+			]),
+			E('div', { 'class': 'lbx-sbx-item-acts' }, acts)
+		]);
+	},
+
+	_sbxRenderDetail: function() {
+		var el = this._sbxEl;
+		if (!el || !el.detail) return;
+		var it = this._sbxFind(this._sbxSel);
+		if (!it) { el.detail.hidden = true; return; }
+		el.detail.hidden = false;
+		var running = (it.state !== 'done');
+		var stt = this._sbxStatus(it);
+		setText(el.dTitle, (it.name || '沙箱') + ' · ' + it.id);
+		setText(el.dBadge, stt.label);
+		el.dBadge.className = 'lbx-sbx-badge lbx-sbx-badge-' + stt.cls;
+		if (it.error) { el.dErr.hidden = false; setText(el.dErr, it.error); } else el.dErr.hidden = true;
+
+		/* 统计卡片 */
+		var cells = [];
+		var addCell = function(label, val) { cells.push(E('div', { 'class': 'lbx-sbx-stat' }, [ E('small', {}, label), E('b', {}, val) ])); };
+		addCell('状态 / 阶段', it.phase || stt.label);
+		addCell('耗时', this._sbxDur(running ? this._sbxElapsed(it) : Math.max(0, (it.duration_ms || 0) / 1000)));
+		addCell('退出码', running ? '—' : (it.exit_code >= 0 ? String(it.exit_code) : (it.signal ? '信号 ' + it.signal : '—')));
+		addCell('峰值内存', it.peak_kb ? (fmtKB(it.peak_kb) + ' / ' + (it.mem_mb || 0) + ' MB') : '—');
+		addCell('CPU 时间', it.cpu_ms ? ((it.cpu_ms / 1000).toFixed(2) + ' 秒') : '—');
+		addCell('网络收发', '↓ ' + fmtBytes(it.net_rx) + '  ↑ ' + fmtBytes(it.net_tx));
+		addCell('IP 地址', it.ip || (it.net_mode === 'none' ? '无网络' : '—'));
+		addCell('创建时间', this._sbxClock(it.created_at) || '—');
+		while (el.dStats.firstChild) el.dStats.removeChild(el.dStats.firstChild);
+		for (var c = 0; c < cells.length; c++) el.dStats.appendChild(cells[c]);
+
+		/* 输出日志 */
+		setText(el.logSub, running ? '运行中 · 约 1 秒自动刷新（Ctrl+Enter 提交）' : (it.state === 'done' ? '最终输出' : '等待输出'));
+		var cur = this._sbxLogs[it.id] || { log: '' };
+		if (el.log.__lbxLog !== cur.log) { el.log.__lbxLog = cur.log; el.log.textContent = cur.log; if (cur.log) el.log.scrollTop = el.log.scrollHeight; }
+		el.logEmpty.hidden = !!cur.log;
+		if (!cur.log) setText(el.logEmpty, running ? '程序尚未输出内容，稍候自动刷新…' : '（无输出）');
+
+		/* 网络访问记录 */
+		var conns = it.conns || [];
+		while (el.conns.firstChild) el.conns.removeChild(el.conns.firstChild);
+		if (!conns.length) {
+			el.conns.appendChild(E('div', { 'class': 'lbx-sbx-empty lbx-sbx-empty-sm' }, it.net_mode === 'none' ? '完全断网模式，无网络连接' : (running ? '尚未检测到网络连接' : '未检测到对外连接')));
+			setText(el.connSub, '0 条');
+		} else {
+			for (var k = 0; k < conns.length; k++) el.conns.appendChild(E('span', { 'class': 'lbx-sbx-conn' }, String(conns[k])));
+			var ct = it.conns_total || conns.length;
+			setText(el.connSub, '共 ' + ct + ' 条' + (ct > conns.length ? '（显示前 ' + conns.length + ' 条）' : ''));
+		}
+
+		/* 文件变更 */
+		var f = it.files || {};
+		var add = f.added || [], mod = f.modified || [], del = f.deleted || [];
+		var at = f.added_total || add.length, mt = f.modified_total || mod.length, dt = f.deleted_total || del.length;
+		var ft = at + mt + dt;
+		while (el.files.firstChild) el.files.removeChild(el.files.firstChild);
+		if (!ft) {
+			el.files.appendChild(E('div', { 'class': 'lbx-sbx-empty lbx-sbx-empty-sm' }, running ? '运行结束后对比文件系统变更' : '未检测到文件系统变更'));
+			setText(el.fileSub, '0 项');
+		} else {
+			setText(el.fileSub, '新增 ' + at + ' · 修改 ' + mt + ' · 删除 ' + dt);
+			var grp = function(label, mark, cls, arr, total) {
+				if (!total) return;
+				var list = [];
+				for (var x = 0; x < arr.length; x++) list.push(E('code', {}, String(arr[x])));
+				el.files.appendChild(E('div', { 'class': 'lbx-sbx-fgrp' }, [
+					E('div', { 'class': 'lbx-sbx-fhead' }, [
+						E('i', { 'class': 'lbx-sbx-fdot' + (cls ? ' ' + cls : '') }, mark),
+						label + ' ' + total + (total > arr.length ? '（显示前 ' + arr.length + ' 条）' : '')
+					]),
+					E('div', { 'class': 'lbx-sbx-flist' }, list)
+				]));
+			};
+			grp('新增文件', '+', '', add, at);
+			grp('修改文件', '~', 'lbx-sbx-fdot-mod', mod, mt);
+			grp('删除文件', '-', 'lbx-sbx-fdot-del', del, dt);
 		}
 	},
 
@@ -2085,6 +2923,7 @@ return view.extend({
 			])
 		]);
 		el.tabRt = E('div', { 'class': 'lbx-tabs-panel lbx-tab-rt', id: 'lbx-tab-runtime', hidden: '' });
+		el.tabSb = E('div', { 'class': 'lbx-tabs-panel lbx-tab-sb', id: 'lbx-tab-sandbox', hidden: '' });
 
 		/* 品牌标题栏（LinuxBox 版本 + 主题切换），不吸顶 */
 		var tabBar = E('div', { 'class': 'lbx-tabbar' }, [
@@ -2097,7 +2936,7 @@ return view.extend({
 			])
 		]);
 
-		/* 独立导航栏（子系统 ↔ 运行环境安装器），与子系统切换栏一起吸顶停靠 */
+		/* 独立导航栏（子系统 ↔ 运行环境安装器 ↔ 沙箱），与子系统切换栏一起吸顶停靠 */
 		var navBar = E('nav', { 'class': 'lbx-navbar', 'aria-label': 'LinuxBox 功能切换' }, [
 			E('div', { 'class': 'lbx-tab-list', role: 'tablist' }, [
 				E('button', { 'class': 'lbx-tab lbx-tab-active', type: 'button', role: 'tab', 'data-tab': 'linuxbox', 'aria-selected': 'true', 'aria-controls': 'lbx-tab-linuxbox' }, [
@@ -2105,6 +2944,9 @@ return view.extend({
 				]),
 				E('button', { 'class': 'lbx-tab', type: 'button', role: 'tab', 'data-tab': 'runtime', 'aria-selected': 'false', 'aria-controls': 'lbx-tab-runtime' }, [
 					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-rt', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '运行环境安装器')
+				]),
+				E('button', { 'class': 'lbx-tab', type: 'button', role: 'tab', 'data-tab': 'sandbox', 'aria-selected': 'false', 'aria-controls': 'lbx-tab-sandbox' }, [
+					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-sb', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '沙箱')
 				]),
 				E('span', { 'class': 'lbx-tab-ind', 'aria-hidden': 'true' })
 			])
@@ -2124,6 +2966,7 @@ return view.extend({
 			topDock,
 			el.tabLbx,
 			el.tabRt,
+			el.tabSb,
 			el.toast,
 			el.advModal,
 			el.modal
@@ -2151,8 +2994,11 @@ return view.extend({
 			if (!document.getElementById('lbx-root')) return;
 			if (document.hidden) {
 				if (self.timer) { clearTimeout(self.timer); self.timer = null; }
+				if (self._sbxStopPoll) self._sbxStopPoll();
 				self._saveSnap(true);
-			} else {
+			} else if (self.tab === 'sandbox') {
+				self._sbxKick();
+			} else if (self.tab === 'linuxbox') {
 				self.refresh(false);
 			}
 		};
@@ -2177,19 +3023,20 @@ return view.extend({
 		this._fromCache = false;
 		/* 根据 URL 参数/记忆恢复上次页面，再应用初始 tab */
 		this.tab = this.tabInit();
-		if (this.tab === 'runtime') {
+		if (this.tab === 'runtime' || this.tab === 'sandbox') {
+			var initTab = this.tab;
 			el.tabLbx.hidden = true;
-			el.tabRt.hidden = false;
+			el.tabRt.hidden = initTab !== 'runtime';
+			el.tabSb.hidden = initTab !== 'sandbox';
 			try {
 				var btns = root.querySelectorAll('.lbx-tab');
 				for (var bi = 0; bi < btns.length; bi++) {
-					var on = btns[bi].getAttribute('data-tab') === 'runtime';
+					var on = btns[bi].getAttribute('data-tab') === initTab;
 					btns[bi].classList.toggle('lbx-tab-active', on);
 					btns[bi].setAttribute('aria-selected', on ? 'true' : 'false');
 				}
-				var ind = root.querySelector('.lbx-tab-ind');
 			} catch (e) { /* ignore */ }
-			this._tabApply('runtime', { rtData: rtData });
+			this._tabApply(initTab, { rtData: rtData });
 		} else {
 			/* render 返回时 LuCI 尚未把 root 插入文档，下一宏任务再启动轮询，否则 startPoll 会因找不到 #lbx-root 直接返回 */
 			var selfPoll = this;
@@ -2329,10 +3176,10 @@ return view.extend({
 			host.appendChild(chip);
 		});
 		/* 「运行环境安装器」页时不显示？——它放在 tabBar 下方，仅子系统 tab 显示 */
-		if (this.el && this.el.subBar) this.el.subBar.hidden = (this.tab === 'runtime');
+		if (this.el && this.el.subBar) this.el.subBar.hidden = (this.tab !== 'linuxbox');
 	},
 	_tabSubbarVisibility: function() {
-		if (this.el && this.el.subBar) this.el.subBar.hidden = (this.tab === 'runtime');
+		if (this.el && this.el.subBar) this.el.subBar.hidden = (this.tab !== 'linuxbox');
 	},
 	/* 轻量切换遮罩：挂到 body，不随 view 重建而销毁 */
 	_subVeil: function(name) {
@@ -2543,7 +3390,7 @@ return view.extend({
 					try {
 						if (history.replaceState) {
 							var base = location.href.replace(/#.*$/, '').replace(/[?&]tab=[a-z-]+/i, '');
-							history.replaceState(null, '', base + (t === 'linuxbox' ? '' : '#tab=runtime'));
+							history.replaceState(null, '', base + (t === 'linuxbox' ? '' : '#tab=' + t));
 						}
 					} catch (e) {}
 					self._tabApply(t, { prev: prev, rtData: rtData });
@@ -4255,6 +5102,9 @@ return view.extend({
 
 	_teardown: function() {
 		this.stopPoll();
+		if (this._sbxStopPoll) this._sbxStopPoll();
+		this._sbxMounted = false;
+		this._sbxReq = false;
 		if (this._term) this._termClose(this._term);
 		if (this.state && this.state.ageTimer) { clearInterval(this.state.ageTimer); this.state.ageTimer = null; }
 		if (document.__lbxVisHandler) { document.removeEventListener('visibilitychange', document.__lbxVisHandler); document.__lbxVisHandler = null; }
@@ -6740,8 +7590,8 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subchip-on { background: var
 	background: #F1F5F8; border: 1px solid rgba(15, 23, 42, .06); border-radius: 13px; padding: 4px; gap: 4px;
 	box-shadow: inset 0 1px 2px rgba(15, 23, 42, .06);
 }
-/* 两个切换方块等宽：列宽由最长标签（运行环境安装器）决定，短标签留白居中 */
-#lbx-root .lbx-tab-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* 三个切换方块等宽（子系统 / 运行环境安装器 / 沙箱）：短标签留白居中 */
+#lbx-root .lbx-tab-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #lbx-root .lbx-tab-list .lbx-tab { justify-content: center; white-space: nowrap; gap: 0; }
 #lbx-root .lbx-tab-ico { display: none; }
 #lbx-root .lbx-tab-list .lbx-tab { grid-row: 1; }
@@ -7482,6 +8332,243 @@ html.lbx-page[data-lbx-theme="dark"] .lbx-switch-veil-box { background: rgba(15,
 	#lbx-root .lbx-advmodal-body { padding: 12px 14px 18px; gap: 12px; }
 	#lbx-root .lbx-advmodal-body .lbx-card { padding: 16px 14px; border-radius: 16px; }
 	#lbx-root .lbx-advmodal-body > .lbx-bottom-grid { gap: 12px; }
+}
+/* ================= 沙箱（一次性隔离运行） ================= */
+#lbx-root .lbx-sbx-hero {
+	position: relative; display: flex; align-items: center; gap: 15px; flex-wrap: wrap;
+	padding: 17px 20px 17px 24px; border-radius: 20px;
+	background: var(--lbx-card); border: 1px solid var(--lbx-border); box-shadow: var(--lbx-shadow);
+	overflow: hidden;
+}
+#lbx-root .lbx-sbx-hero::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--lbx-grad); }
+#lbx-root .lbx-sbx-hero-ico { flex: 0 0 auto; display: inline-flex; width: 44px; height: 44px; }
+#lbx-root .lbx-sbx-hero-ico svg { width: 44px; height: 44px; display: block; border-radius: 13px; box-shadow: 0 8px 18px -10px rgba(13, 148, 136, .8); }
+#lbx-root .lbx-sbx-hero-txt { flex: 1 1 260px; min-width: 0; }
+#lbx-root .lbx-sbx-hero-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 19px; font-weight: 800; color: var(--lbx-ink); letter-spacing: .2px; }
+#lbx-root .lbx-sbx-hero-title small { font-size: 10.5px; font-weight: 700; letter-spacing: 1.4px; color: var(--lbx-muted); opacity: .8; }
+#lbx-root .lbx-sbx-hero-sub { margin-top: 4px; font-size: 12.5px; line-height: 1.65; color: var(--lbx-muted); }
+#lbx-root .lbx-sbx-hero-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+#lbx-root .lbx-sbx-hero-chips span { font-size: 11.5px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); color: var(--lbx-muted); white-space: nowrap; }
+#lbx-root .lbx-sbx-card-title { font-size: 15.5px; font-weight: 800; color: var(--lbx-ink); letter-spacing: .2px; }
+#lbx-root .lbx-sbx-card-sub { margin-top: 3px; font-size: 12.5px; line-height: 1.6; color: var(--lbx-muted); }
+#lbx-root .lbx-sbx-linkbtn { border: 0; background: transparent; color: var(--lbx-accent); font-size: 12.5px; font-weight: 700; cursor: pointer; padding: 6px 9px; border-radius: 9px; white-space: nowrap; transition: background .18s ease; }
+#lbx-root .lbx-sbx-linkbtn:hover { background: rgba(13, 148, 136, .1); }
+#lbx-root .lbx-sbx-src-tabs { display: inline-flex; gap: 4px; padding: 4px; margin-top: 14px; border-radius: 12px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); flex-wrap: wrap; }
+#lbx-root .lbx-sbx-src-tab { border: 0; background: transparent; color: var(--lbx-muted); font-size: 12.5px; font-weight: 700; padding: 7px 14px; border-radius: 9px; cursor: pointer; white-space: nowrap; transition: background .18s ease, color .18s ease, box-shadow .18s ease; }
+#lbx-root .lbx-sbx-src-tab:hover { color: var(--lbx-ink); }
+#lbx-root .lbx-sbx-src-tab.lbx-sbx-src-on { background: var(--lbx-card); color: var(--lbx-accent); box-shadow: 0 1px 2px rgba(15, 23, 42, .08), 0 4px 10px -6px rgba(15, 23, 42, .25); }
+#lbx-root .lbx-sbx-pane { margin-top: 10px; }
+#lbx-root .lbx-sbx-pane[hidden] { display: none !important; }
+#lbx-root .lbx-sbx-code {
+	display: block; width: 100%; min-height: 150px; resize: vertical; box-sizing: border-box;
+	padding: 12px 14px; border-radius: 13px; border: 1.5px solid var(--lbx-border);
+	background: #F7FAFC; color: #0F172A;
+	font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 12.5px; line-height: 1.65; outline: none; tab-size: 2;
+	transition: border-color .2s, box-shadow .2s;
+}
+#lbx-root .lbx-sbx-code:focus { border-color: var(--lbx-accent); box-shadow: 0 0 0 3px rgba(13, 148, 136, .14); background: var(--lbx-card); }
+#lbx-root .lbx-sbx-code::placeholder { color: var(--lbx-muted); opacity: .7; }
+#lbx-root .lbx-sbx-drop { position: relative; display: flex; align-items: center; gap: 14px; padding: 18px; border-radius: 14px; border: 1.5px dashed var(--lbx-border); background: var(--lbx-subtle); cursor: pointer; transition: border-color .18s ease, background .18s ease; }
+#lbx-root .lbx-sbx-drop:hover { border-color: var(--lbx-accent); background: rgba(13, 148, 136, .06); }
+#lbx-root .lbx-sbx-fileinput { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+#lbx-root .lbx-sbx-drop-ico { width: 38px; height: 38px; flex: 0 0 auto; border-radius: 11px; background: rgba(13, 148, 136, .12); color: var(--lbx-accent); display: inline-flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 800; }
+#lbx-root .lbx-sbx-drop-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#lbx-root .lbx-sbx-drop-txt b { font-size: 13.5px; font-weight: 800; color: var(--lbx-ink); }
+#lbx-root .lbx-sbx-drop-txt small { font-size: 12px; color: var(--lbx-muted); line-height: 1.5; }
+#lbx-root .lbx-sbx-fileinfo { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 12px; border-radius: 11px; background: rgba(13, 148, 136, .08); border: 1px solid rgba(13, 148, 136, .22); font-size: 12.5px; color: var(--lbx-ink); }
+#lbx-root .lbx-sbx-fileinfo[hidden] { display: none !important; }
+#lbx-root .lbx-sbx-fileinfo b { font-weight: 800; word-break: break-all; }
+#lbx-root .lbx-sbx-fileinfo button { border: 0; background: transparent; color: var(--lbx-danger); font-size: 12px; font-weight: 700; cursor: pointer; padding: 3px 8px; border-radius: 8px; }
+#lbx-root .lbx-sbx-fileinfo button:hover { background: var(--lbx-danger-bg); }
+#lbx-root .lbx-sbx-hint { margin-top: 8px; font-size: 12px; line-height: 1.6; color: var(--lbx-muted); }
+#lbx-root .lbx-sbx-url { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+#lbx-root .lbx-sbx-label { margin: 16px 2px 8px; font-size: 12px; font-weight: 800; color: var(--lbx-muted); letter-spacing: .5px; }
+#lbx-root .lbx-sbx-nets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+#lbx-root .lbx-sbx-net {
+	display: flex; flex-direction: column; align-items: flex-start; gap: 5px; text-align: left;
+	padding: 12px 13px; border-radius: 14px; border: 1.5px solid var(--lbx-border);
+	background: var(--lbx-card); color: var(--lbx-ink); cursor: pointer;
+	transition: border-color .18s ease, background .18s ease, transform .14s var(--lbx-ease-out), box-shadow .18s ease;
+}
+#lbx-root .lbx-sbx-net:hover { border-color: rgba(13, 148, 136, .45); }
+#lbx-root .lbx-sbx-net:active { transform: scale(.985); }
+#lbx-root .lbx-sbx-net.lbx-sbx-net-on { border-color: var(--lbx-accent); background: rgba(13, 148, 136, .07); box-shadow: 0 0 0 1px var(--lbx-accent) inset; }
+#lbx-root .lbx-sbx-net-head { display: flex; align-items: center; gap: 7px; }
+#lbx-root .lbx-sbx-net-head b { font-size: 13.5px; font-weight: 800; }
+#lbx-root .lbx-sbx-radio { width: 15px; height: 15px; flex: 0 0 auto; border-radius: 50%; border: 2px solid var(--lbx-border); display: inline-flex; align-items: center; justify-content: center; transition: border-color .18s ease; }
+#lbx-root .lbx-sbx-radio::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--lbx-accent); transform: scale(0); transition: transform .16s var(--lbx-ease-out); }
+#lbx-root .lbx-sbx-net.lbx-sbx-net-on .lbx-sbx-radio { border-color: var(--lbx-accent); }
+#lbx-root .lbx-sbx-net.lbx-sbx-net-on .lbx-sbx-radio::after { transform: scale(1); }
+#lbx-root .lbx-sbx-net-desc { font-size: 11.5px; line-height: 1.55; color: var(--lbx-muted); }
+#lbx-root .lbx-sbx-note { margin-top: 8px; padding: 8px 11px; border-radius: 10px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); font-size: 12px; line-height: 1.55; color: var(--lbx-muted); }
+#lbx-root .lbx-sbx-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+#lbx-root .lbx-sbx-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+#lbx-root .lbx-sbx-field label { font-size: 11.5px; font-weight: 800; color: var(--lbx-muted); letter-spacing: .3px; padding-left: 2px; }
+#lbx-root .lbx-sbx-field .lbx-input { min-height: 38px; padding: 8px 11px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#lbx-root .lbx-sbx-field small { font-size: 10.5px; line-height: 1.4; color: var(--lbx-muted); opacity: .85; padding-left: 2px; }
+#lbx-root .lbx-sbx-keep { display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; padding: 11px 13px; border-radius: 13px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); cursor: pointer; }
+#lbx-root .lbx-sbx-keep input { margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--lbx-accent); flex: 0 0 auto; cursor: pointer; }
+#lbx-root .lbx-sbx-keep-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#lbx-root .lbx-sbx-keep-txt b { font-size: 13px; font-weight: 800; color: var(--lbx-ink); }
+#lbx-root .lbx-sbx-keep-txt small { font-size: 11.5px; line-height: 1.55; color: var(--lbx-muted); }
+#lbx-root .lbx-sbx-dock { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--lbx-border); }
+#lbx-root .lbx-sbx-dock-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 220px; }
+#lbx-root .lbx-sbx-dock-info b { font-size: 13px; font-weight: 800; color: var(--lbx-ink); }
+#lbx-root .lbx-sbx-dock-info small { font-size: 11.5px; line-height: 1.5; color: var(--lbx-muted); }
+#lbx-root #lbx-sbx-run { flex: 0 0 auto; min-width: 148px; }
+#lbx-root .lbx-sbx-count { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 7px; margin-left: 4px; border-radius: 999px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); font-size: 11.5px; font-weight: 800; color: var(--lbx-muted); vertical-align: 1px; }
+#lbx-root .lbx-sbx-listacts { display: flex; gap: 6px; align-items: center; }
+#lbx-root .lbx-sbx-items { display: flex; flex-direction: column; gap: 8px; }
+#lbx-root .lbx-sbx-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 11px 13px; border-radius: 14px; cursor: pointer; background: var(--lbx-card); border: 1.5px solid var(--lbx-border); transition: border-color .18s ease, background .18s ease, box-shadow .18s ease; }
+#lbx-root .lbx-sbx-item:hover { border-color: rgba(13, 148, 136, .45); }
+#lbx-root .lbx-sbx-item:focus-visible { outline: 2px solid var(--lbx-accent); outline-offset: 2px; }
+#lbx-root .lbx-sbx-item-on { border-color: var(--lbx-accent); background: rgba(13, 148, 136, .05); box-shadow: 0 0 0 1px var(--lbx-accent) inset; }
+#lbx-root .lbx-sbx-item-main { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+#lbx-root .lbx-sbx-item-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+#lbx-root .lbx-sbx-name { font-size: 14px; font-weight: 800; color: var(--lbx-ink); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lbx-root .lbx-sbx-idtxt { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; font-weight: 600; color: var(--lbx-muted); background: var(--lbx-subtle); border: 1px solid var(--lbx-border); border-radius: 6px; padding: 1px 6px; }
+#lbx-root .lbx-sbx-time { font-size: 11.5px; color: var(--lbx-muted); font-variant-numeric: tabular-nums; margin-left: auto; }
+#lbx-root .lbx-sbx-meta { display: flex; flex-wrap: wrap; gap: 5px 6px; font-size: 11.5px; color: var(--lbx-muted); }
+#lbx-root .lbx-sbx-mchip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#lbx-root .lbx-sbx-mchip i { font-style: normal; opacity: .65; }
+#lbx-root .lbx-sbx-item-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 0 0 auto; }
+#lbx-root .lbx-btn-keep { border-color: rgba(13, 148, 136, .35); background: rgba(13, 148, 136, .08); color: var(--lbx-accent); }
+#lbx-root .lbx-btn-keep:hover:not(:disabled) { background: rgba(13, 148, 136, .16); border-color: var(--lbx-accent); }
+#lbx-root .lbx-sbx-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: .2px; white-space: nowrap; border: 1px solid transparent; }
+#lbx-root .lbx-sbx-badge-run { background: rgba(13, 148, 136, .12); color: #0F766E; border-color: rgba(13, 148, 136, .3); }
+#lbx-root .lbx-sbx-badge-ok { background: var(--lbx-ok-bg); color: var(--lbx-ok); border-color: rgba(4, 120, 87, .22); }
+#lbx-root .lbx-sbx-badge-warn { background: var(--lbx-warn-bg); color: var(--lbx-warn); border-color: rgba(146, 64, 14, .22); }
+#lbx-root .lbx-sbx-badge-err { background: var(--lbx-danger-bg); color: var(--lbx-danger); border-color: rgba(220, 38, 38, .24); }
+#lbx-root .lbx-sbx-badge-info { background: rgba(14, 165, 233, .12); color: #0369A1; border-color: rgba(14, 165, 233, .3); }
+#lbx-root .lbx-sbx-badge-mute { background: var(--lbx-subtle); color: var(--lbx-muted); border-color: var(--lbx-border); }
+#lbx-root .lbx-sbx-pulse { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: lbxSbxPulse 1.2s ease-in-out infinite; }
+@keyframes lbxSbxPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.72); } }
+#lbx-root .lbx-sbx-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; padding: 22px 14px; border-radius: 14px; border: 1px dashed var(--lbx-border); background: var(--lbx-subtle); color: var(--lbx-muted); font-size: 12.5px; line-height: 1.6; }
+#lbx-root .lbx-sbx-empty b { font-size: 13px; font-weight: 800; color: var(--lbx-ink); }
+#lbx-root .lbx-sbx-empty small { font-size: 12px; color: var(--lbx-muted); }
+#lbx-root .lbx-sbx-empty-sm { padding: 13px 11px; font-size: 11.5px; align-items: flex-start; text-align: left; }
+#lbx-root .lbx-sbx-empty[hidden] { display: none !important; }
+#lbx-root .lbx-sbx-detail[hidden] { display: none !important; }
+#lbx-root .lbx-sbx-detail-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+#lbx-root .lbx-sbx-detail-title { font-size: 15px; font-weight: 800; color: var(--lbx-ink); word-break: break-all; }
+#lbx-root .lbx-sbx-detail-acts { display: flex; gap: 6px; align-items: center; }
+#lbx-root .lbx-sbx-err { margin-bottom: 12px; padding: 9px 12px; border-radius: 11px; background: var(--lbx-danger-bg); border: 1px solid rgba(220, 38, 38, .25); color: var(--lbx-danger); font-size: 12.5px; font-weight: 600; line-height: 1.55; word-break: break-word; }
+#lbx-root .lbx-sbx-err[hidden] { display: none !important; }
+#lbx-root .lbx-sbx-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+#lbx-root .lbx-sbx-stat { display: flex; flex-direction: column; gap: 3px; padding: 9px 11px; border-radius: 11px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); min-width: 0; }
+#lbx-root .lbx-sbx-stat small { font-size: 10.5px; font-weight: 700; color: var(--lbx-muted); letter-spacing: .3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#lbx-root .lbx-sbx-stat b { font-size: 13px; font-weight: 800; color: var(--lbx-ink); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#lbx-root .lbx-sbx-blk { margin-top: 14px; min-width: 0; }
+#lbx-root .lbx-sbx-blk-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 7px; flex-wrap: wrap; }
+#lbx-root .lbx-sbx-blk-head b { font-size: 13px; font-weight: 800; color: var(--lbx-ink); }
+#lbx-root .lbx-sbx-blk-sub { font-size: 11.5px; color: var(--lbx-muted); }
+#lbx-root .lbx-sbx-log {
+	margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; min-height: 64px; box-sizing: border-box;
+	border-radius: 13px; border: 1px solid #DCE4EC; background: #F7FAFC; color: #1E293B;
+	font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 12px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; tab-size: 2;
+}
+#lbx-root .lbx-sbx-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+#lbx-root .lbx-sbx-conns { display: flex; flex-wrap: wrap; gap: 5px; }
+#lbx-root .lbx-sbx-conn { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 8px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); color: var(--lbx-ink); white-space: nowrap; }
+#lbx-root .lbx-sbx-conns .lbx-sbx-empty { flex: 1 1 100%; }
+#lbx-root .lbx-sbx-files { display: flex; flex-direction: column; gap: 8px; }
+#lbx-root .lbx-sbx-fgrp { padding: 9px 11px; border-radius: 12px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); }
+#lbx-root .lbx-sbx-fhead { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 800; color: var(--lbx-ink); margin-bottom: 5px; }
+#lbx-root .lbx-sbx-fdot { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 5px; font-size: 11px; font-weight: 800; font-style: normal; color: #fff; background: #0D9488; }
+#lbx-root .lbx-sbx-fdot-mod { background: #D97706; }
+#lbx-root .lbx-sbx-fdot-del { background: #DC2626; }
+#lbx-root .lbx-sbx-flist { display: flex; flex-wrap: wrap; gap: 4px; }
+#lbx-root .lbx-sbx-flist code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--lbx-card); border: 1px solid var(--lbx-border); color: var(--lbx-ink); word-break: break-all; }
+
+/* ---- 沙箱深色 ---- */
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-hero { background: linear-gradient(160deg, rgba(27, 35, 54, .82), rgba(15, 23, 42, .72)); border-color: rgba(148, 163, 184, .2); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-hero-title { color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-hero-title small { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-hero-sub { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-hero-chips span { background: rgba(148, 163, 184, .1); border-color: rgba(148, 163, 184, .2); color: #cbd5e1; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-card-title { color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-card-sub { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-linkbtn { color: #5eead4; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-linkbtn:hover { background: rgba(45, 212, 191, .12); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-src-tabs { background: rgba(2, 6, 23, .5); border-color: rgba(148, 163, 184, .16); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-src-tab { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-src-tab:hover { color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-src-tab.lbx-sbx-src-on { background: rgba(45, 212, 191, .14); color: #5eead4; box-shadow: inset 0 0 0 1px rgba(45, 212, 191, .35); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-code { background: rgba(2, 6, 23, .55); border-color: rgba(148, 163, 184, .22); color: #E2E8F0; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-code:focus { border-color: #2dd4bf; box-shadow: 0 0 0 3px rgba(45, 212, 191, .16); background: rgba(2, 6, 23, .7); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-code::placeholder { color: #64748B; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-drop { background: rgba(2, 6, 23, .4); border-color: rgba(148, 163, 184, .26); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-drop:hover { border-color: #2dd4bf; background: rgba(45, 212, 191, .08); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-drop-ico { background: rgba(45, 212, 191, .14); color: #5eead4; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-drop-txt b { color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-drop-txt small { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-hint { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-fileinfo { background: rgba(45, 212, 191, .1); border-color: rgba(45, 212, 191, .3); color: #E2E8F0; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-fileinfo button { color: #fca5a5; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-label { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-net { background: rgba(15, 23, 42, .5); border-color: rgba(148, 163, 184, .2); color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-net:hover { border-color: rgba(45, 212, 191, .55); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-net.lbx-sbx-net-on { border-color: #2dd4bf; background: rgba(45, 212, 191, .12); box-shadow: 0 0 0 1px #2dd4bf inset; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-radio { border-color: rgba(148, 163, 184, .42); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-radio::after { background: #2dd4bf; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-net-desc { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-note { background: rgba(2, 6, 23, .38); border-color: rgba(148, 163, 184, .14); color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-field label { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-field .lbx-input { background: rgba(2, 6, 23, .45); border-color: rgba(148, 163, 184, .22); color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-field small { color: #64748B; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-keep { background: rgba(2, 6, 23, .38); border-color: rgba(148, 163, 184, .14); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-keep-txt b { color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-keep-txt small { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-dock { border-top-color: rgba(148, 163, 184, .16); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-dock-info b { color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-dock-info small { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-count { background: rgba(148, 163, 184, .12); border-color: rgba(148, 163, 184, .2); color: #cbd5e1; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-item { background: rgba(15, 23, 42, .45); border-color: rgba(148, 163, 184, .18); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-item:hover { border-color: rgba(45, 212, 191, .5); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-item-on { border-color: #2dd4bf; background: rgba(45, 212, 191, .08); box-shadow: 0 0 0 1px #2dd4bf inset; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-name { color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-idtxt { background: rgba(2, 6, 23, .55); border-color: rgba(148, 163, 184, .2); color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-time { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-mchip { background: rgba(148, 163, 184, .1); border-color: rgba(148, 163, 184, .16); color: #cbd5e1; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-btn-keep { border-color: rgba(45, 212, 191, .35); background: rgba(45, 212, 191, .1); color: #5eead4; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-btn-keep:hover:not(:disabled) { background: rgba(45, 212, 191, .2); border-color: #2dd4bf; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-badge-run { background: rgba(45, 212, 191, .12); color: #5eead4; border-color: rgba(45, 212, 191, .3); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-badge-ok { background: rgba(34, 197, 94, .16); color: #86efac; border-color: rgba(74, 222, 128, .38); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-badge-warn { background: rgba(251, 191, 36, .14); color: #fcd34d; border-color: rgba(251, 191, 36, .36); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-badge-err { background: rgba(248, 113, 113, .14); color: #fca5a5; border-color: rgba(248, 113, 113, .36); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-badge-info { background: rgba(56, 189, 248, .14); color: #7dd3fc; border-color: rgba(56, 189, 248, .34); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-badge-mute { background: rgba(148, 163, 184, .1); color: #94A3B8; border-color: rgba(148, 163, 184, .2); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-empty { background: rgba(2, 6, 23, .34); border-color: rgba(148, 163, 184, .2); color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-empty b { color: #E2E8F0; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-empty small { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-detail-title { color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-err { background: rgba(248, 113, 113, .12); border-color: rgba(248, 113, 113, .3); color: #fca5a5; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-stat { background: rgba(2, 6, 23, .4); border-color: rgba(148, 163, 184, .14); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-stat small { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-stat b { color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-blk-head b { color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-blk-sub { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-log { background: rgba(2, 6, 23, .62); border-color: rgba(148, 163, 184, .2); color: #dbeafe; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-conn { background: rgba(148, 163, 184, .1); border-color: rgba(148, 163, 184, .18); color: #E2E8F0; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-fgrp { background: rgba(2, 6, 23, .4); border-color: rgba(148, 163, 184, .14); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-fhead { color: #E2E8F0; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sbx-flist code { background: rgba(148, 163, 184, .1); border-color: rgba(148, 163, 184, .18); color: #E2E8F0; }
+@media (max-width: 860px) {
+	#lbx-root .lbx-sbx-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	#lbx-root .lbx-sbx-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	#lbx-root .lbx-sbx-two { grid-template-columns: 1fr; gap: 0; }
+}
+@media (max-width: 720px) {
+	#lbx-root .lbx-sbx-nets { grid-template-columns: 1fr; }
+	#lbx-root .lbx-sbx-hero { padding: 14px 14px 13px 18px; gap: 11px; border-radius: 16px; }
+	#lbx-root .lbx-sbx-hero-chips { margin-left: 0; }
+	#lbx-root .lbx-sbx-item { padding: 10px 11px; }
+	#lbx-root .lbx-sbx-item-acts { width: 100%; justify-content: flex-end; }
+	#lbx-root .lbx-sbx-time { margin-left: 0; }
+	#lbx-root .lbx-sbx-log { max-height: 240px; }
+	#lbx-root .lbx-tab { padding: 7px 6px; font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
 	#lbx-root *, #lbx-root *::before, #lbx-root *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

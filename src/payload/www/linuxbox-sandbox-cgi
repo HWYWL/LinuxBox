@@ -1,0 +1,183 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+# LinuxBox 沙箱 CGI（uhttpd /cgi-bin/lbx-sandbox），代理到 /usr/sbin/linuxbox sandbox：
+#   POST /cgi-bin/lbx-sandbox?action=run&net=net&mem=256&cpu=50&timeout=30&name=x[&kind=auto][&keep=1][&url=...]
+#        -> 请求体为脚本/二进制内容（使用 url 时可为空），后台启动沙箱，返回 {"ok":true,"id":"sbxxxxxx",...}
+#   GET  /cgi-bin/lbx-sandbox?action=list                -> 列表 + 实时状态（JSON）
+#   GET  /cgi-bin/lbx-sandbox?action=status&id=sbxxxxxx  -> 单个沙箱状态（JSON）
+#   GET  /cgi-bin/lbx-sandbox?action=log&id=sbxxxxxx     -> {"ok":true,"log":"...","truncated":bool}
+#   POST /cgi-bin/lbx-sandbox?action=stop&id=sbxxxxxx    -> 停止运行中的沙箱
+#   POST /cgi-bin/lbx-sandbox?action=keep&id=sbxxxxxx[&name=新子系统名]  -> 保留为子系统
+#   POST /cgi-bin/lbx-sandbox?action=rm&id=sbxxxxxx      -> 删除沙箱记录/日志
+# 安全：同源校验；id 白名单 ^[a-z0-9-]{4,24}$；所有参数走 argv 数组，不经 shell。
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+
+LBX = "/usr/sbin/linuxbox"
+STATE = "/tmp/run/linuxbox"
+MAX_BODY = 13 * 1024 * 1024
+LOG_TAIL = 128 * 1024
+ID_RE = re.compile(r"^[a-z0-9-]{4,24}$")
+
+
+def split_qs(qs):
+    out = {}
+    for kv in qs.split("&"):
+        if not kv:
+            continue
+        k, _, v = kv.partition("=")
+        out[urllib.parse.unquote_plus(k)] = urllib.parse.unquote_plus(v)
+    return out
+
+
+def reply(status, obj):
+    body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    sys.stdout.write("Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n"
+                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+                     "Content-Length: %d\r\nConnection: close\r\n\r\n" % (status, len(body)))
+    sys.stdout.flush()
+    sys.stdout.buffer.write(body)
+    sys.stdout.buffer.flush()
+    sys.exit(0)
+
+
+def same_origin():
+    origin = os.environ.get("HTTP_ORIGIN", "")
+    host = os.environ.get("HTTP_HOST", "")
+    if not origin or origin == "null" or not host:
+        return True
+    o = urllib.parse.urlparse(origin)
+    return o.netloc.lower() == host.lower()
+
+
+def read_body():
+    try:
+        clen = int(os.environ.get("CONTENT_LENGTH") or 0)
+    except ValueError:
+        clen = 0
+    if clen > MAX_BODY:
+        reply("413 Payload Too Large", {"ok": False, "error": "内容过大（最大 12 MB）"})
+    if clen <= 0:
+        return b""
+    return sys.stdin.buffer.read(clen)
+
+
+def run_lbx(args, data=None, timeout=90):
+    try:
+        p = subprocess.run([LBX] + args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 1, b"", b'{"ok":false,"error":"\xe5\x91\xbd\xe4\xbb\xa4\xe6\x89\xa7\xe8\xa1\x8c\xe8\xb6\x85\xe6\x97\xb6"}'
+    except Exception as e:
+        return 1, b"", json.dumps({"ok": False, "error": "执行失败: %s" % e}, ensure_ascii=False).encode("utf-8")
+    return p.returncode, p.stdout, p.stderr
+
+
+def pass_json(rc, out, err):
+    txt = (out or b"").decode("utf-8", "replace").strip()
+    try:
+        obj = json.loads(txt)
+    except Exception:
+        msg = (err or b"").decode("utf-8", "replace").strip() or txt or "命令执行失败"
+        reply("200 OK", {"ok": False, "error": msg})
+    if rc != 0 and isinstance(obj, dict) and obj.get("ok") is not False:
+        obj["ok"] = False
+    reply("200 OK", obj)
+
+
+def check_id(qs):
+    sid = qs.get("id", "")
+    if not ID_RE.match(sid):
+        reply("400 Bad Request", {"ok": False, "error": "非法沙箱 ID"})
+    return sid
+
+
+def main():
+    if not same_origin():
+        reply("403 Forbidden", {"ok": False, "error": "cross-origin request denied"})
+    method = os.environ.get("REQUEST_METHOD", "GET").upper()
+    qs = split_qs(os.environ.get("QUERY_STRING", ""))
+    action = qs.get("action", "")
+
+    if action == "list":
+        if method != "GET":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        rc, out, err = run_lbx(["sandbox", "list"], timeout=20)
+        if rc != 0 or not out.strip():
+            pass_json(rc, out, err)
+        pass_json(0, out, err)
+
+    if action == "status":
+        if method != "GET":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        sid = check_id(qs)
+        pass_json(*run_lbx(["sandbox", "status", sid], timeout=20))
+
+    if action == "log":
+        if method != "GET":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        sid = check_id(qs)
+        path = os.path.join(STATE, "sandbox-%s.log" % sid)
+        try:
+            size = os.path.getsize(path)
+            with open(path, "rb") as f:
+                if size > LOG_TAIL:
+                    f.seek(size - LOG_TAIL)
+                data = f.read()
+            text = data.decode("utf-8", "replace")
+            reply("200 OK", {"ok": True, "id": sid, "log": text, "size": size, "truncated": size > LOG_TAIL})
+        except FileNotFoundError:
+            reply("200 OK", {"ok": True, "id": sid, "log": "", "size": 0, "truncated": False})
+        except Exception as e:
+            reply("200 OK", {"ok": False, "error": "读取日志失败: %s" % e})
+
+    if action == "run":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        data = read_body()
+        args = ["sandbox", "run"]
+        for key, flag in (("net", "--net"), ("mem", "--mem"), ("cpu", "--cpu"),
+                          ("timeout", "--timeout"), ("name", "--name"), ("kind", "--kind")):
+            v = qs.get(key, "").strip()
+            if v:
+                args += [flag, v]
+        if qs.get("keep", "") in ("1", "true", "on", "yes"):
+            args.append("--keep")
+        url = qs.get("url", "").strip()
+        if url:
+            args += ["--url", url]
+        pass_json(*run_lbx(args, data if not url else b"", timeout=80))
+
+    if action == "stop":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        read_body()
+        sid = check_id(qs)
+        pass_json(*run_lbx(["sandbox", "stop", sid], timeout=30))
+
+    if action == "keep":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        read_body()
+        sid = check_id(qs)
+        args = ["sandbox", "keep", sid]
+        nm = qs.get("name", "").strip()
+        if nm:
+            args.append(nm)
+        pass_json(*run_lbx(args, timeout=60))
+
+    if action == "rm":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        read_body()
+        sid = check_id(qs)
+        pass_json(*run_lbx(["sandbox", "rm", sid], timeout=30))
+
+    reply("400 Bad Request", {"ok": False, "error": "unknown action"})
+
+
+if __name__ == "__main__":
+    main()

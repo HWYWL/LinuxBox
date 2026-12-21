@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.6.0 (2026-12-21)
+
+- **新增「沙箱」标签页（顶部第三个导航）**：在 OpenWrt 上一次性隔离运行脚本或二进制，全部基于 LinuxBox 底层能力（netns / veth / chroot / cgroup v2 / rootfs 下载与校验），不依赖商店应用
+  - 输入：粘贴脚本、上传文件（脚本或 ELF 二进制，最大 12 MB）、http(s) URL 由宿主下载；自动识别 shebang（`#!/bin/sh`、`#!/usr/bin/env python3` 等）与 ELF
+  - 网络模式三选：`none` 完全断网（仅 lo）、`net` 仅出网（nft 阻断局域网/路由器管理页/私网网段）、`lan` 接入 br-lan 走 DHCP
+  - 资源限制：内存 32–4096 MB（OOM 识别）、CPU 1%–800%（相对单核）、超时 1–3600 秒；cgroup v2 `memory.max/swap.max=0/cpu.max/oom.group` + `cgroup.kill`
+  - 实时观测：输出日志约 1 秒自动刷新、退出码/耗时/峰值内存/CPU 时间/网络收发/IP、网络访问记录（netns conntrack 采样）、文件变更（新增/修改/删除，对比基础 rootfs 快照）
+  - 退出即销毁（rootfs、netns、veth、挂载、cgroup 全部清理）；勾选「退出后保留环境」后可一键「保留为子系统」（默认关闭开机自启，写入 alpine 3.22.8 配置，可在子系统页启动/终端/SSH），或直接跳转到新子系统
+  - 基础环境 Alpine 3.22.8 minirootfs 首次运行自动下载并 SHA256 校验，缓存复用；同时最多运行 4 个沙箱
+  - 后端 `src/payload/usr/libexec/linuxbox/sandbox.sh`（`linuxbox sandbox run|list|status|stop|keep|rm`，worker 后台执行、独立状态 JSON 与日志）；CGI `/cgi-bin/lbx-sandbox`（同源校验，参数走 argv）；安装/卸载/清理与构建脚本同步接入 `lbx-sandbox` 软链
+  - 前端：顶部切换栏扩为三列（子系统 / 运行环境安装器 / 沙箱），`#tab=sandbox` 可直达；表单卡 + 运行记录 + 详情面板（统计、输出、网络访问、文件变更），浅色/深色主题与移动端适配
+- 版本 0.5.12 → 0.6.0
+
 ## v0.5.12 (2026-12-21)
 
 - **仪表盘**：CPU 实时与磁盘空间卡片互换位置（顺序：CPU 实时、内存、磁盘空间、子系统 rootfs）；卡片配色改为按类型绑定，换序后圆环/图标/进度条/折线颜色保持不变

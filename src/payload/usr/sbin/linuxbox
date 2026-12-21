@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.5.12
+VERSION=0.6.0
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
@@ -18,6 +18,7 @@ DEFAULT_CFG=/usr/libexec/linuxbox/config.default
 CATALOG=/usr/libexec/linuxbox/catalog.sh
 DISKS_SH=/usr/libexec/linuxbox/disks.sh
 INSTALLER=/usr/libexec/linuxbox/install.sh
+SBX_SH=/usr/libexec/linuxbox/sandbox.sh
 
 log() { logger -t linuxbox "$*" 2>/dev/null || true; }
 info() { echo "$*"; }
@@ -26,6 +27,7 @@ err() { echo "错误: $*" >&2; }
 [ -f "$CFG_FILE" ] || [ ! -f "$DEFAULT_CFG" ] || cp "$DEFAULT_CFG" "$CFG_FILE" 2>/dev/null || true
 [ -f "$CATALOG" ] && . "$CATALOG"
 [ -f "$DISKS_SH" ] && . "$DISKS_SH"
+[ -f "$SBX_SH" ] && . "$SBX_SH"
 
 cfg() {
 	local v
@@ -806,6 +808,7 @@ term_setup_cgi() {
 	ln -sf ../linuxbox-term-cgi /www/cgi-bin/lbx-term 2>/dev/null || true
 	[ -f /www/linuxbox-backup-cgi ] && { chmod 755 /www/linuxbox-backup-cgi 2>/dev/null || true; ln -sf ../linuxbox-backup-cgi /www/cgi-bin/lbx-backup 2>/dev/null || true; }
 	[ -f /www/linuxbox-files-cgi ] && { chmod 755 /www/linuxbox-files-cgi 2>/dev/null || true; ln -sf ../linuxbox-files-cgi /www/cgi-bin/lbx-files 2>/dev/null || true; }
+	[ -f /www/linuxbox-sandbox-cgi ] && { chmod 755 /www/linuxbox-sandbox-cgi 2>/dev/null || true; ln -sf ../linuxbox-sandbox-cgi /www/cgi-bin/lbx-sandbox 2>/dev/null || true; }
 	[ -f /etc/config/uhttpd ] || return 0
 	command -v uci >/dev/null 2>&1 || return 0
 	cur=$(uci -q get uhttpd.main.cgi_prefix 2>/dev/null)
@@ -3007,7 +3010,8 @@ cmd_uninstall() {
 		fi
 		rm -f /usr/lib/opkg/meta/linuxbox.json /lib/apk/meta/linuxbox.json \
 			/www/luci-static/resources/app-icons/linuxbox.png /tmp/cache/istore/installed.json \
-			/www/cgi-bin/lbx-term 2>/dev/null || true
+			/www/cgi-bin/lbx-term /www/cgi-bin/lbx-backup /www/cgi-bin/lbx-files /www/cgi-bin/lbx-sandbox \
+			/www/linuxbox-term-cgi /www/linuxbox-backup-cgi /www/linuxbox-files-cgi /www/linuxbox-sandbox-cgi 2>/dev/null || true
 		rm -rf "$STATE_DIR" /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null
 		rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true
 		[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
@@ -3019,7 +3023,7 @@ cmd_uninstall() {
 	rm -f /usr/share/luci/menu.d/luci-app-linuxbox.json
 	rm -f /usr/share/rpcd/acl.d/luci-app-linuxbox.json
 	rm -rf /www/luci-static/resources/view/linuxbox
-	rm -f /www/linuxbox-term-cgi /www/cgi-bin/lbx-term
+	rm -f /www/linuxbox-term-cgi /www/cgi-bin/lbx-term /www/linuxbox-backup-cgi /www/cgi-bin/lbx-backup /www/linuxbox-files-cgi /www/cgi-bin/lbx-files /www/linuxbox-sandbox-cgi /www/cgi-bin/lbx-sandbox
 	rm -f /www/luci-static/resources/app-icons/linuxbox.svg
 	rm -f /usr/lib/opkg/meta/linuxbox.json /lib/apk/meta/linuxbox.json \
 		/www/luci-static/resources/app-icons/linuxbox.png /tmp/cache/istore/installed.json 2>/dev/null || true
@@ -3077,6 +3081,10 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
                                 后台安装/重装指定系统（progress 见 info）
                                 硬盘ID 来自 disks（如 internal、mnt:/mnt/sdb1、dev:/dev/sdb1）
   install-stop                  取消正在进行的安装任务
+  sandbox [run|list|stop|keep|rm|help]
+                                一次性隔离沙箱：粘贴/上传/URL 脚本或二进制，在独立 netns + chroot + cgroup 中运行
+                                run 参数：--net none|net|lan --mem MB --cpu % --timeout 秒 --name 名称
+                                          --kind auto|sh|exec --keep --url URL（默认从 stdin 读取内容）
   uninstall [--keep-data]       卸载并清理网络、页面与文件
   version                       版本号
 EOF
@@ -3134,6 +3142,8 @@ case "$1" in
 	info) shift; cmd_info "$@" ;;
 	install) shift; cmd_install "$@" ;;
 	install-stop) shift; cmd_install_stop "$@" ;;
+	sandbox) shift; cmd_sandbox "$@" ;;
+	sandbox-worker) shift; cmd_sandbox_worker "$@" ;;
 	uninstall) shift; cmd_uninstall "$@" ;;
 	list) shift; cmd_list "$@" ;;
 	add) shift; cmd_add "$@" ;;
