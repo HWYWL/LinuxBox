@@ -6,6 +6,10 @@ VERSION=0.4.0
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
+# 卸载重装 / 清空 /tmp 后目录可能不存在：任何命令（含参数解析）都依赖它，提前创建
+mkdir -p "$STATE_DIR" 2>/dev/null || true
+# 参数重构时用于占位空参数（否则 for 循环按 IFS 分词会吞掉空串，导致后续参数错位）
+LBX_EMPTY_MARK='__LBX_EMPTY_ARG_9f3a1c__'
 TERM_DIR="$STATE_DIR/term"   # sub_locate 后同步为 $STATE_DIR/term
 TERM_IDLE=120
 TERM_SRV=/usr/libexec/linuxbox/lbx-term-py.py
@@ -224,6 +228,8 @@ lbx_parse_n() {
 		fi
 		[ -n "$out" ] && out="$out
 "
+		# 空参数用哨兵占位，避免重构时被 IFS 分词吞掉
+		[ -n "$a" ] || a="$LBX_EMPTY_MARK"
 		out="$out$a"
 		shift
 	done
@@ -3082,6 +3088,7 @@ _IFS_SAVE="$IFS"
 IFS='
 '
 for _a in $_LBX_ARGS; do
+	[ "$_a" = "$LBX_EMPTY_MARK" ] && _a=""
 	set -- "$@" "$_a"
 done
 IFS="$_IFS_SAVE"
