@@ -1232,12 +1232,6 @@ function noteIconSVG(warn) {
 		'<circle cx="12" cy="12" r="9.2"/><path d="M12 11v5.5"/><circle cx="12" cy="7.6" r=".7" fill="currentColor"/></svg>';
 }
 
-function waveSVG(size) {
-	var s = size || 42;
-	return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-		'<path d="M14 44c4-8 4-14 0-20M26 48c6-9 6-17 0-27M38 48c6-9 6-17 0-27M50 44c4-8 4-14 0-20"/></svg>';
-}
-
 return view.extend({
 
 	/* 顶部切换栏：子系统 / 运行环境安装器 */
@@ -3317,7 +3311,6 @@ return view.extend({
 		el.btnStop = E('button', { 'class': 'lbx-btn', type: 'button', id: 'lbx-btn-stop' }, '停止');
 		el.btnRestart = E('button', { 'class': 'lbx-btn', type: 'button', id: 'lbx-btn-restart' }, '重启');
 		el.btnRefresh = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-btn-refresh' }, '刷新');
-		el.btnUninstall = E('button', { 'class': 'lbx-btn lbx-btn-danger-ghost', type: 'button', id: 'lbx-btn-uninstall' }, '卸载 LinuxBox');
 		el.cmdIp = E('b', {}, '—');
 		el.cmdIp2 = E('b', {}, '—');
 
@@ -3330,10 +3323,6 @@ return view.extend({
 				E('div', {}, [ E('span', {}, '子系统 IP'), E('code', { 'class': 'lbx-code' }, [ el.cmdIp ]) ]),
 				E('div', {}, [ E('span', {}, 'SSH 命令'), E('code', { 'class': 'lbx-code' }, [ 'ssh root@', el.cmdIp2 ]) ]),
 				E('div', {}, [ E('span', {}, '终端入口'), E('code', { 'class': 'lbx-code' }, 'linuxbox shell') ])
-			]),
-			E('div', { 'class': 'lbx-danger-zone' }, [
-				E('div', { 'class': 'lbx-hint' }, '卸载会删除 rootfs、数据目录、独立网络与 LuCI 页面。'),
-				el.btnUninstall
 			])
 		]);
 
@@ -3954,7 +3943,7 @@ return view.extend({
 		if (this.isJobRunning()) { this.toast('安装任务进行中，暂时无法删除子系统', 'warn', 3000); return; }
 		if (this.state.failCount >= 2) { this.toast('状态可能已过期，请先点击「刷新」', 'warn', 3000); return; }
 		if (this._subs && this._subs.length === 1) {
-			this.toast('这是唯一的子系统，不能删除；如需移除整个程序请使用「卸载程序」', 'warn', 4200);
+			this.toast('这是唯一的子系统，不能删除；如需移除整个程序，请在软件包管理或 iStore 中卸载 LinuxBox', 'warn', 4200);
 			return;
 		}
 		var sid = info.sub_id || this.subId || 'linuxbox';
@@ -4396,13 +4385,6 @@ return view.extend({
 		/* 网络与自启属于当前子系统，切换子系统时随页面重载重新拉取 */
 		this.syncNetwork();
 		this.loadAutostart();
-		this.el.btnUninstall.addEventListener('click', function() {
-			if (self.isBusy() || self.isJobRunning()) return;
-			self.modalConfirm('卸载 LinuxBox', '将删除子系统 rootfs、数据目录、独立网络与 LuCI 页面，此操作不可恢复。', '确认卸载', 'danger', function() {
-				self.uninstall();
-			}, '取消');
-		});
-
 		/* 弹窗：Esc / Tab 焦点陷阱 / 遮罩 pointerdown+click 双重判定 */
 		this.el.modal.addEventListener('keydown', function(ev) { self.onModalKey(ev); });
 		this.el.modal.addEventListener('pointerdown', function(ev) { self._modalDown = (ev.target === self.el.modal); });
@@ -4829,8 +4811,6 @@ return view.extend({
 		el.btnStart.disabled = lock || job || !installed || running;
 		el.btnStop.disabled = lock || job || !installed || !running;
 		el.btnRestart.disabled = lock || job || !installed || !running;
-		/* 卸载不依赖是否装有子系统：未装系统时也应能卸载程序本身 */
-		el.btnUninstall.disabled = lock || job;
 		el.btnPasswd.disabled = lock || job || !installed || this.state.busy === 'passwd';
 		setText(el.btnPasswd, this.state.busy === 'passwd' ? '正在修改…' : '修改 root 密码');
 		el.pwInput.disabled = !installed || this.state.busy === 'passwd' || stale;
@@ -6266,77 +6246,6 @@ return view.extend({
 			self.toast('操作失败：' + String(err && err.message ? err.message : err), 'err', 5000);
 			self.refresh(false);
 		});
-	},
-
-	uninstall: function() {
-		var self = this;
-		if (this.state.busy) return;
-		this.setBusy('uninstall');
-		var token = this.state.busyToken;
-		var settled = false;
-		this.toast('正在卸载 LinuxBox…', 'info', 2500);
-
-		function finish() {
-			if (settled || token !== self.state.busyToken) return;
-			settled = true;
-			self.clearBusy();
-			self._teardown();
-			self._draftClear();
-			try { sessionStorage.removeItem(SNAP_KEY); } catch (e) { /* ignore */ }
-			var root = document.getElementById('lbx-root');
-			if (!root) return;
-			root.setAttribute('aria-busy', 'false');
-			/* 保留页面内联样式（#lbx-root 作用域），否则欢迎卡会失去样式 */
-			var styleEl = root.querySelector('style');
-			var styleHtml = styleEl ? styleEl.outerHTML : '';
-			root.innerHTML = styleHtml +
-				'<div class="lbx-card lbx-uninstalled">' +
-					'<div class="lbx-uninstalled-ico" aria-hidden="true">' + waveSVG(44) + '</div>' +
-					'<div class="lbx-h2 lbx-uninstalled-title">LinuxBox 已卸载</div>' +
-					'<div class="lbx-muted lbx-uninstalled-sub">rootfs、数据目录、虚拟网络与页面文件均已清理。可重新运行安装包再次安装。</div>' +
-					'<button type="button" class="lbx-btn" id="lbx-reload">返回管理首页</button>' +
-				'</div>';
-			var rb = document.getElementById('lbx-reload');
-			if (rb) rb.addEventListener('click', function() {
-				/* 页面文件已随卸载删除，直接回 LuCI 管理首页而不是刷新已不存在的路由 */
-				var i = location.pathname.indexOf('/cgi-bin/luci');
-				if (i >= 0) location.href = location.pathname.slice(0, i) + '/cgi-bin/luci/';
-				else location.reload();
-			});
-		}
-
-		function fail(msg) {
-			if (settled || token !== self.state.busyToken) return;
-			settled = true;
-			self.clearBusy();
-			self.toast('卸载失败：' + (msg || '未知错误'), 'err', 5000);
-			if (document.getElementById('lbx-root')) self.refresh(false);
-		}
-
-		/* 卸载会移除页面文件并重载 rpcd，fs.exec 的响应可能中途丢失：
-		   以页面文件是否仍可访问作为完成依据，避免界面卡在“正在卸载”。 */
-		fs.exec('/usr/sbin/linuxbox', ['uninstall']).then(function(res) {
-			if (res && res.code === 0) finish();
-			else fail(((res && (res.stderr || res.stdout)) || '').trim().split('\n').pop());
-		}).catch(function() { /* 连接被 rpcd 重载中断，交给页面探活判定 */ });
-
-		var deadline = Date.now() + 45000;
-		function probe() {
-			if (settled || token !== self.state.busyToken) return;
-			fetch('/luci-static/resources/view/linuxbox/' + LBX_VIEW_FILE + '?lbx-probe=' + Date.now(), { method: 'HEAD', cache: 'no-store' })
-				.then(function(r) {
-					if (settled || token !== self.state.busyToken) return;
-					if (!r.ok) { finish(); return; }
-					if (Date.now() > deadline) { fail('卸载超时，请刷新页面确认'); return; }
-					setTimeout(probe, 600);
-				})
-				.catch(function() {
-					if (settled || token !== self.state.busyToken) return;
-					if (Date.now() > deadline) { fail('网络连接异常，请刷新页面确认'); return; }
-					setTimeout(probe, 600);
-				});
-		}
-		setTimeout(probe, 400);
 	},
 
 	confirmInstall: function() {
@@ -7953,16 +7862,9 @@ return view.extend({
 #lbx-root .lbx-kv > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 11px; border-radius: 10px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); font-size: 12.5px; }
 #lbx-root .lbx-kv span { color: var(--lbx-muted); flex: 0 0 auto; }
 #lbx-root .lbx-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; color: var(--lbx-ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-#lbx-root .lbx-danger-zone { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding-top: 13px; border-top: 1px dashed var(--lbx-border); flex-wrap: wrap; }
 #lbx-root .lbx-foot { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 0 4px; font-size: 12px; color: var(--lbx-muted); }
 #lbx-root .lbx-foot-sep { margin: 0 6px; opacity: .5; }
 #lbx-root .lbx-updated { font-variant-numeric: tabular-nums; }
-
-/* ---------- 卸载完成 ---------- */
-#lbx-root .lbx-uninstalled { padding: 36px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
-#lbx-root .lbx-uninstalled-ico { color: var(--lbx-accent); }
-#lbx-root .lbx-uninstalled-title { justify-content: center; font-size: 19px; }
-#lbx-root .lbx-uninstalled-sub { max-width: 480px; }
 
 /* ---------- Toast / Modal ---------- */
 #lbx-root .lbx-toast { position: fixed; right: 22px; bottom: 22px; z-index: 9999; max-width: min(460px, calc(100vw - 44px)); padding: 11px 16px; border-radius: 12px; background: #2c2f34; color: #f4f6f9; font-size: 13px; font-weight: 600; line-height: 1.5; box-shadow: 0 16px 40px rgba(20, 22, 25, .4); border: 1px solid rgba(255, 255, 255, .14); opacity: 0; transform: translateY(14px) scale(.985); transform-origin: bottom right; pointer-events: none; transition: opacity .4s ease, transform .4s ease; word-break: break-word; }

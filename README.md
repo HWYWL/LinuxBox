@@ -59,7 +59,7 @@
 | 深链/记忆 | `?lbxsub=<id>` 直达指定子系统；选择会记到 localStorage，下次自动恢复 |
 | 命令行 | `linuxbox list` 查看；`linuxbox -n <id|名称> start\|stop\|status\|shell\|exec\|info` |
 | 新建/删除 | `linuxbox add <名称>`；`linuxbox remove <id> [--keep-data]` |
-| 页面删除 | 子系统页顶部「打开终端」右侧的「**删除子系统**」按钮：二次确认后自动停止（若运行中）并永久删除当前子系统的 rootfs、数据目录、配置与独立网络（唯一子系统不可删除，请用「卸载程序」）；同时清理数据卷中对该子系统的引用（仅指向它的卷会被移除，源目录保留）；`--keep-data` 仅删配置保留数据目录 |
+| 页面删除 | 子系统页顶部「打开终端」右侧的「**删除子系统**」按钮：二次确认后自动停止（若运行中）并永久删除当前子系统的 rootfs、数据目录、配置与独立网络（唯一子系统不可删除，可在软件包管理或 iStore 中卸载 LinuxBox）；同时清理数据卷中对该子系统的引用（仅指向它的卷会被移除，源目录保留）；`--keep-data` 仅删配置保留数据目录 |
 | 旧配置迁移 | `linuxbox migrate`（把 `linuxbox.main` 迁成 `sub_linuxbox`） |
 
 每个子系统可单独配置网络（DHCP / 静态 IP / 仅网关）与启动自启项（支持依赖、端口等待、常驻守护）；页面「网络模式」「启动自启项」两张卡片直接管理，命令行对应 `linuxbox network set …` 与 `linuxbox autostart add|del|run|log`。
@@ -80,7 +80,7 @@
 | **SSH 终端弹窗 · 最大化** | **SSH 终端弹窗 · 还原** |
 | ![SSH 终端 · 最大化](docs/screenshots/terminal-desktop-max.png) | 点击标题栏右侧「还原」按钮回到普通尺寸 |
 
-> 截图来自 OpenWrt 24.10.8（x86_64）实测环境，页面为 `服务 → LinuxBox 子系统`：顶部显示运行状态、独立 IP、SSH 命令、「打开终端」按钮与「开源地址」入口，中部为 CPU / 内存 / 磁盘 / rootfs 实时仪表盘与 9 个发行版卡片（全部平铺展示，说明 / 特性标签 / 版本数 / 已安装版本直接可见），下方可选择版本、安装硬盘与 root 密码，并管理电源、网络与卸载。
+> 截图来自 OpenWrt 24.10.8（x86_64）实测环境，页面为 `服务 → LinuxBox 子系统`：顶部显示运行状态、独立 IP、SSH 命令、「打开终端」按钮与「开源地址」入口，中部为 CPU / 内存 / 磁盘 / rootfs 实时仪表盘与 9 个发行版卡片（全部平铺展示，说明 / 特性标签 / 版本数 / 已安装版本直接可见），下方可选择版本、安装硬盘与 root 密码，并管理电源与网络。
 >
 > 页面交互（v0.2.21 重写）：操作乐观反馈 + 结果确认、安装任务日志贴底跟随与取消、状态读取失败时的过期提示与危险操作保护、草稿选择与页面快照恢复、粘性安装栏（移动端自适应）、顶部「打开终端」弹窗（内嵌 xterm.js 真终端 + 子系统 PTY，自动登录子系统的交互式 shell，可直接在其中输入命令、Tab 补全、历史、作业控制与 Ctrl+C，只能点右上角按钮关闭，标题栏带最大化/还原按钮）、完整键盘与读屏无障碍（弹窗焦点陷阱、Esc 归还焦点、提示气泡）、浅色 / 深色主题与 `prefers-reduced-motion` 支持。
 >
@@ -143,7 +143,7 @@
 
 ## 特性
 
-- **LuCI 页面**（`服务 → LinuxBox 子系统`）：实时仪表盘（CPU 折线、内存/磁盘/rootfs 占用环）、系统与版本卡片、安装进度与终端日志、顶部「打开终端」内嵌 xterm.js 的子系统 SSH 终端弹窗（自动登录交互式 shell，支持 Tab 补全 / 历史 / 作业控制 / Ctrl+C / 全屏程序，鼠标选区自动复制并提示「已复制」、右键菜单复制/粘贴/全选/清屏、Ctrl+Shift+C/V、底部快捷键条）、root 密码修改、启动/停止/重启/卸载。
+- **LuCI 页面**（`服务 → LinuxBox 子系统`）：实时仪表盘（CPU 折线、内存/磁盘/rootfs 占用环）、系统与版本卡片、安装进度与终端日志、顶部「打开终端」内嵌 xterm.js 的子系统 SSH 终端弹窗（自动登录交互式 shell，支持 Tab 补全 / 历史 / 作业控制 / Ctrl+C / 全屏程序，鼠标选区自动复制并提示「已复制」、右键菜单复制/粘贴/全选/清屏、Ctrl+Shift+C/V、底部快捷键条）、root 密码修改、启动/停止/重启。
 - **顶部导航切换「子系统 / 运行环境安装器 / 沙箱 / 存储」**：同一页面顶部切换栏切换四个界面（带滑动指示条、键盘 ←/→、`#tab=runtime` / `#tab=sandbox` / `#tab=storage` 记忆与深链）；「运行环境安装器」一键把 Python / Node.js / Go / Rust / Zig / Java / Deno / Bun / LuaJIT / PHP 安装到数据盘（原独立 runtime-env 应用已并入本仓库，随 LinuxBox 一并发布）；「沙箱」一次性隔离运行脚本/二进制；「存储」管理数据卷（bind mount）与容量清理
 - **自动识别硬盘、下拉选择安装位置**：自动扫描内置存储（OpenWrt 系统盘）与已插入的硬盘/分区，页面下拉框直接选择装在哪块盘；未挂载的 ext4 / f2fs 分区会在安装时自动挂载并配置开机自动挂载，切换硬盘成功后自动清理原硬盘上的 LinuxBox 数据。
 - **选完即装**：选择系统与版本 → 确认 → 后台立即开始安装，页面实时显示百分比、步骤条与日志，可随时取消。
@@ -240,7 +240,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 - 软件包登记进系统包数据库（`opkg list-installed` / `apk info` 可见 `luci-app-linuxbox` 与 `app-meta-linuxbox`）；
 - iStore 应用清单与会图标随 `app-meta-linuxbox` 包安装，并自动把 `/tmp/run/istore-meta` 软链指向宿主 meta 目录、清 iStore 已安装缓存。
 
-因此装完后 **iStore → 已安装** 会直接出现「LinuxBox 子系统」卡片，点「打开」进入 LuCI 页面；卡片上的「卸载」也可以正常使用（会先停止子系统并清理虚拟网络与数据目录，再移除两个软件包）；页面上的「卸载」按钮和 `linuxbox uninstall` 同样可用。
+因此装完后 **iStore → 已安装** 会直接出现「LinuxBox 子系统」卡片，点「打开」进入 LuCI 页面；卡片上的「卸载」也可以正常使用（会先停止子系统并清理虚拟网络与数据目录，再移除两个软件包）；命令行 `linuxbox uninstall` 同样可用（页面内不再提供卸载按钮，避免误触）。
 
 ### 软件包（上架 iStore 官方商店用）
 
@@ -263,7 +263,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 > 说明：
 > - 主包仅依赖 `luci-base`（系统已装 LuCI 时即满足），其余运行依赖（`ip-full`、`kmod-veth`、`curl`、`xz-utils` 等）仍由安装器在首次安装子系统时自动补齐。
 > - `.apk` 为未签名包，适用于 iStore 手动安装（iStore 使用 `apk add --allow-untrusted`）或手动 `apk add --allow-untrusted`；正式上架需由 iStore 仓库统一签名。
-> - `.run`、`.ipk`、`.apk` 都是包管理安装；无论从页面「卸载」、命令行 `linuxbox uninstall` 还是 iStore 卡片「卸载」，都会停止子系统、清理 netns/veth 与数据目录，再移除软件包（升级时不会清理数据目录）。
+> - `.run`、`.ipk`、`.apk` 都是包管理安装；无论从命令行 `linuxbox uninstall` 还是 iStore 卡片「卸载」，都会停止子系统、清理 netns/veth 与数据目录，再移除软件包（升级时不会清理数据目录）。
 
 **上架到 iStore 官方商店**（已完成，可复用本仓库文件）：
 
