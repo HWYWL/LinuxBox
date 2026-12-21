@@ -9,7 +9,7 @@
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.5.7
+VERSION=0.5.8
 # 从 LuCI(rpcd) 启动时可能继承 umask 077，统一为 022，避免 rootfs 内文件（resolv.conf 等）只有 root 可读
 umask 022
 PKG_DIR=/usr/libexec/linuxbox
@@ -647,10 +647,10 @@ EOF
 		ubuntu)
 			for f in "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources" "$ROOTFS/etc/apt/sources.list"; do
 				[ -f "$f" ] || continue
-				sed -i \
-					-e 's|http://archive.ubuntu.com/ubuntu/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu/|g' \
-					-e 's|http://security.ubuntu.com/ubuntu/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu/|g' \
-					-e 's|http://ports.ubuntu.com/ubuntu-ports/|http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/|g' \
+				# ubuntu-base 精简根文件系统不含 ca-certificates，先走 HTTP 源（apt 仍有 GPG 校验）安装组件，成功后再升级为 HTTPS
+				sed -i -E \
+					-e 's#https?://(archive|security)\.ubuntu\.com/ubuntu/#http://mirrors.ustc.edu.cn/ubuntu/#g' \
+					-e 's#https?://ports\.ubuntu\.com/ubuntu-ports/#http://mirrors.ustc.edu.cn/ubuntu-ports/#g' \
 					"$f"
 			done
 			;;
@@ -895,30 +895,54 @@ if [ "$IMG_FAMILY" = "alpine" ]; then
 	run_pm "apk 安装" "apk add --no-cache openssh-server iproute2 curl ca-certificates" \
 		|| job_fail "apk 安装 openssh-server 等组件失败"
 elif [ "$IMG_FAMILY" = "ubuntu" ] || [ "$IMG_FAMILY" = "debian" ]; then
+	# ubuntu-base / debian 精简 rootfs 不含 ca-certificates，直接走 HTTPS 会证书校验失败，
+	# 而清华源对 HTTP 的 apt 请求又可能触发 WAF 403；所以先用 HTTP 镜像轮换安装（apt 仍有 GPG 校验），
+	# 组件装好（含 ca-certificates）后再把软件源升级为 HTTPS
+	if [ "$IMG_FAMILY" = "ubuntu" ]; then
+		APT_MIRRORS="http://mirrors.ustc.edu.cn http://mirrors.aliyun.com http://mirrors.nju.edu.cn http://mirrors.tuna.tsinghua.edu.cn"
+	else
+		APT_MIRRORS="http://mirrors.ustc.edu.cn http://mirrors.aliyun.com https://mirrors.tuna.tsinghua.edu.cn https://mirrors.bfsu.edu.cn"
+	fi
+	apt_set_mirror() {
+		_m="$1"
+		for _f in "$ROOTFS"/etc/apt/sources.list "$ROOTFS"/etc/apt/sources.list.d/*.list "$ROOTFS"/etc/apt/sources.list.d/*.sources; do
+			[ -f "$_f" ] || continue
+			sed -i -E "s#https?://[^/[:space:]]+/(ubuntu-ports|ubuntu|debian-security|debian)#${_m}/\1#g" "$_f"
+		done
+	}
 	# apt-get update 在 DNS 解析失败时退出码仍为 0（仅打印警告），
-	# 因此每次尝试都先 update 再 install，install 失败则整体重试，保证软件包列表重新拉取
-	apt_ok=0; apt_i=1
-	while [ "$apt_i" -le 3 ]; do
-		if [ "$apt_i" -eq 1 ]; then
-			job_set packages 72 "apt-get update ..."
-		else
-			job_set packages 80 "重试 apt-get update / 安装组件（第 $apt_i 次）..."
-		fi
+	# 因此每次都先 update 再 install，以 install 成功作为该源可用判据
+	apt_ok=0; apt_n=0
+	apt_all="$APT_MIRRORS"
+	for _m in $apt_all; do
+		apt_n=$((apt_n + 1))
+		apt_set_mirror "$_m"
+		job_set packages 72 "apt-get update（第 $apt_n 个源 $_m）..."
 		"$STATUS_CLI" exec $SUBARG "DEBIAN_FRONTEND=noninteractive apt-get update" >>"$LOG" 2>&1
-		if [ "$apt_i" -eq 1 ]; then
-			job_set packages 80 "安装 openssh-server / iproute2 / curl（约 1 分钟）..."
-		fi
+		job_set packages 80 "安装 openssh-server / iproute2 / curl（第 $apt_n 个源，约 1 分钟）..."
 		if "$STATUS_CLI" exec $SUBARG "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-client openssh-server iproute2 curl ca-certificates iputils-ping" >>"$LOG" 2>&1; then
 			apt_ok=1
+			job_log "组件安装成功（软件源：$_m）"
 			break
 		fi
-		apt_i=$((apt_i + 1))
-		if [ "$apt_i" -le 3 ]; then
-			job_log "apt 安装失败，3 秒后重试（第 $apt_i 次）..."
-			sleep 3
-		fi
+		job_log "软件源 $_m 不可用，切换下一个镜像源重试..."
+		sleep 2
 	done
 	[ "$apt_ok" = 1 ] || job_fail "apt 安装 openssh-server 等组件失败（请检查网络与镜像源）"
+	if [ "$apt_ok" = 1 ] && [ -f "$ROOTFS/etc/ssl/certs/ca-certificates.crt" ]; then
+		case "$_m" in
+		http://*)
+			_https="https://${_m#http://}"
+			apt_set_mirror "$_https"
+			if "$STATUS_CLI" exec $SUBARG "DEBIAN_FRONTEND=noninteractive apt-get update" >>"$LOG" 2>&1; then
+				job_log "软件源已切换为 HTTPS：$_https"
+			else
+				apt_set_mirror "$_m"
+				job_log "HTTPS 源不可用，保留 HTTP 源：$_m"
+			fi
+			;;
+		esac
+	fi
 fi
 if [ "$IMG_FAMILY" = "fedora" ] || [ "$IMG_FAMILY" = "rocky" ] || [ "$IMG_FAMILY" = "openeuler" ] || [ "$IMG_FAMILY" = "anolis" ]; then
 	RPM_PM="dnf"
