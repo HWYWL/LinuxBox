@@ -3,7 +3,7 @@
 'require fs';
 
 /* 页面脚本版本：与后台 linuxbox version 比对；不一致时提示刷新，避免长开标签页继续跑旧脚本 */
-var LBX_UI_VERSION = '0.5.11';
+var LBX_UI_VERSION = '0.5.12';
 var LBX_VIEW_FILE = 'main_v' + LBX_UI_VERSION.replace(/\./g, '') + '.js';
 
 function createRuntimeInstallerView() {
@@ -1508,6 +1508,10 @@ return view.extend({
 			cpuHist: [],
 			cpuNow: null,
 			jobPrevRunning: false,
+			jobDoneSig: (info.job && info.job.done) ? [
+				info.job.started_at || '', info.job.os || '', info.job.ver || '',
+				info.job.ok ? '1' : '0', info.job.phase || ''
+			].join('|') : '',
 			jobLogText: '',
 			jobLogStick: true,
 			focusJobOnShow: false,
@@ -1653,7 +1657,7 @@ return view.extend({
 			body.innerHTML = bodyHTML;
 			var foot = E('div', { 'class': 'lbx-tile-foot' });
 			foot.innerHTML = footerHTML || '';
-			return E('div', { 'class': 'lbx-tile', id: 'lbx-tile-' + id }, [ head, body, foot ]);
+			return E('div', { 'class': 'lbx-tile lbx-tile-' + id, id: 'lbx-tile-' + id }, [ head, body, foot ]);
 		}
 
 		var diskBody =
@@ -1705,9 +1709,9 @@ return view.extend({
 			'</div>';
 
 		var tiles = E('div', { 'class': 'lbx-tiles' }, [
-			makeTile('disk', '磁盘空间', 'disk', diskBody, '<span id="lbx-disk-sub">—</span>'),
-			makeTile('mem', '内存', 'mem', memBody, '<span id="lbx-mem-sub">—</span>'),
 			makeTile('cpu', 'CPU 实时', 'cpu', cpuBody, '<span id="lbx-cpu-sub">—</span>'),
+			makeTile('mem', '内存', 'mem', memBody, '<span id="lbx-mem-sub">—</span>'),
+			makeTile('disk', '磁盘空间', 'disk', diskBody, '<span id="lbx-disk-sub">—</span>'),
 			makeTile('root', '子系统 rootfs', 'box', rootBody, '<span id="lbx-root-sub">—</span>')
 		]);
 
@@ -2082,12 +2086,19 @@ return view.extend({
 		]);
 		el.tabRt = E('div', { 'class': 'lbx-tabs-panel lbx-tab-rt', id: 'lbx-tab-runtime', hidden: '' });
 
-		/* 顶部切换栏（子系统 ↔ 运行环境安装器），位置在 Hero 之上 */
-		var tabBar = E('nav', { 'class': 'lbx-tabbar', 'aria-label': 'LinuxBox 功能切换' }, [
+		/* 品牌标题栏（LinuxBox 版本 + 主题切换），不吸顶 */
+		var tabBar = E('div', { 'class': 'lbx-tabbar' }, [
 			E('div', { 'class': 'lbx-tabbar-brand' }, [
 				E('span', { 'class': 'lbx-tabbar-ico', 'aria-hidden': 'true' }),
 				E('span', { 'class': 'lbx-tabbar-name' }, [ 'LinuxBox ', E('span', { 'class': 'lbx-brand-ver' }, 'v' + (info.version || '')) ])
 			]),
+			E('button', { 'class': 'lbx-theme-btn', type: 'button', id: 'lbx-theme-btn', 'aria-label': '切换浅色 / 深色主题', title: '切换浅色 / 深色主题' }, [
+				E('span', { 'class': 'lbx-theme-ico', 'aria-hidden': 'true' })
+			])
+		]);
+
+		/* 独立导航栏（子系统 ↔ 运行环境安装器），与子系统切换栏一起吸顶停靠 */
+		var navBar = E('nav', { 'class': 'lbx-navbar', 'aria-label': 'LinuxBox 功能切换' }, [
 			E('div', { 'class': 'lbx-tab-list', role: 'tablist' }, [
 				E('button', { 'class': 'lbx-tab lbx-tab-active', type: 'button', role: 'tab', 'data-tab': 'linuxbox', 'aria-selected': 'true', 'aria-controls': 'lbx-tab-linuxbox' }, [
 					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-lbx', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '子系统')
@@ -2096,9 +2107,6 @@ return view.extend({
 					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-rt', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '运行环境安装器')
 				]),
 				E('span', { 'class': 'lbx-tab-ind', 'aria-hidden': 'true' })
-			]),
-			E('button', { 'class': 'lbx-theme-btn', type: 'button', id: 'lbx-theme-btn', 'aria-label': '切换浅色 / 深色主题', title: '切换浅色 / 深色主题' }, [
-				E('span', { 'class': 'lbx-theme-ico', 'aria-hidden': 'true' })
 			])
 		]);
 
@@ -2108,11 +2116,12 @@ return view.extend({
 		]);
 		el.subBar = subBar;
 		el.subChips = subBar.querySelector('#lbx-subbar-chips');
+		var topDock = E('div', { 'class': 'lbx-topdock', id: 'lbx-topdock' }, [ navBar, subBar ]);
 
 		var root = E('div', { 'class': 'lbx-root', id: 'lbx-root' }, [
 			E('style', {}, this.css()),
 			tabBar,
-			subBar,
+			topDock,
 			el.tabLbx,
 			el.tabRt,
 			el.toast,
@@ -2226,7 +2235,7 @@ return view.extend({
 	_syncSubbar: function(info) {
 		var self = this;
 		if (info && info.sub_id) this.subId = info.sub_id;
-		if (this._subsLoaded) { this._renderSubChips(this._subs); return; }
+		if (this._subsLoaded) { this._mergeSubInfo(info); this._renderSubChips(this._subs); return; }
 		if (this._subLoading) return;
 		this._subLoading = true;
 		/* 不用 execJSON（fs.exec 的 json.field 有输出大小上限，多个子系统时 stdout 为空、code=-8）；直接读 stdout */
@@ -2255,6 +2264,34 @@ return view.extend({
 			self._subs = list;
 			self._renderSubChips(list);
 		}).catch(function() { self._subLoading = false; });
+	},
+	/* 把当前 info 的最新状态合并进子系统列表缓存（安装完成 / 启停 / 换系统后状态即时更新） */
+	_mergeSubInfo: function(info) {
+		if (!info || !info.sub_id) return;
+		var list = this._subs || [];
+		for (var i = 0; i < list.length; i++) {
+			if (list[i].id !== info.sub_id) continue;
+			list[i].running = !!info.running;
+			list[i].installed = !!info.installed;
+			if (info.ip) list[i].ip = info.ip;
+			if (info.installed && info.os && info.os.id) {
+				list[i].os = info.os.id;
+				list[i].ver = info.os.ver || list[i].ver || '';
+			} else if (!info.installed) {
+				list[i].os = '';
+				list[i].ver = '';
+			}
+			break;
+		}
+	},
+	/* 安装完成等场景：先本地合并即时刷新 chips，再向后端重拉子系统列表 */
+	_reloadSubs: function(info) {
+		var cur = info || (this.state && this.state.info);
+		this._mergeSubInfo(cur);
+		if (this._subs && this._subs.length) this._renderSubChips(this._subs);
+		this._subsLoaded = false;
+		this._subLoading = false;
+		this._syncSubbar(cur);
 	},
 	/* 子系统栏只读缓存：applyInfo 里直接调用，保证 chips 与当前 subId 一致 */
 	_renderSubChipsCached: function() {
@@ -3799,10 +3836,15 @@ return view.extend({
 		var host = info.host || {};
 		var job = info.job || {};
 
-		/* 任务完成检测 */
+		/* 任务完成检测：以 job 签名判断，兼容轮询间隙内就已结束的快速任务 */
+		var jobSig = job.done ? [
+			job.started_at || '', job.os || '', job.ver || '', job.ok ? '1' : '0', job.phase || ''
+		].join('|') : '';
+		var jobFinishedNow = !!(job.done && jobSig && jobSig !== this.state.jobDoneSig);
+		if (job.done && jobSig) this.state.jobDoneSig = jobSig;
 		var wasRunning = this.state.jobPrevRunning;
 		this.state.jobPrevRunning = !!job.running;
-		if (wasRunning && !job.running) {
+		if (jobFinishedNow || (wasRunning && !job.running)) {
 			if (job.ok) {
 				this._draftClear();
 				if (job.os && job.ver) {
@@ -3817,6 +3859,12 @@ return view.extend({
 				this.toast('系统安装完成' + (info.ip ? ' · IP ' + info.ip : ''), 'ok', 5000);
 				this.renderCatalog(el.root || document.getElementById('lbx-root'));
 				this.announce('系统安装完成', true);
+				/* 子系统切换栏即时更新（已安装 / 运行中 / 版本号），无需刷新页面 */
+				this._reloadSubs(info);
+				var selfDone = this;
+				window.setTimeout(function() {
+					if (selfDone.state && !selfDone.isJobRunning()) selfDone.refresh(false);
+				}, 1200);
 			} else if (job.phase === 'cancelled') {
 				this.toast('已取消安装任务', 'warn', 3500);
 				this.announce('安装已取消', true);
@@ -5918,6 +5966,19 @@ return view.extend({
 #lbx-root .lbx-tabbar-ico svg { display: block; width: 26px; height: 26px; }
 #lbx-root .lbx-tabbar-name { font-size: 15px; font-weight: 800; letter-spacing: .2px; display: inline-flex; align-items: center; gap: 7px; }
 #lbx-root .lbx-tabbar-name .lbx-brand-ver { font-size: 11px; padding: 1px 7px; }
+/* 独立导航栏（子系统 / 运行环境安装器）+ 子系统切换栏：同处一个吸顶停靠区，避免相互遮挡 */
+#lbx-root .lbx-topdock {
+	position: sticky; top: 8px; z-index: 30;
+	display: flex; flex-direction: column; gap: 6px;
+	padding: 6px;
+	background: rgba(255, 255, 255, .88);
+	-webkit-backdrop-filter: blur(16px) saturate(150%); backdrop-filter: blur(16px) saturate(150%);
+	border: 1px solid rgba(15, 23, 42, .08);
+	border-radius: 18px;
+	box-shadow: 0 1px 0 rgba(255, 255, 255, .85) inset, 0 14px 30px -22px rgba(15, 23, 42, .5);
+}
+#lbx-root .lbx-navbar { display: flex; align-items: center; }
+#lbx-root .lbx-navbar .lbx-tab-list { margin-left: 0; width: 100%; flex: 1 1 auto; }
 #lbx-root .lbx-tab-list { position: relative; display: flex; align-items: center; gap: 4px; margin-left: auto; padding: 3px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); border-radius: 11px; }
 #lbx-root .lbx-tab { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; border: 0; border-radius: 9px; background: transparent; color: var(--lbx-muted); font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; transition: color .18s ease, transform .16s var(--lbx-ease-out); }
 #lbx-root .lbx-tab:hover { color: var(--lbx-ink); }
@@ -5935,12 +5996,13 @@ return view.extend({
 #lbx-root .lbx-tab-rt #re-root { padding: 0; background: transparent; max-width: none; }
 #lbx-root .lbx-tab-rt #re-root .re-card { box-shadow: var(--lbx-shadow); border-color: var(--lbx-border); border-radius: 16px; }
 @media (max-width: 720px) {
-	#lbx-root .lbx-tabbar { border-radius: 14px; flex-wrap: wrap; }
+	#lbx-root .lbx-tabbar { border-radius: 14px; flex-wrap: nowrap; }
 	#lbx-root .lbx-tab-list { margin-left: 0; flex: 1 1 180px; width: auto; min-width: 0; justify-content: stretch; }
-	#lbx-root .lbx-tabbar-brand { flex: 1 1 100%; }
-	#lbx-root .lbx-theme-btn { width: 38px; height: 38px; margin-left: 0; }
+	#lbx-root .lbx-tabbar-brand { flex: 1 1 auto; min-width: 0; }
+	#lbx-root .lbx-theme-btn { width: 38px; height: 38px; margin-left: auto; }
 	#lbx-root .lbx-tab-list .lbx-tab { flex: 1 1 auto; justify-content: center; }
 	#lbx-root .lbx-tab { flex: 1 1 0; justify-content: center; }
+	#lbx-root .lbx-navbar .lbx-tab-list { width: 100%; }
 }
 
 
@@ -6045,10 +6107,10 @@ return view.extend({
 	overflow: hidden;
 	transition: transform .2s cubic-bezier(.23, 1, .32, 1), box-shadow .2s ease, border-color .2s ease;
 }
-#lbx-root .lbx-tiles .lbx-tile:nth-child(1) { --tile-accent: #0F9E99; --tile-soft: rgba(15, 158, 153, .10); }
-#lbx-root .lbx-tiles .lbx-tile:nth-child(2) { --tile-accent: #3B82F6; --tile-soft: rgba(59, 130, 246, .10); }
-#lbx-root .lbx-tiles .lbx-tile:nth-child(3) { --tile-accent: #10B981; --tile-soft: rgba(16, 185, 129, .10); }
-#lbx-root .lbx-tiles .lbx-tile:nth-child(4) { --tile-accent: #F97316; --tile-soft: rgba(249, 115, 22, .10); }
+#lbx-root .lbx-tiles .lbx-tile-disk { --tile-accent: #0F9E99; --tile-soft: rgba(15, 158, 153, .10); }
+#lbx-root .lbx-tiles .lbx-tile-mem { --tile-accent: #3B82F6; --tile-soft: rgba(59, 130, 246, .10); }
+#lbx-root .lbx-tiles .lbx-tile-cpu { --tile-accent: #10B981; --tile-soft: rgba(16, 185, 129, .10); }
+#lbx-root .lbx-tiles .lbx-tile-root { --tile-accent: #F97316; --tile-soft: rgba(249, 115, 22, .10); }
 #lbx-root .lbx-tile::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 2px; background: var(--lbx-border); opacity: .9; }
 #lbx-root .lbx-tile-head { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
 #lbx-root .lbx-tile-ico { width: 28px; height: 28px; border-radius: 9px; background: var(--tile-soft); color: var(--tile-accent); display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
@@ -6621,16 +6683,12 @@ html.lbx-page footer { background: transparent; }
 	--lbx-grad: linear-gradient(135deg, #0D9488 0%, #14B8A6 55%, #22C55E 100%);
 	--lbx-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 14px 34px -22px rgba(15, 23, 42, .22);
 }
-/* ---------- 多子系统：顶部子系统栏 ---------- */
+/* ---------- 多子系统：停靠区内的子系统切换栏 ---------- */
 #lbx-root .lbx-subbar {
-	position: sticky; top: 62px; z-index: 29;
 	display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-	padding: 7px 10px 7px 14px;
-	background: rgba(255, 255, 255, .78);
-	-webkit-backdrop-filter: blur(14px) saturate(150%); backdrop-filter: blur(14px) saturate(150%);
-	border: 1px solid rgba(15, 23, 42, .07);
-	border-radius: 14px;
-	box-shadow: 0 1px 0 rgba(255, 255, 255, .8) inset, 0 10px 24px -20px rgba(15, 23, 42, .45);
+	padding: 7px 8px 3px 10px;
+	background: transparent;
+	border-top: 1px solid rgba(15, 23, 42, .07);
 }
 #lbx-root .lbx-subbar[hidden] { display: none !important; }
 #lbx-root .lbx-subbar-label { flex: 0 0 auto; font-size: 12px; font-weight: 800; color: var(--lbx-muted); letter-spacing: .3px; }
@@ -6650,22 +6708,23 @@ html.lbx-page footer { background: transparent; }
 #lbx-root .lbx-subchip-dot.on { opacity: 1; }
 #lbx-root .lbx-subchip-os { font-size: 10.5px; font-weight: 600; line-height: 1.2; opacity: .68; padding-left: 13px; margin-top: 1px; }
 #lbx-root .lbx-subchip-on .lbx-subchip-os { opacity: .92; }
-	flex: 0 0 auto; min-height: 34px; padding: 4px 12px; border-radius: 10px;
-	border: 1px dashed rgba(13, 148, 136, .5); background: transparent; color: #0F766E;
-	font-size: 12.5px; font-weight: 700; cursor: pointer;
-	transition: background-color .18s ease, border-color .18s ease, transform .16s var(--lbx-ease-out);
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-topdock {
+	background: rgba(10, 16, 30, .84); border-color: rgba(148, 163, 184, .16);
+	box-shadow: 0 1px 0 rgba(255, 255, 255, .05) inset, 0 14px 30px -20px rgba(0, 0, 0, .7);
 }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subbar {
-	background: rgba(10, 16, 30, .78); border-color: rgba(148, 163, 184, .14);
+	background: transparent; border-color: transparent; border-top-color: rgba(148, 163, 184, .14);
 }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subchip { background: rgba(2, 6, 23, .45); border-color: rgba(148, 163, 184, .18); color: var(--lbx-ink); }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subchip-on { background: var(--lbx-grad); color: #fff; }
 @media (max-width: 640px) {
-	#lbx-root .lbx-subbar { top: 58px; padding: 6px 8px 6px 10px; gap: 6px; }
-	#lbx-root .lbx-subbar-chips { flex: 1 1 100%; order: 3; }
+	#lbx-root .lbx-topdock { top: 6px; padding: 5px; border-radius: 16px; gap: 4px; }
+	#lbx-root .lbx-subbar { padding: 6px 6px 2px 8px; gap: 6px; }
+	#lbx-root .lbx-subbar-chips { flex: 1 1 100%; order: 3; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; scrollbar-width: none; }
+	#lbx-root .lbx-subbar-chips::-webkit-scrollbar { display: none; }
 }
 #lbx-root .lbx-tabbar {
-	position: sticky; top: 8px; z-index: 30;
+	position: relative;
 	flex-wrap: nowrap;
 	background: rgba(255, 255, 255, .84);
 	-webkit-backdrop-filter: blur(14px) saturate(150%); backdrop-filter: blur(14px) saturate(150%);
@@ -6696,7 +6755,7 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subchip-on { background: var
 }
 #lbx-root .lbx-theme-btn {
 	display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex: 0 0 auto;
-	margin-left: 8px; border-radius: 11px; border: 1px solid rgba(15, 23, 42, .08);
+	margin-left: auto; border-radius: 11px; border: 1px solid rgba(15, 23, 42, .08);
 	background: rgba(255, 255, 255, .7); color: #334155; cursor: pointer;
 	transition: background-color .18s ease, color .18s ease, border-color .18s ease, transform .16s var(--lbx-ease-out);
 }
@@ -6758,10 +6817,10 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subchip-on { background: var
 }
 #lbx-root .lbx-tile::before { display: none; }
 #lbx-root .lbx-tile::after { content: ''; position: absolute; inset: 0 0 auto 0; height: 2px; pointer-events: none; }
-#lbx-root .lbx-tiles .lbx-tile:nth-child(1)::after { background: linear-gradient(90deg, #14B8A6, transparent 70%); }
-#lbx-root .lbx-tiles .lbx-tile:nth-child(2)::after { background: linear-gradient(90deg, #60A5FA, transparent 70%); }
-#lbx-root .lbx-tiles .lbx-tile:nth-child(3)::after { background: linear-gradient(90deg, #34D399, transparent 70%); }
-#lbx-root .lbx-tiles .lbx-tile:nth-child(4)::after { background: linear-gradient(90deg, #FB923C, transparent 70%); }
+#lbx-root .lbx-tiles .lbx-tile-disk::after { background: linear-gradient(90deg, #14B8A6, transparent 70%); }
+#lbx-root .lbx-tiles .lbx-tile-mem::after { background: linear-gradient(90deg, #60A5FA, transparent 70%); }
+#lbx-root .lbx-tiles .lbx-tile-cpu::after { background: linear-gradient(90deg, #34D399, transparent 70%); }
+#lbx-root .lbx-tiles .lbx-tile-root::after { background: linear-gradient(90deg, #FB923C, transparent 70%); }
 #lbx-root .lbx-tile:hover { border-color: rgba(13, 148, 136, .28); transform: translateY(-2px); box-shadow: 0 1px 0 #fff inset, 0 22px 42px -26px rgba(15, 23, 42, .32); }
 #lbx-root .lbx-tile-title { color: #334155; }
 #lbx-root .lbx-tile-big { color: #0F172A; font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-weight: 700; }
@@ -6925,7 +6984,7 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root {
 		#0b1220;
 	border: 1px solid rgba(148, 163, 184, .18);
 	box-shadow: 0 30px 70px -40px rgba(2, 6, 23, .85);
-	overflow: hidden;
+	overflow: clip;
 }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root::before {
 	content: ''; position: absolute; inset: 0; pointer-events: none; z-index: -1;
@@ -7056,20 +7115,20 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tile {
 	border-radius: 20px; padding: 15px 16px 13px;
 	box-shadow: 0 1px 0 rgba(255,255,255,.05) inset, 0 18px 40px -28px rgba(0,0,0,.7);
 }
-html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile:nth-child(1) { --tile-accent: #2DD4BF; --tile-soft: rgba(45, 212, 191, .12); }
-html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile:nth-child(2) { --tile-accent: #60A5FA; --tile-soft: rgba(96, 165, 250, .12); }
-html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile:nth-child(3) { --tile-accent: #34D399; --tile-soft: rgba(52, 211, 153, .12); }
-html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile:nth-child(4) { --tile-accent: #FB923C; --tile-soft: rgba(251, 146, 60, .12); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile-disk { --tile-accent: #2DD4BF; --tile-soft: rgba(45, 212, 191, .12); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile-mem { --tile-accent: #60A5FA; --tile-soft: rgba(96, 165, 250, .12); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile-cpu { --tile-accent: #34D399; --tile-soft: rgba(52, 211, 153, .12); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile-root { --tile-accent: #FB923C; --tile-soft: rgba(251, 146, 60, .12); }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tile::before { display: none; }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tile::after {
 	content: ''; position: absolute; inset: 0 0 auto 0; height: 1px; pointer-events: none;
 	background: linear-gradient(90deg, transparent, rgba(94, 234, 212, .45), transparent);
 	opacity: .8;
 }
-html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile:nth-child(1)::after { background: linear-gradient(90deg, rgba(45,212,191,.75), transparent 70%); opacity: 1; height: 2px; }
-html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile:nth-child(2)::after { background: linear-gradient(90deg, rgba(96,165,250,.7), transparent 70%); opacity: 1; height: 2px; }
-html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile:nth-child(3)::after { background: linear-gradient(90deg, rgba(74,222,128,.7), transparent 70%); opacity: 1; height: 2px; }
-html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile:nth-child(4)::after { background: linear-gradient(90deg, rgba(251,146,60,.75), transparent 70%); opacity: 1; height: 2px; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile-disk::after { background: linear-gradient(90deg, rgba(45,212,191,.75), transparent 70%); opacity: 1; height: 2px; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile-mem::after { background: linear-gradient(90deg, rgba(96,165,250,.7), transparent 70%); opacity: 1; height: 2px; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile-cpu::after { background: linear-gradient(90deg, rgba(74,222,128,.7), transparent 70%); opacity: 1; height: 2px; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tiles .lbx-tile-root::after { background: linear-gradient(90deg, rgba(251,146,60,.75), transparent 70%); opacity: 1; height: 2px; }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tile:hover { border-color: rgba(45, 212, 191, .32); transform: translateY(-2px); box-shadow: 0 1px 0 rgba(255,255,255,.06) inset, 0 24px 46px -26px rgba(0, 0, 0, .85); }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tile-title { color: #e2e8f0; font-weight: 700; }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tile-big { color: #F8FAFC; font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; letter-spacing: -.2px; }
