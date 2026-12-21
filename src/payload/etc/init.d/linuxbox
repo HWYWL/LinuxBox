@@ -1,20 +1,39 @@
 #!/bin/sh /etc/rc.common
 # LinuxBox 开机自启：br-lan 就绪后建立 netns/veth 并获取 DHCP 地址
+# 多子系统：启动配置了 option enabled '1' 的全部子系统（默认子系统 main 沿用旧语义）
 START=99
 STOP=10
 
 start() {
-	/usr/sbin/linuxbox start >/dev/null 2>&1 || logger -t linuxbox "boot start failed"
+	local id line
+	# 逐个启动已启用的子系统（main 段与 sub_* 段，按 uci 中的顺序）
+	ids=$(uci -q show linuxbox 2>/dev/null | awk -F= -v Q="'" '
+		$1 == "linuxbox.main" { print "main"; next }
+		$2 == "subsystem" { n=$1; sub(/^linuxbox\./, "", n); print n }
+	' 2>/dev/null)
+	[ -n "$ids" ] || ids="main"
+	for id in $ids; do
+		if [ "$id" = "main" ]; then
+			en=$(uci -q get linuxbox.main.enabled 2>/dev/null)
+			[ "$en" = "0" ] && continue
+			/usr/sbin/linuxbox start >/dev/null 2>&1 || logger -t linuxbox "boot start failed (linuxbox)"
+		else
+			en=$(uci -q get "linuxbox.$id.enabled" 2>/dev/null)
+			[ "$en" = "0" ] && continue
+			/usr/sbin/linuxbox start -n "$id" >/dev/null 2>&1 || logger -t linuxbox "boot start failed ($id)"
+		fi
+	done
 }
 
 stop() {
-	/usr/sbin/linuxbox stop >/dev/null 2>&1 || true
+	/usr/sbin/linuxbox stop-all >/dev/null 2>&1 || /usr/sbin/linuxbox stop >/dev/null 2>&1 || true
 }
 
 restart() {
-	/usr/sbin/linuxbox restart
+	/usr/sbin/linuxbox stop-all >/dev/null 2>&1 || true
+	start
 }
 
 status() {
-	/usr/sbin/linuxbox status
+	/usr/sbin/linuxbox list text
 }

@@ -964,6 +964,8 @@ var RING_C = 301.59;
 var SRC_URL = 'https://github.com/HWYWL/LinuxBox';
 var DRAFT_KEY = 'lbx:draft:v1';
 var SNAP_KEY = 'lbx:snap:v1';
+var SUB_KEY = 'lbx.sub:current';   // 当前选中的子系统 ID（默认 linuxbox）
+var SUB_QS = 'lbxsub';             // 子系统深链参数：?lbxsub=<id>
 
 function fmtBytes(b) {
 	b = Number(b) || 0;
@@ -1203,6 +1205,39 @@ return view.extend({
 	tab: 'linuxbox',
 	tabViews: null,
 	_tabBound: false,
+	/* 多子系统：当前子系统 ID（默认 linuxbox；?lbxsub=<id> 或 localStorage 记忆） */
+	subId: '',
+
+	/* 从 URL / localStorage 解析当前子系统 ID（不含校验，未校验的非法值回退 linuxbox） */
+	_subResolve: function() {
+		var m = /[?&]lbxsub=([A-Za-z0-9_-]+)/.exec((typeof location !== 'undefined' ? (location.search || '') : ''));
+		var sid = m ? m[1] : '';
+		if (!sid) { try { sid = localStorage.getItem(SUB_KEY) || ''; } catch (e) { sid = ''; } }
+		if (!/^[A-Za-z0-9_-]+$/.test(sid)) sid = 'linuxbox';
+		/* 渲染阶段就确定 subId，之后 _subArgs/_subPersist 才带上正确的子系统 */
+		this.subId = sid;
+		return sid;
+	},
+	/* 把当前子系统写入 URL（replaceState，保留 #tab=runtime）与 localStorage */
+	_subPersist: function(sid) {
+		if (!/^[A-Za-z0-9_-]+$/.test(sid)) sid = 'linuxbox';
+		this.subId = sid;
+		try { localStorage.setItem(SUB_KEY, sid); } catch (e) {}
+		try {
+			if (typeof history !== 'undefined' && history.replaceState) {
+				var h = location.hash || '';
+				var base = location.href.replace(/#.*$/, '');
+				base = base.replace(/([?&])lbxsub=[A-Za-z0-9_-]*/g, '$1').replace(/[?&]$/, '').replace(/\?&/, '?');
+				history.replaceState(null, '', base + (sid && sid !== 'linuxbox' ? ((base.indexOf('?') >= 0 ? '&' : '?') + SUB_QS + '=' + encodeURIComponent(sid)) : '') + h);
+			}
+		} catch (e) {}
+	},
+	/* 命令参数：子系统非默认时追加 "-n <id>"（-n 可放在命令后） */
+	_subArgs: function(args) {
+		var a = (args || []).slice();
+		if (this.subId && this.subId !== 'linuxbox') a.push('-n', this.subId);
+		return a;
+	},
 
 	/* 本页没有 uci 表单，隐藏 LuCI 底部「保存并应用 / 保存 / 重置」操作栏 */
 	handleSave: null,
@@ -1231,22 +1266,36 @@ return view.extend({
 		var cached = null;
 		try {
 			cached = JSON.parse(sessionStorage.getItem(SNAP_KEY) || 'null');
+			var want = this._subResolve();
 			if (cached && cached.info && cached.info.ok && cached.catalog && cached.catalog.ok &&
-				typeof cached.t === 'number' && (Date.now() - cached.t) < 15000) {
+				typeof cached.t === 'number' && (Date.now() - cached.t) < 15000 &&
+				((cached.info.sub_id || 'linuxbox') === want)) {
 				this._fromCache = true;
 				this._cacheAt = cached.t;
-				return this._rtLoad().then(function(rt) { return [cached.catalog, cached.info, rt]; });
+				this.subId = want;
+				return Promise.all([
+					this._rtLoad(),
+					fs.exec('/usr/sbin/linuxbox', ['list']).then(function(res) {
+						var out = (res && res.stdout) ? String(res.stdout).trim() : '';
+						try { var j = JSON.parse(out); return (j && j.items) ? j.items : []; } catch (e) { return []; }
+					}).catch(function() { return []; })
+				]).then(function(r) { return [cached.catalog, cached.info, r[0], r[1]]; });
 			}
 		} catch (e) { /* ignore */ }
 		this._fromCache = false;
 		var self = this;
 		var lbxP = Promise.all([
 			this.execJSON(['catalog']),
-			this.execJSON(['info'])
+			this.execJSON(this._subArgs(['info'])),
+			/* 子系统列表：渲染 load 阶段就拉好，避免 ubus 串行加锁导致芯片延迟出现 */
+			fs.exec('/usr/sbin/linuxbox', ['list']).then(function(res) {
+				var out = (res && res.stdout) ? String(res.stdout).trim() : '';
+				try { var j = JSON.parse(out); return (j && j.items) ? j.items : []; } catch (e) { return []; }
+			}).catch(function() { return []; })
 		]);
 		var rtP = this._rtLoad();
 		return Promise.all([lbxP, rtP]).then(function(r) {
-			return [r[0][0], r[0][1], r[1]];
+			return [r[0][0], r[0][1], r[1], r[0][2]];
 		});
 	},
 
@@ -1299,6 +1348,7 @@ return view.extend({
 		// 面板切换：active 属性 + 交叉淡入
 		lbxPanel.hidden = isRt;
 		rtPanel.hidden = !isRt;
+		if (this.el && this.el.subBar) this.el.subBar.hidden = isRt;
 		lbxPanel.classList.toggle('lbx-tab-on', !isRt);
 		rtPanel.classList.toggle('lbx-tab-on', isRt);
 		var tabBtns = (this.el && this.el.root ? this.el.root : document).querySelectorAll('.lbx-tab');
@@ -1370,6 +1420,10 @@ return view.extend({
 	render: function(data) {
 		var cat = data[0] || {}, info = data[1] || {};
 		var rtData = data[2] || null;
+		/* 多子系统：先解析当前子系统（URL ?lbxsub= 优先，其次 localStorage 记忆） */
+		this._subResolve();
+		/* load 阶段已拉到的子系统列表（可能为空：超时/失败时由 _syncSubbar 再拉） */
+		if (data[3] && data[3].length) { this._subs = data[3]; this._subsLoaded = true; }
 		/* 页面级主题 class 尽早挂上，避免蓝条/白底闪现 */
 		try { document.documentElement.classList.add('lbx-page'); } catch (e) {}
 		if (!cat.ok || !info.ok) {
@@ -1745,6 +1799,61 @@ return view.extend({
 			])
 		]);
 
+		/* ---------- 网络模式（每子系统独立） ---------- */
+		el.netMode = E('select', { 'class': 'lbx-select', id: 'lbx-net-mode', 'aria-label': '网络模式' }, [
+			E('option', { value: 'dhcp' }, 'DHCP 自动获取'),
+			E('option', { value: 'static' }, '静态 IP'),
+			E('option', { value: 'gateway' }, '仅网关模式')
+		]);
+		el.netIp = E('input', { 'class': 'lbx-input', id: 'lbx-net-ip', type: 'text', spellcheck: 'false', placeholder: '192.168.1.250/24', 'aria-label': '静态 IP 与前缀' });
+		el.netGw = E('input', { 'class': 'lbx-input', id: 'lbx-net-gw', type: 'text', spellcheck: 'false', placeholder: '192.168.1.1', 'aria-label': '网关' });
+		el.netDns = E('input', { 'class': 'lbx-input', id: 'lbx-net-dns', type: 'text', spellcheck: 'false', placeholder: '192.168.1.1', 'aria-label': 'DNS' });
+		el.btnNetSave = E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button', id: 'lbx-net-save' }, '保存网络');
+		el.netNote = E('span', { 'class': 'lbx-hint', id: 'lbx-net-note' }, '');
+		var netCard = E('div', { 'class': 'lbx-card lbx-net-card', id: 'lbx-net-card' }, [
+			E('div', { 'class': 'lbx-sec-head' }, [
+				E('div', { 'class': 'lbx-h2' }, [ E('span', { 'class': 'lbx-h2-bar', 'aria-hidden': 'true' }), ' 网络模式' ]),
+				el.netNote
+			]),
+			E('div', { 'class': 'lbx-net-grid' }, [
+				E('label', { 'class': 'lbx-net-field' }, [ E('span', {}, '获取方式'), el.netMode ]),
+				E('label', { 'class': 'lbx-net-field' }, [ E('span', {}, '静态 IP'), el.netIp ]),
+				E('label', { 'class': 'lbx-net-field' }, [ E('span', {}, '网关'), el.netGw ]),
+				E('label', { 'class': 'lbx-net-field' }, [ E('span', {}, 'DNS'), el.netDns ])
+			]),
+			E('div', { 'class': 'lbx-net-acts' }, [
+				el.btnNetSave,
+				E('span', { 'class': 'lbx-hint' }, '静态模式需填 IP/前缀；仅网关模式可由网关与 DNS 自动推导 IP。保存后需重启子系统生效。')
+			])
+		]);
+
+		/* ---------- 启动自启项（每子系统独立） ---------- */
+		el.asList = E('div', { 'class': 'lbx-as-list', id: 'lbx-as-list' }, []);
+		el.asCmd = E('input', { 'class': 'lbx-input', id: 'lbx-as-cmd', type: 'text', spellcheck: 'false', placeholder: '/usr/bin/myapp --daemon', 'aria-label': '自启命令' });
+		el.asName = E('input', { 'class': 'lbx-input', id: 'lbx-as-name', type: 'text', spellcheck: 'false', placeholder: '名称（可选）', 'aria-label': '自启项名称' });
+		el.asNet = E('input', { 'class': 'lbx-input', id: 'lbx-as-net', type: 'text', spellcheck: 'false', placeholder: 'lan,gateway,sshd', 'aria-label': '依赖网络条件' });
+		el.asPort = E('input', { 'class': 'lbx-input', id: 'lbx-as-port', type: 'text', spellcheck: 'false', placeholder: '端口，如 8080', 'aria-label': '等待监听的端口' });
+		el.asKeep = E('input', { id: 'lbx-as-keep', type: 'checkbox' });
+		el.btnAsAdd = E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button', id: 'lbx-as-add' }, '添加自启');
+		el.btnAsRun = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-as-run' }, '立即执行');
+		el.btnAsLog = E('button', { 'class': 'lbx-btn lbx-btn-ghost', type: 'button', id: 'lbx-as-log' }, '查看日志');
+		el.asNote = E('span', { 'class': 'lbx-hint', id: 'lbx-as-note' }, '');
+		var asCard = E('div', { 'class': 'lbx-card lbx-as-card', id: 'lbx-as-card' }, [
+			E('div', { 'class': 'lbx-sec-head' }, [
+				E('div', { 'class': 'lbx-h2' }, [ E('span', { 'class': 'lbx-h2-bar', 'aria-hidden': 'true' }), ' 启动自启项' ]),
+				el.asNote
+			]),
+			el.asList,
+			E('div', { 'class': 'lbx-as-form' }, [
+				E('label', { 'class': 'lbx-as-field lbx-as-field-cmd' }, [ E('span', {}, '命令'), el.asCmd ]),
+				E('label', { 'class': 'lbx-as-field' }, [ E('span', {}, '名称'), el.asName ]),
+				E('label', { 'class': 'lbx-as-field' }, [ E('span', {}, '依赖'), el.asNet ]),
+				E('label', { 'class': 'lbx-as-field' }, [ E('span', {}, '端口'), el.asPort ]),
+				E('label', { 'class': 'lbx-as-field lbx-as-field-keep' }, [ el.asKeep, E('span', {}, '常驻（退出后自动重启）') ])
+			]),
+			E('div', { 'class': 'lbx-as-acts' }, [ el.btnAsAdd, el.btnAsRun, el.btnAsLog ])
+		]);
+
 		/* ---------- 高级卡：资源限制 / 快照备份 / 服务控制 ---------- */
 		el.limitMem = E('input', { 'class': 'lbx-input lbx-limit-in', id: 'lbx-limit-mem', type: 'number', min: '0', max: '65536', step: '32', inputmode: 'numeric', placeholder: '0 = 不限', 'aria-label': '内存上限 MB' });
 		el.limitCpu = E('input', { 'class': 'lbx-input lbx-limit-in', id: 'lbx-limit-cpu', type: 'number', min: '0', max: '800', step: '10', inputmode: 'numeric', placeholder: '0 = 不限', 'aria-label': 'CPU 上限百分比' });
@@ -1856,6 +1965,8 @@ return view.extend({
 			el.jobPanel,
 			E('div', { 'class': 'lbx-bottom-grid' }, [ pwCard, ctlCard ]),
 			advCard,
+			netCard,
+			asCard,
 			fmCard,
 			logCard,
 			E('div', { 'class': 'lbx-foot' }, [
@@ -1891,9 +2002,18 @@ return view.extend({
 			])
 		]);
 
+		var subBar = E('div', { 'class': 'lbx-subbar', id: 'lbx-subbar' }, [
+			E('span', { 'class': 'lbx-subbar-label' }, [ '子系统' ]),
+			E('div', { 'class': 'lbx-subbar-chips', id: 'lbx-subbar-chips', role: 'tablist', 'aria-label': '子系统切换' }, []),
+			E('button', { 'class': 'lbx-sub-add', type: 'button', id: 'lbx-sub-add' }, [ '+ 新建子系统' ])
+		]);
+		el.subBar = subBar;
+		el.subChips = subBar.querySelector('#lbx-subbar-chips');
+
 		var root = E('div', { 'class': 'lbx-root', id: 'lbx-root' }, [
 			E('style', {}, this.css()),
 			tabBar,
+			subBar,
 			el.tabLbx,
 			el.tabRt,
 			el.toast,
@@ -1910,6 +2030,8 @@ return view.extend({
 		} catch (e) { /* ignore */ }
 		this._bindTabs(root, rtData);
 		this._bindTheme(root);
+		this._bindSubbar(root);
+		this._subPersist(this.subId || this._subResolve());
 		el.copyIco.innerHTML = copySVG();
 		el.termIco.innerHTML = termSVG();
 
@@ -1992,6 +2114,125 @@ return view.extend({
 			if (ico) ico.innerHTML = (t === 'dark') ? _themeSunSVG() : _themeMoonSVG();
 		}
 	},
+	/* ---------- 多子系统：顶部子系统栏 ---------- */
+	_subs: [],
+	_subChipsSig: '',
+	_bindSubbar: function(root) {
+		var self = this;
+		var add = root.querySelector('#lbx-sub-add');
+		if (add) add.addEventListener('click', function() { self._addSubPrompt(); });
+	},
+	_syncSubbar: function(info) {
+		var self = this;
+		if (info && info.sub_id) this.subId = info.sub_id;
+		if (this._subsLoaded) { this._renderSubChips(this._subs); return; }
+		if (this._subLoading) return;
+		this._subLoading = true;
+		/* 不用 execJSON（fs.exec 的 json.field 有输出大小上限，多个子系统时 stdout 为空、code=-8）；直接读 stdout */
+		fs.exec('/usr/sbin/linuxbox', ['list']).then(function(res) {
+			self._subLoading = false;
+			self._subsLoaded = true;
+			var out = (res && res.stdout) ? String(res.stdout).trim() : '';
+			var list = [];
+			try { var j = JSON.parse(out); list = (j && j.items) ? j.items : []; } catch (e) { list = []; }
+			if (!list.length) {
+				/* 输出为空（被 LuCI json.field 输出上限截断）或解析失败：先读文件（可能已是最新），再让后端写一次后重读 */
+				return fs.read('/tmp/run/linuxbox/list.json').then(function(txt) {
+					try { var j2 = JSON.parse(String(txt || '')); list = (j2 && j2.items) ? j2.items : []; } catch (e) { list = []; }
+				}).catch(function() {}).then(function() {
+					if (list.length) return;
+					return fs.exec('/usr/sbin/linuxbox', ['list', 'file']).catch(function() {}).then(function() {
+						return fs.read('/tmp/run/linuxbox/list.json').then(function(txt2) {
+							try { var j3 = JSON.parse(String(txt2 || '')); list = (j3 && j3.items) ? j3.items : []; } catch (e) { list = []; }
+						}).catch(function() {});
+					});
+				}).then(function() {
+					self._subs = list;
+					self._renderSubChips(list);
+				});
+			}
+			self._subs = list;
+			self._renderSubChips(list);
+		}).catch(function() { self._subLoading = false; });
+	},
+	/* 子系统栏只读缓存：applyInfo 里直接调用，保证 chips 与当前 subId 一致 */
+	_renderSubChipsCached: function() {
+		if (this._subs && this._subs.length) this._renderSubChips(this._subs);
+	},
+	_renderSubChips: function(list) {
+		var self = this;
+		var host = this.el && this.el.subChips;
+		if (!host) return;
+		var cur = this.subId || 'linuxbox';
+		while (host.firstChild) host.removeChild(host.firstChild);
+		list.forEach(function(it) {
+			var on = (it.id === cur);
+			var st = it.running ? '●' : '○';
+			var tip = (it.name || it.id) + ' · ' + (it.os ? (it.os + ' ' + (it.ver || '')) : '未安装') + (it.running && it.ip ? (' · ' + it.ip) : '') + ' · ' + (it.namespace || '');
+			var chip = E('button', {
+				'class': 'lbx-subchip' + (on ? ' lbx-subchip-on' : ''),
+				type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false',
+				'data-sub': it.id, title: tip
+			}, [
+				E('span', { 'class': 'lbx-subchip-dot' + (it.running ? ' on' : ''), 'aria-hidden': 'true' }, st),
+				E('span', { 'class': 'lbx-subchip-name' }, it.name || it.id),
+				E('span', { 'class': 'lbx-subchip-os' }, it.os || '—')
+			]);
+			chip.addEventListener('click', function() { self._switchSub(it.id); });
+			host.appendChild(chip);
+		});
+		/* 「运行环境安装器」页时不显示？——它放在 tabBar 下方，仅子系统 tab 显示 */
+		if (this.el && this.el.subBar) this.el.subBar.hidden = (this.tab === 'runtime');
+	},
+	_tabSubbarVisibility: function() {
+		if (this.el && this.el.subBar) this.el.subBar.hidden = (this.tab === 'runtime');
+	},
+	_switchSub: function(id) {
+		if (!id || id === this.subId) return;
+		var target = null;
+		for (var i = 0; i < this._subs.length; i++) if (this._subs[i].id === id) target = this._subs[i];
+		if (!target) return;
+		this._subPersist(id);
+		this.toast('正在切换到「' + (target.name || id) + '」…', 'info', 1200);
+		/* 整页重载：所有面板（子系统/安装器/终端/编辑态）回到干净初始状态，避免跨子系统的状态残留 */
+		window.setTimeout(function() { try { location.reload(); } catch (e) { location.href = location.href; } }, 60);
+	},
+	_afterAddSub: function(name, newId) {
+		this.toast('已创建子系统「' + name + '」' + (newId ? '（ID: ' + newId + '）' : ''), 'ok', 2600);
+		this._subsLoaded = false;
+		this._subLoading = false;
+		this._syncSubbar(this.state && this.state.info);
+		if (newId) {
+			this._subPersist(newId);
+			window.setTimeout(function() { try { location.reload(); } catch (e) {} }, 500);
+		}
+	},
+	_addSubPrompt: function() {
+		var self = this;
+		this.modalPrompt('新建子系统', '输入子系统名称（如 web、db、docker；最多 16 个字符，支持中文）。新子系统独立配置与独立 IP，安装系统后即可启动。', '', '创建', function(name) {
+			name = String(name || '').trim();
+			if (!name) { self.toast('请输入子系统名称', 'warn', 2600); return; }
+			if (name.length > 16) { self.toast('名称最多 16 个字符', 'warn', 2600); return; }
+			if (/[\/\\'"$`;|&<>]/.test(name)) { self.toast('名称不能包含 / \\ \' " $ ` ; | & < > 等字符', 'warn', 3000); return; }
+			fs.exec('/usr/sbin/linuxbox', ['add', name, 'json']).then(function(res) {
+				var code = res && res.code;
+				var out = String((res && res.stdout) || '').trim();
+				var er = String((res && res.stderr) || '').trim();
+				if (code !== 0) { self.toast('创建失败：' + (er || out || '未知错误'), 'err', 3600); return; }
+				var newId = '';
+				try { var j = JSON.parse(out); newId = (j && j.id) || ''; } catch (e) { newId = ''; }
+				if (!newId) {
+					/* 输出被截断（code 0 但 stdout 空）：读后端写入的 JSON 文件 */
+					return fs.read('/tmp/run/linuxbox/add.json').then(function(txt) {
+						try { var j2 = JSON.parse(String(txt || '')); newId = (j2 && j2.id) || ''; } catch (e2) { newId = ''; }
+						self._afterAddSub(name, newId);
+					}).catch(function() { self._afterAddSub(name, ''); });
+				}
+				self._afterAddSub(name, newId);
+			}).catch(function(e) { self.toast('创建失败：' + (e && e.message ? e.message : e), 'err', 3500); });
+		});
+	},
+
 	_bindTheme: function(root) {
 		var self = this;
 		var t = this._themeGet();
@@ -2296,6 +2537,21 @@ return view.extend({
 		if (this.el.fmEditorClose) this.el.fmEditorClose.addEventListener('click', function() { self.fmCloseEditor(); });
 		if (this.el.fmList) this.el.fmList.addEventListener('click', function(ev) { self.fmListClick(ev); });
 		if (this.el.btnSvcRefresh) this.el.btnSvcRefresh.addEventListener('click', function() { self.loadServices(true); });
+		if (this.el.btnNetSave) this.el.btnNetSave.addEventListener('click', function() { self.saveNetwork(); });
+		if (this.el.netMode) this.el.netMode.addEventListener('change', function() { self.syncNetworkFields(); });
+		if (this.el.btnAsAdd) this.el.btnAsAdd.addEventListener('click', function() { self.addAutostart(); });
+		if (this.el.btnAsRun) this.el.btnAsRun.addEventListener('click', function() { self.runAutostart(); });
+		if (this.el.btnAsLog) this.el.btnAsLog.addEventListener('click', function() { self.showAutostartLog(); });
+		if (this.el.asList) this.el.asList.addEventListener('click', function(ev) {
+			var b = ev.target.closest ? ev.target.closest('[data-as-act]') : null;
+			if (!b) return;
+			var nm = b.getAttribute('data-as-name');
+			if (b.getAttribute('data-as-act') === 'del') self.delAutostart(nm);
+			else self.runAutostart(nm);
+		});
+		/* 网络与自启属于当前子系统，切换子系统时随页面重载重新拉取 */
+		this.syncNetwork();
+		this.loadAutostart();
 		this.el.btnUninstall.addEventListener('click', function() {
 			if (self.isBusy() || self.isJobRunning()) return;
 			self.modalConfirm('卸载 LinuxBox', '将删除子系统 rootfs、数据目录、独立网络与 LuCI 页面，此操作不可恢复。', '确认卸载', 'danger', function() {
@@ -3348,6 +3604,8 @@ return view.extend({
 		setText(el.stripSsh, info.installed ? (info.sshd ? '运行中' : '未运行') : '—');
 
 		/* ---------- 高级设置联动 ---------- */
+		this._syncSubbar(info);
+		this._renderSubChipsCached();
 		this.syncLimits(info);
 		this.syncHostname(info);
 		if (info.installed) { this.refreshBackups(); this.loadServices(false); if (!this._fmLoaded) { this._fmLoaded = true; this.fmOpen('/etc'); } }
@@ -3710,15 +3968,148 @@ return view.extend({
 		}, delay);
 	},
 
+	/* ---------- 每子系统网络配置 ---------- */
+	syncNetwork: function() {
+		if (!this.el || !this.el.netMode) return;
+		var n = (this.state.info && this.state.info.network) || {};
+		this.el.netMode.value = n.mode || 'dhcp';
+		this.el.netIp.value = n.static_ip || '';
+		this.el.netGw.value = n.static_gw || '';
+		this.el.netDns.value = n.static_dns || '';
+		this.syncNetworkFields();
+		if (this.el.netNote) this.el.netNote.textContent = '当前：' + (n.mode === 'static' ? '静态 ' + (n.static_ip || '') : (n.mode === 'gateway' ? '仅网关 ' + (n.static_gw || '') : 'DHCP'));
+	},
+
+	syncNetworkFields: function() {
+		if (!this.el || !this.el.netMode) return;
+		var mode = this.el.netMode.value;
+		var off = (mode === 'dhcp');
+		this.el.netIp.disabled = off;
+		this.el.netGw.disabled = (mode === 'dhcp');
+		this.el.netDns.disabled = (mode === 'dhcp');
+	},
+
+	saveNetwork: function() {
+		var self = this;
+		if (!this.el || !this.el.netMode) return;
+		var mode = this.el.netMode.value;
+		var v = function(x) { return ((x && x.value) || '').trim() || '-'; };
+		var ip = v(this.el.netIp), gw = v(this.el.netGw), dns = v(this.el.netDns);
+		if (mode === 'static' && ip === '-') { this.toast('静态模式需要填写 IP', 'warn'); return; }
+		this.toast('正在保存网络配置…');
+		fs.exec('/usr/sbin/linuxbox', this._subArgs(['network', 'set', mode, ip, gw, dns])).then(function(res) {
+			var out = ((res && res.stdout) || '').trim();
+			self.toast('网络配置已保存，重启子系统后生效', 'ok');
+			if (self.el.netNote) self.el.netNote.textContent = '已保存：' + mode + '（重启生效）' + (out && out.length < 80 ? ' · ' + out : '');
+		}).catch(function(e) { self.toast('保存失败：' + (e && e.message ? e.message : e), 'warn'); });
+	},
+
+	/* ---------- 每子系统启动自启项 ---------- */
+	loadAutostart: function() {
+		var self = this;
+		if (!this.el || !this.el.asList) return Promise.resolve([]);
+		return fs.exec('/usr/sbin/linuxbox', this._subArgs(['autostart', 'list-json'])).then(function(res) {
+			var out = ((res && res.stdout) || '').trim();
+			var items = [];
+			try { var j = JSON.parse(out); items = (j && j.items) || []; } catch (e) { items = []; }
+			self.renderAutostart(items);
+			return items;
+		}).catch(function() { self.renderAutostart([]); return []; });
+	},
+
+	renderAutostart: function(items) {
+		if (!this.el || !this.el.asList) return;
+		var self = this;
+		var box = this.el.asList;
+		box.innerHTML = '';
+		if (!items.length) {
+			box.appendChild(E('div', { 'class': 'lbx-as-empty' }, '暂无自启项：子系统启动后可自动执行命令/脚本。'));
+		} else {
+			items.forEach(function(it) {
+				var meta = [];
+				if (it.net) meta.push('依赖 ' + it.net);
+				if (it.port) meta.push('端口 ' + it.port);
+				if (it.keepalive) meta.push('常驻');
+				box.appendChild(E('div', { 'class': 'lbx-as-row' }, [
+					E('div', { 'class': 'lbx-as-main' }, [
+						E('b', {}, it.name || 'autostart'),
+						E('code', { 'class': 'lbx-code' }, it.cmd || ''),
+						E('span', { 'class': 'lbx-as-meta' }, meta.join(' · '))
+					]),
+					E('div', { 'class': 'lbx-as-row-acts' }, [
+						E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-ghost', type: 'button', 'data-as-act': 'run', 'data-as-name': it.name || '' }, '执行'),
+						E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-danger-ghost', type: 'button', 'data-as-act': 'del', 'data-as-name': it.name || '' }, '删除')
+					])
+				]));
+			});
+		}
+		if (this.el.asNote) this.el.asNote.textContent = '共 ' + items.length + ' 项' + ((this.state.info && this.state.info.autostart && this.state.info.autostart.state) ? ' · 启动状态 ' + this.state.info.autostart.state : '');
+	},
+
+	addAutostart: function() {
+		var self = this;
+		if (!this.el) return;
+		var cmd = (this.el.asCmd.value || '').trim();
+		if (!cmd) { this.toast('请填写自启命令', 'warn'); return; }
+		var name = (this.el.asName.value || '').trim() || '-';
+		var net = (this.el.asNet.value || '').trim() || '-';
+		var port = (this.el.asPort.value || '').trim() || '-';
+		var keep = this.el.asKeep.checked ? '1' : '0';
+		fs.exec('/usr/sbin/linuxbox', this._subArgs(['autostart', 'add', cmd, name, net, port, keep])).then(function() {
+			self.el.asCmd.value = ''; self.el.asName.value = ''; self.el.asNet.value = ''; self.el.asPort.value = ''; self.el.asKeep.checked = false;
+			self.toast('自启项已添加', 'ok');
+			return self.loadAutostart();
+		}).catch(function(e) { self.toast('添加失败：' + (e && e.message ? e.message : e), 'warn'); });
+	},
+
+	delAutostart: function(name) {
+		var self = this;
+		if (!name) return;
+		this.modalConfirm('删除自启项', '确认删除「' + name + '」？', '删除', 'danger', function() {
+			fs.exec('/usr/sbin/linuxbox', self._subArgs(['autostart', 'del', name])).then(function() {
+				self.toast('已删除', 'ok'); return self.loadAutostart();
+			}).catch(function(e) { self.toast('删除失败：' + (e && e.message ? e.message : e), 'warn'); });
+		}, '取消');
+	},
+
+	runAutostart: function(name) {
+		var self = this;
+		var args = this._subArgs(['autostart', 'run']);
+		if (name) args.push(name);
+		fs.exec('/usr/sbin/linuxbox', args).then(function(res) {
+			var out = ((res && res.stdout) || '').trim() || '（无输出）';
+			self.modalPrompt('执行结果', out.slice(0, 1200), '', '关闭', function() {}, '关闭');
+		}).catch(function(e) { self.toast('执行失败：' + (e && e.message ? e.message : e), 'warn'); });
+	},
+
+	showAutostartLog: function() {
+		var self = this;
+		fs.exec('/usr/sbin/linuxbox', this._subArgs(['autostart', 'log', '80'])).then(function(res) {
+			var out = ((res && res.stdout) || '').trim() || '（暂无日志）';
+			self.modalPrompt('自启日志', out.slice(0, 1200), '', '关闭', function() {}, '关闭');
+		}).catch(function(e) { self.toast('读取失败：' + (e && e.message ? e.message : e), 'warn'); });
+	},
+
 	_fetchInfo: function() {
-		return fs.exec('/usr/sbin/linuxbox', ['info']).then(function(res) {
+		var self = this;
+		return fs.exec('/usr/sbin/linuxbox', this._subArgs(['info'])).then(function(res) {
 			var out = (res && res.stdout) ? res.stdout.trim() : '';
-			try {
-				var info = JSON.parse(out);
-				return (info && typeof info === 'object') ? info : { ok: false, error: '返回内容不是有效 JSON' };
-			} catch (e) {
-				return { ok: false, error: '返回内容不是有效 JSON' };
+			if (out) {
+				try {
+					var info = JSON.parse(out);
+					return (info && typeof info === 'object') ? info : { ok: false, error: '返回内容不是有效 JSON' };
+				} catch (e) { /* fallthrough to file */ }
 			}
+			/* stdout 为空：可能是 LuCI json.field 输出上限（code -8）丢弃了大输出 → 让后端写文件再读 */
+			var tmp = '/tmp/run/linuxbox/info.' + (self.subId || 'linuxbox') + '.json';
+			return fs.exec('/usr/sbin/linuxbox', self._subArgs(['info', 'file'])).then(function() {
+				return fs.read(tmp);
+			}).then(function(txt) {
+				try {
+					var info2 = JSON.parse(String(txt || ''));
+					return (info2 && typeof info2 === 'object') ? info2 : { ok: false, error: '返回内容不是有效 JSON' };
+				} catch (e2) { return { ok: false, error: '返回内容不是有效 JSON' }; }
+			});
 		}).catch(function(e) {
 			return { ok: false, error: String(e && e.message ? e.message : e) };
 		});
@@ -5054,7 +5445,7 @@ return view.extend({
 #lbx-root .lbx-tab-rt #re-root { padding: 0; background: transparent; max-width: none; }
 #lbx-root .lbx-tab-rt #re-root .re-card { box-shadow: var(--lbx-shadow); border-color: var(--lbx-border); border-radius: 16px; }
 @media (max-width: 720px) {
-	#lbx-root .lbx-tabbar { border-radius: 14px; }
+	#lbx-root .lbx-tabbar { border-radius: 14px; flex-wrap: wrap; }
 	#lbx-root .lbx-tab-list { margin-left: 0; flex: 1 1 180px; width: auto; min-width: 0; justify-content: stretch; }
 	#lbx-root .lbx-tabbar-brand { flex: 1 1 100%; }
 	#lbx-root .lbx-theme-btn { width: 38px; height: 38px; margin-left: 0; }
@@ -5701,8 +6092,56 @@ html.lbx-page footer { background: transparent; }
 	--lbx-grad: linear-gradient(135deg, #0D9488 0%, #14B8A6 55%, #22C55E 100%);
 	--lbx-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 14px 34px -22px rgba(15, 23, 42, .22);
 }
+/* ---------- 多子系统：顶部子系统栏 ---------- */
+#lbx-root .lbx-subbar {
+	position: sticky; top: 62px; z-index: 29;
+	display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+	padding: 7px 10px 7px 14px;
+	background: rgba(255, 255, 255, .78);
+	-webkit-backdrop-filter: blur(14px) saturate(150%); backdrop-filter: blur(14px) saturate(150%);
+	border: 1px solid rgba(15, 23, 42, .07);
+	border-radius: 14px;
+	box-shadow: 0 1px 0 rgba(255, 255, 255, .8) inset, 0 10px 24px -20px rgba(15, 23, 42, .45);
+}
+#lbx-root .lbx-subbar[hidden] { display: none !important; }
+#lbx-root .lbx-subbar-label { flex: 0 0 auto; font-size: 12px; font-weight: 800; color: var(--lbx-muted); letter-spacing: .3px; }
+#lbx-root .lbx-subbar-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 240px; min-width: 0; }
+#lbx-root .lbx-subchip {
+	display: inline-flex; align-items: center; gap: 6px; min-height: 34px;
+	padding: 4px 11px; border-radius: 999px;
+	border: 1px solid var(--lbx-border); background: var(--lbx-card); color: var(--lbx-ink);
+	font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+	transition: border-color .18s ease, background-color .18s ease, color .18s ease, transform .16s var(--lbx-ease-out);
+}
+#lbx-root .lbx-subchip:hover { border-color: rgba(13, 148, 136, .45); }
+#lbx-root .lbx-subchip:active { transform: scale(.96); }
+#lbx-root .lbx-subchip-on { background: var(--lbx-grad); border-color: transparent; color: #fff; box-shadow: 0 4px 14px -6px rgba(13, 148, 136, .55); }
+#lbx-root .lbx-subchip-dot { font-size: 10px; line-height: 1; opacity: .75; }
+#lbx-root .lbx-subchip-dot.on { opacity: 1; }
+#lbx-root .lbx-subchip-os { font-size: 11px; font-weight: 600; opacity: .72; }
+#lbx-root .lbx-subchip-on .lbx-subchip-os { opacity: .92; }
+#lbx-root .lbx-sub-add {
+	flex: 0 0 auto; min-height: 34px; padding: 4px 12px; border-radius: 10px;
+	border: 1px dashed rgba(13, 148, 136, .5); background: transparent; color: #0F766E;
+	font-size: 12.5px; font-weight: 700; cursor: pointer;
+	transition: background-color .18s ease, border-color .18s ease, transform .16s var(--lbx-ease-out);
+}
+#lbx-root .lbx-sub-add:hover { background: rgba(13, 148, 136, .08); border-style: solid; }
+#lbx-root .lbx-sub-add:active { transform: scale(.96); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subbar {
+	background: rgba(10, 16, 30, .78); border-color: rgba(148, 163, 184, .14);
+}
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subchip { background: rgba(2, 6, 23, .45); border-color: rgba(148, 163, 184, .18); color: var(--lbx-ink); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subchip-on { background: var(--lbx-grad); color: #fff; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sub-add { color: #5eead4; border-color: rgba(45, 212, 191, .45); }
+@media (max-width: 640px) {
+	#lbx-root .lbx-subbar { top: 58px; padding: 6px 8px 6px 10px; gap: 6px; }
+	#lbx-root .lbx-subbar-chips { flex: 1 1 100%; order: 3; }
+	#lbx-root .lbx-sub-add { margin-left: auto; }
+}
 #lbx-root .lbx-tabbar {
 	position: sticky; top: 8px; z-index: 30;
+	flex-wrap: nowrap;
 	background: rgba(255, 255, 255, .84);
 	-webkit-backdrop-filter: blur(14px) saturate(150%); backdrop-filter: blur(14px) saturate(150%);
 	border: 1px solid rgba(15, 23, 42, .07);
@@ -6369,6 +6808,25 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tab-rt #re-root .re-author {
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tab-rt #re-root .re-author a { color: #5eead4; }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tab-rt #re-root .re-msg,
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tab-rt #re-root .re-error { color: #fca5a5; }
+
+/* ---- 网络模式 / 启动自启 ---- */
+#lbx-root .lbx-net-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 14px; }
+#lbx-root .lbx-net-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--lbx-muted); }
+#lbx-root .lbx-net-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+#lbx-root .lbx-net-card .lbx-hint { margin: 0; }
+#lbx-root .lbx-as-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 14px; }
+#lbx-root .lbx-as-empty { padding: 14px; border: 1px dashed var(--lbx-border); border-radius: 10px; color: var(--lbx-muted); font-size: 12.5px; }
+#lbx-root .lbx-as-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--lbx-border); border-radius: 10px; background: var(--lbx-subtle); }
+#lbx-root .lbx-as-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+#lbx-root .lbx-as-main b { font-size: 13px; }
+#lbx-root .lbx-as-main code { font-size: 11.5px; word-break: break-all; }
+#lbx-root .lbx-as-meta { font-size: 11px; color: var(--lbx-muted); }
+#lbx-root .lbx-as-row-acts { display: flex; gap: 6px; flex-shrink: 0; }
+#lbx-root .lbx-as-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+#lbx-root .lbx-as-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--lbx-muted); }
+#lbx-root .lbx-as-field-cmd { grid-column: 1 / -1; }
+#lbx-root .lbx-as-field-keep { flex-direction: row; align-items: center; gap: 8px; color: var(--lbx-ink); font-size: 12.5px; }
+#lbx-root .lbx-as-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
 /* ---- 响应式补充 / 移动端 ---- */
 @media (max-width: 720px) {

@@ -6,7 +6,7 @@ VERSION=0.4.0
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
-TERM_DIR="$STATE_DIR/term"
+TERM_DIR="$STATE_DIR/term"   # sub_locate 后同步为 $STATE_DIR/term
 TERM_IDLE=120
 TERM_SRV=/usr/libexec/linuxbox/lbx-term-py.py
 CFG_FILE=/etc/config/linuxbox
@@ -30,16 +30,229 @@ cfg() {
 	echo "$v"
 }
 
+# ---------- 多子系统：全局参数 ----------
+# 语法：linuxbox <命令> [-n <子系统名>] ...（-n 也可放在命令之后）
+#   旧式单子系统（v0.4.0 及之前）配置为 linuxbox.main（无 name / id，id 取 "linuxbox"）；
+#   v0.5.0 起新装与"添加子系统"创建 linuxbox.sub_<id> 段（name / id / data_dir / namespace / hostname / os / ver ...）
+#   运行数据固定在 /tmp/run/linuxbox/<id>/（ID 为 linuxbox 时即旧路径）
+#   主机侧 veth 名 <namespace>-h / <namespace>-g（namespace=linuxbox 时沿用旧名 lb-host / lb-linux）
+SUB_NAME=""          # 逻辑名（名称）
+SUB_ID=""            # 存储目录 / 运行时目录名（linuxbox 或 sN-xxxx）
 DATA_DIR=$(cfg data_dir /opt/linuxbox)
 ROOTFS="$DATA_DIR/rootfs"
 NS=$(cfg namespace linuxbox)
 HOST_IF=$(cfg host_if lb-host)
 GUEST_IF=$(cfg guest_if lb-linux)
 LAN_IF=$(cfg lan_if br-lan)
+# 子系统自启：等待依赖就绪的总时长上限（秒）与常驻最大重启次数（0=不限）；sub_locate 时按子系统段重新读取
+AUTO_TIMEOUT=60; AUTO_MAXRESTART=0
+lbx_load_auto_cfg() {
+	AUTO_TIMEOUT=$(ucfg autostart_timeout 60)
+	case "$AUTO_TIMEOUT" in ''|*[!0-9]*) AUTO_TIMEOUT=60 ;; esac
+	[ "$AUTO_TIMEOUT" -ge 5 ] || AUTO_TIMEOUT=5
+	[ "$AUTO_TIMEOUT" -le 1800 ] || AUTO_TIMEOUT=1800
+	AUTO_MAXRESTART=$(ucfg autostart_maxrestart 0)
+	case "$AUTO_MAXRESTART" in ''|*[!0-9]*) AUTO_MAXRESTART=0 ;; esac
+}
 MAC=$(cfg mac "")
 DHCP_TIMEOUT=$(cfg dhcp_timeout 25)
 CUR_OS=$(cfg os "")
 CUR_VER=$(cfg ver "")
+
+sub_id_ok() {
+	case "$1" in
+		""|*[!A-Za-z0-9_-]*) return 1 ;;
+	esac
+	[ "${#1}" -ge 1 ] && [ "${#1}" -le 48 ]
+}
+
+# 子系统名称：用于显示与 hostname；允许中文、空格等，但禁止路径分隔符 / 引号 / 控制字符 / 换行
+sub_name_ok() {
+	local _n="$1"
+	[ -n "$_n" ] || return 1
+	case "$_n" in
+		*/*|*\\*|*\'*|*\"*|*\$*|*\`*|*\;*|*\|*|*\&*|*'<'*|*'>'*) return 1 ;;
+	esac
+	_n=$(printf '%s' "$_n" | tr -d '\000-\037')
+	[ -n "$_n" ] || return 1
+	# 允许含空格（如 "web server"）
+	return 0
+}
+
+lbx_ifname() {
+	# 内核 IFNAMSIZ=16：前缀 + 2 + 后缀 ≤ 15
+	local ns="$1" suf="$2"
+	printf '%.13s%s' "$ns" "$suf"
+}
+
+# 解析 uci show linuxbox 一次，输出全部子系统配置表：
+#   id|name|data_dir|namespace|hostname|os|ver|family|cfgsec|mac|dhcp_timeout|host_if|guest_if
+#   （旧式 main 段：id=linuxbox；sub_N=subsystem 命名段：id=N）
+#   格式：sub_<id>=subsystem  /  sub_<id>.<opt>='…'
+sub_rows() {
+	uci -q show linuxbox 2>/dev/null | awk -F= -v Q="'" '
+		function unq(v) { gsub(Q, "", v); return v }
+		$1 == "linuxbox.main" { sec["main"] = 1; next }
+		$1 ~ /^linuxbox\.main\./ {
+			k = $1; sub(/^linuxbox\.main\./, "", k); main[k] = unq(substr($0, index($0, "=")+1)); next
+		}
+		$1 ~ /^linuxbox\.sub_[^.]*$/ {
+			v = unq($2)
+			if (v == "subsystem") { id = $1; sub(/^linuxbox\.sub_/, "", id); order[++n] = id }
+			next
+		}
+		$1 ~ /^linuxbox\.sub_[^.]+\./ {
+			k = $1; sub(/^linuxbox\.sub_/, "", k); p = index(k, "."); id = substr(k, 1, p-1); opt = substr(k, p+1)
+			optv[id, opt] = unq(substr($0, index($0, "=")+1)); next
+		}
+		END {
+			for (i = 1; i <= n; i++) {
+				id = order[i]; if (id == "") continue
+				if (id !~ /^[A-Za-z0-9_-]+$/) continue
+				nm = optv[id, "name"]; if (nm == "") nm = id
+				dd = optv[id, "data_dir"]; if (dd == "") dd = "/opt/linuxbox/" id
+				ns = optv[id, "namespace"]; if (ns == "") ns = "lbx-" id
+				hn = optv[id, "hostname"]; if (hn == "") hn = nm
+				# 名称 / 命名空间可能含非安全字符：只用于显示与 sethostname，路径/网络用安全 id/ns
+				if (id !~ /^[A-Za-z0-9_-]+$/ || ns !~ /^[A-Za-z0-9_-]+$/) next
+				printf "sub_%s|%s|%s|%s|%s|%s|%s|%s|sub_%s|%s|%s|%s|%s\n", id, nm, dd, ns, hn, optv[id, "os"], optv[id, "ver"], optv[id, "family"], id, optv[id, "mac"], optv[id, "dhcp_timeout"], optv[id, "host_if"], optv[id, "guest_if"]
+			}
+			if (!("name" in main)) {
+				dd = main["data_dir"]; if (dd == "") dd = "/opt/linuxbox"
+				ns = main["namespace"]; if (ns == "") ns = "linuxbox"
+				hn = main["hostname"]; if (hn == "") hn = "linuxbox"
+				printf "main|linuxbox|%s|%s|%s|%s|%s|%s|main|%s|%s|%s|%s\n", dd, ns, hn, main["os"], main["ver"], main["family"], main["mac"], main["dhcp_timeout"], main["host_if"], main["guest_if"]
+			}
+		}'
+}
+
+# 通过名称 / ID / namespace 查找：sub_locate <want> → 设置 SUB_ID / SUB_NAME / SUB_CFG 及各全局变量
+sub_locate() {
+	local want="$1" line
+	[ -n "$want" ] || return 1
+	line=$(sub_rows | awk -F'|' -v w="$want" '$1 == "sub_" w || $9 == "sub_" w { print; exit }')
+	[ -n "$line" ] || line=$(sub_rows | awk -F'|' -v w="$want" '$2 == w { print; exit }')
+	[ -n "$line" ] || line=$(sub_rows | awk -F'|' -v w="$want" '$4 == w { print; exit }')
+	[ -n "$line" ] || return 1
+	# 字段：id|name|data_dir|namespace|hostname|os|ver|family|cfgsec|mac|dhcp_timeout|host_if|guest_if
+	SUB_ID=${line%%|*}; line=${line#*|}
+	SUB_NAME=${line%%|*}; line=${line#*|}
+	DATA_DIR=${line%%|*}; line=${line#*|}
+	NS=${line%%|*}; line=${line#*|}
+	HOSTNAME=${line%%|*}; line=${line#*|}
+	CUR_OS=${line%%|*}; line=${line#*|}
+	CUR_VER=${line%%|*}; line=${line#*|}
+	SUB_FAMILY=${line%%|*}; line=${line#*|}
+	SUB_CFG=${line%%|*}; line=${line#*|}
+	MAC=${line%%|*}; line=${line#*|}
+	DHCP_TIMEOUT=${line%%|*}; line=${line#*|}
+	HOST_IF=${line%%|*}; line=${line#*|}
+	GUEST_IF=${line#*|}
+	[ -n "$DHCP_TIMEOUT" ] || DHCP_TIMEOUT=25
+	# 对外 ID：main 段 → linuxbox；sub_<id> 段 → <id>
+	if [ "$SUB_CFG" = "main" ]; then SBID="linuxbox"; else SBID="${SUB_ID#sub_}"; SBID="${SBID#sub_}"; fi
+	SUB_ID="$SBID"
+	# 子段未写 mac 时清空，交给 ensure_mac 按本子系统命名空间从 br-lan 派生（02:4c:42:01:xx:xx…）
+	[ "$SUB_CFG" = "main" ] || [ -n "$MAC" ] || MAC=""
+	[ -n "$NS" ] || NS="linuxbox"
+	[ -n "$HOST_IF" ] || HOST_IF=$(lbx_ifname "$NS" "-h")
+	[ -n "$GUEST_IF" ] || GUEST_IF=$(lbx_ifname "$NS" "-g")
+	[ -n "$HOSTNAME" ] || HOSTNAME=linuxbox
+	hostname_ok "$HOSTNAME" || HOSTNAME=linuxbox
+	ROOTFS="$DATA_DIR/rootfs"
+	LAN_IF=$(uci -q get linuxbox.main.lan_if 2>/dev/null)
+	[ -n "$LAN_IF" ] || LAN_IF=br-lan
+	STATE_DIR=$(lbx_state_dir "$SUB_ID")
+	TERM_DIR="$STATE_DIR/term"
+	lbx_load_auto_cfg
+	return 0
+}
+
+# 查找某个 data_dir 是否属于已有子系统；成功则设置 SUB_* 并返回 0
+sub_locate_dir() {
+	local want="$1" line
+	[ -n "$want" ] || return 1
+	line=$(sub_rows | awk -F'|' -v w="$want" '$3 == w { print; exit }')
+	[ -n "$line" ] || return 1
+	sub_locate "${line%%|*}"
+}
+
+# 通过段名（main / sub_N）定位
+sub_locate_sec() {
+	local sec="$1" id
+	if [ "$sec" = "main" ]; then sub_locate main; return $?; fi
+	id=${sec#sub_}
+	sub_locate "$id"
+}
+
+
+# 子系统名称 → 安全目录名：仅保留 [a-z0-9_-]，其余替换为 _；空则用 sub_<md5 前 6>
+lbx_slug() {
+	local x
+	x=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9_-')
+	[ -n "$x" ] || x="sub_$(printf '%s' "$1" | md5sum 2>/dev/null | cut -c1-6)"
+	printf '%s' "$x" | cut -c1-24
+}
+# 子系统对外 ID 只允许 [A-Za-z0-9_-]；用于路径 / 段名 / 参数时先校验
+lbx_id_ok() {
+	case "$1" in
+		""|*[!A-Za-z0-9_-]*|.|..) return 1 ;;
+	esac
+	return 0
+}
+
+lbx_state_dir() {
+	case "$1" in
+		""|linuxbox|main) echo "/tmp/run/linuxbox" ;;
+		*) echo "/tmp/run/linuxbox/$1" ;;
+	esac
+}
+
+# 当前子系统的 uci 读写辅助（键归属 main 或 sub_<id>）
+ucfg() {
+	uci -q get "linuxbox.$SUB_CFG.$1" 2>/dev/null
+}
+
+# 解析行内 -n <name> 参数：返回剩余参数（换行分隔），设置 LBX_SUB_REQ
+lbx_parse_n() {
+	LBX_SUB_REQ=""
+	local out="" a
+	while [ "$#" -gt 0 ]; do
+		a="$1"
+		if [ "$a" = "-n" ] && [ "$#" -ge 2 ]; then
+			LBX_SUB_REQ="$2"; shift 2; continue
+		fi
+		[ -n "$out" ] && out="$out
+"
+		out="$out$a"
+		shift
+	done
+	printf '%s' "$out"
+}
+
+# 各命令实现入口调用：解析 -n 并定位（未指定时用默认子系统）
+# 注意：LBX_SUB_REQ 由调用点 _LBX_N 同步（见脚本末尾参数解析）
+lbx_apply_n() {
+	if [ -n "${LBX_SUB_REQ:-}" ]; then
+		sub_locate "$LBX_SUB_REQ" || { err "找不到子系统: $LBX_SUB_REQ"; exit 1; }
+	else
+		sub_locate "linuxbox" || { err "没有已安装的子系统（请先安装）"; exit 1; }
+	fi
+	return 0
+}
+
+# 根据 LBX_SUB_REQ 定位子系统；未指定时使用默认子系统（linuxbox 或第一个）
+lbx_select_sub() {
+	if [ -n "$LBX_SUB_REQ" ]; then
+		sub_locate "$LBX_SUB_REQ" || { err "找不到子系统: $LBX_SUB_REQ"; exit 1; }
+	else
+		if ! sub_locate "linuxbox"; then
+			local first
+			first=$(sub_rows | head -1 | awk -F'|' '{print $1}')
+			[ -n "$first" ] && sub_locate "$first" || { err "没有已安装的子系统"; exit 1; }
+		fi
+	fi
+}
 
 # 子系统主机名（UTS 命名空间隔离；默认 linuxbox）。只允许 RFC 952/1123 合法字符
 hostname_ok() {
@@ -121,26 +334,128 @@ derive_mac() {
 		*:*:*) suffix=$(echo "$base" | awk -F: '{print $4":"$5":"$6}') ;;
 	esac
 	[ -n "$suffix" ] || suffix="01:00:01"
-	echo "02:4c:42:$suffix"
+	# 多子系统：前缀第三段由命名空间决定（linuxbox → 42，其余按命名空间字符哈希取 01..3f），
+	# 同一 br-lan 下各子系统 MAC 不同，避免 DHCP 冲突
+	if [ "$NS" = "linuxbox" ] || [ -z "$NS" ] || [ "$NS" = "lb-linux" ]; then
+		echo "02:4c:42:$suffix"
+		return 0
+	fi
+	local snap first
+	snap=$(printf '%s' "$NS" | cksum 2>/dev/null | awk '{print $1}')
+	first=$(printf '%02x' $(( ( ${snap:-7} % 62 ) + 1 )) 2>/dev/null)
+	[ -n "$first" ] || first="7f"
+	echo "02:4c:$first:$suffix"
 }
 
 ensure_mac() {
 	if [ -z "$MAC" ]; then
 		MAC=$(derive_mac)
 		if command -v uci >/dev/null 2>&1 && [ -f "$CFG_FILE" ]; then
-			uci set "linuxbox.main.mac=$MAC" 2>/dev/null && uci commit linuxbox 2>/dev/null || true
+			uci set "linuxbox.$SUB_CFG.mac=$MAC" 2>/dev/null && uci commit linuxbox 2>/dev/null || true
 		fi
 	fi
+}
+
+# 多子系统静态 IP / 网关 / DNS（按子系统段配置，可选）：DHCP 拿到租约后若配置了静态地址，
+# 用静态 IP 覆盖租约地址与默认路由，并同步写 lease 与子系统内 resolv.conf
+lbx_ipv4_ok() {
+	case "$1" in
+		""|*[!0-9.]*|.*|*..*|*.) return 1 ;;
+	esac
+	local _v="$1" o1 o2 o3 o4
+	IFS=. read -r o1 o2 o3 o4 <<EOF_IPV
+$_v
+EOF_IPV
+	for o in "$o1" "$o2" "$o3" "$o4"; do
+		case "$o" in ''|*[!0-9]*) return 1 ;; esac
+		[ "$o" -le 255 ] || return 1
+	done
+	[ "${o1:-0}" -ge 1 ] || return 1
+	return 0
+}
+
+# uv <key> [default]：读取当前子系统段的自定义选项（空值视为未设置）
+uv() {
+	local v
+	v=$(uci -q get "linuxbox.$SUB_CFG.$1" 2>/dev/null) || v=""
+	[ -n "$v" ] || v="$2"
+	echo "$v"
+}
+
+# uv_s <key>：读取选项原始值（空字符串原样返回，不做默认值替换）
+uv_s() {
+	uci -q get "linuxbox.$SUB_CFG.$1" 2>/dev/null || true
+}
+
+# 多子系统网络覆盖（写在当前子系统段：static_ip / static_gw / static_dns / gateway_only）
+#   static_ip 为空 → 纯 DHCP；static_ip=192.168.1.100/24 → 静态 IP（可另配 static_gw / static_dns）
+#   gateway_only=1（static_ip 为空）→ 保持 DHCP 地址，只覆盖默认网关 / DNS
+# 在 DHCP 拿到租约之后调用；写回 lease / state 与子系统 resolv.conf，页面与 `linuxbox ip` 读到的都是生效地址
+apply_lease_ip() {
+	local sip gw dns dev curip curprefix go
+	dev="$GUEST_IF"
+	ns_exists || return 1
+	sip=$(uv_s static_ip)
+	go=$(uv_s gateway_only)
+	gw=$(uv_s static_gw)
+	dns=$(uv_s static_dns)
+	if [ -z "$sip" ] && [ "$go" != "1" ]; then
+		return 1
+	fi
+	if [ -n "$sip" ]; then
+		case "$sip" in
+			*/*) curip=${sip%/*}; curprefix=${sip#*/} ;;
+			*) curip="$sip"; curprefix=24 ;;
+		esac
+		lbx_ipv4_ok "$curip" || { log "apply_lease_ip: bad ip $curip"; return 1; }
+		case "$curprefix" in ''|*[!0-9]*) curprefix=24 ;; esac
+		[ "$curprefix" -ge 1 ] && [ "$curprefix" -le 32 ] || { log "apply_lease_ip: bad prefix $curprefix"; return 1; }
+		[ -n "$gw" ] && lbx_ipv4_ok "$gw" || gw=""
+		ip netns exec "$NS" ip addr flush dev "$dev" 2>/dev/null || true
+		ip netns exec "$NS" ip addr add "$curip/$curprefix" dev "$dev" 2>/dev/null || { log "apply_lease_ip: ip addr add failed"; return 1; }
+	else
+		# 仅改网关/DNS：若当前已切过静态 IP，用配置里的静态 IP；否则用 DHCP 租约地址
+		local sip0
+		sip0=$(uv_s static_ip)
+		if [ -n "$sip0" ]; then
+			curip=${sip0%%/*}; curprefix=${sip0#*/}
+			case "$curprefix" in ''|*[!0-9]*) curprefix=24 ;; esac
+		else
+			curip=$(lease_get IP)
+			curprefix=$(lease_get PREFIX 24)
+		fi
+	fi
+	if [ -n "$gw" ]; then
+		ip netns exec "$NS" ip route replace default via "$gw" dev "$dev" 2>/dev/null || true
+	else
+		gw=$(lease_get ROUTER)
+	fi
+	[ -n "$dns" ] || dns=$(lease_get DNS)
+	{
+		echo "IP=$curip"
+		echo "PREFIX=$curprefix"
+		echo "ROUTER=$gw"
+		echo "DNS=$dns"
+		echo "SUBNET="
+		echo "MAC=$(cat /sys/class/net/$dev/address 2>/dev/null)"
+		echo "TIME=$(date +%s)"
+	} > "$STATE_DIR/lease.tmp" && mv -f "$STATE_DIR/lease.tmp" "$STATE_DIR/lease"
+	[ -n "$dns" ] && {
+		for d in $(echo "$dns" | tr ',' ' '); do echo "nameserver $d"; done
+	} > "$ROOTFS/etc/resolv.conf.tmp" 2>/dev/null && chmod 644 "$ROOTFS/etc/resolv.conf.tmp" 2>/dev/null && mv -f "$ROOTFS/etc/resolv.conf.tmp" "$ROOTFS/etc/resolv.conf" 2>/dev/null || true
+	log "network override applied: ip=$curip/$curprefix gw=$gw dns=$dns"
+	return 0
 }
 
 # 数据盘挂载（所选外置硬盘）：开机时若数据目录所在分区尚未挂载，按配置自动挂载
 # disk_dev / disk_mnt / disk_fs 来自安装时写入的配置；ext 分区附带 UUID，盘符变化时按 UUID 找回
 ensure_data_mount() {
 	local dev mnt fs uuid cur n i=0
-	dev=$(cfg disk_dev "")
-	mnt=$(cfg disk_mnt "")
-	fs=$(cfg disk_fs "")
-	uuid=$(cfg disk_uuid "")
+	dev=$(ucfg disk_dev "")
+	mnt=$(ucfg disk_mnt "")
+	fs=$(ucfg disk_fs "")
+	uuid=$(ucfg disk_uuid "")
+	# 子段未单独配置数据盘时沿用 main 段的盘：mnt 与 data_dir 同属该盘才挂载
 	[ -n "$dev" ] && [ -n "$mnt" ] || return 0
 	case "$mnt" in /|"") return 0 ;; esac
 	grep -qs " $mnt " /proc/mounts && return 0
@@ -160,8 +475,8 @@ ensure_data_mount() {
 	[ -b "$dev" ] || { log "data disk $dev not found (want mount $mnt)"; return 1; }
 	[ -n "$fs" ] || fs=auto
 	mount -t "$fs" -o rw,noatime "$dev" "$mnt" || { log "mount $dev -> $mnt failed"; return 1; }
-	if [ "$dev" != "$(cfg disk_dev "")" ]; then
-		uci set "linuxbox.main.disk_dev=$dev" 2>/dev/null && uci commit linuxbox 2>/dev/null || true
+	if [ "$dev" != "$(ucfg disk_dev "")" ]; then
+		uci set "linuxbox.$SUB_CFG.disk_dev=$dev" 2>/dev/null && uci commit linuxbox 2>/dev/null || true
 	fi
 	log "data disk mounted: $dev -> $mnt"
 	return 0
@@ -257,6 +572,11 @@ kill_ns_procs() {
 
 cleanup_net() {
 	kill_ns_procs
+	# 只结束属于本子系统的 udhcpc（按 guest 网卡名匹配），避免多子系统互相误杀
+	local _p
+	for _p in $(ps w 2>/dev/null | awk -v g="$GUEST_IF" '/[u]dhcpc/ && index($0, "-i " g) {print $1}'); do
+		kill "$_p" 2>/dev/null || true
+	done
 	[ -f "$STATE_DIR/udhcpc.pid" ] && kill "$(cat "$STATE_DIR/udhcpc.pid" 2>/dev/null)" 2>/dev/null || true
 	rm -f "$STATE_DIR/udhcpc.pid" "$STATE_DIR/sshd.pid"
 	ip link del dev "$HOST_IF" 2>/dev/null || true
@@ -298,8 +618,9 @@ start_sshd() {
 
 cmd_start() {
 	require_root
+	lbx_apply_n
 	require_deps
-	ensure_data_mount || { err "无法挂载数据磁盘（$(cfg disk_dev) -> $(cfg disk_mnt)），请检查硬盘是否已插入"; exit 1; }
+	ensure_data_mount || { err "无法挂载数据磁盘（$(ucfg disk_dev) -> $(ucfg disk_mnt)），请检查硬盘是否已插入"; exit 1; }
 	[ -x "$ROOTFS/bin/sh" ] || { err "未安装根文件系统（$ROOTFS），请先在 LuCI 页面选择系统安装"; exit 1; }
 	ip link show dev "$LAN_IF" >/dev/null 2>&1 || { err "找不到网桥 $LAN_IF，无法接入局域网"; exit 1; }
 
@@ -328,7 +649,7 @@ cmd_start() {
 
 	: > "$STATE_DIR/lease"
 	rm -f "$STATE_DIR/leasefail"
-	LINUXBOX_ROOTFS="$ROOTFS" ip netns exec "$NS" udhcpc -i "$GUEST_IF" -s /usr/libexec/linuxbox/udhcpc.script \
+	LINUXBOX_ROOTFS="$ROOTFS" LINUXBOX_STATE_DIR="$STATE_DIR" ip netns exec "$NS" udhcpc -i "$GUEST_IF" -s /usr/libexec/linuxbox/udhcpc.script \
 		-x hostname:$HOSTNAME -p "$STATE_DIR/udhcpc.pid" -b -t 6 -T 2 -A 3 \
 		>/dev/null 2>&1 </dev/null &
 
@@ -351,6 +672,7 @@ cmd_start() {
 		exit 1
 	fi
 
+	apply_lease_ip >/dev/null 2>&1 || true
 	sync_guest_hostname >/dev/null 2>&1 || true
 	start_sshd || true
 
@@ -374,11 +696,13 @@ cmd_start() {
 	fi
 	info "  进入终端: linuxbox shell"
 	lbx_apply_limits >/dev/null 2>&1 || true
+	lbx_autostart_run >/dev/null 2>&1 || true
 
 }
 
 cmd_stop() {
 	require_root
+	lbx_apply_n
 	term_destroy
 	kill_ns_procs
 	unmount_rootfs
@@ -389,11 +713,14 @@ cmd_stop() {
 }
 
 cmd_restart() {
+	require_root
+	lbx_apply_n
 	cmd_stop >/dev/null 2>&1 || true
 	cmd_start
 }
 
 cmd_status() {
+	lbx_apply_n
 	if is_running; then
 		IP=$(lease_get IP)
 		info "状态    : 运行中"
@@ -424,6 +751,7 @@ cmd_status() {
 
 cmd_shell() {
 	require_root
+	lbx_apply_n
 	is_running || { err "LinuxBox 未运行，请先 linuxbox start"; exit 1; }
 	_sh=/bin/sh; [ -x "$ROOTFS/bin/bash" ] && _sh=/bin/bash
 	_u=$(lbx_uts_bin) || true
@@ -441,6 +769,7 @@ cmd_shell() {
 
 cmd_exec() {
 	require_root
+	lbx_apply_n
 	[ "$#" -gt 0 ] || { err "用法: linuxbox exec <命令...>"; exit 1; }
 	is_running || { err "LinuxBox 未运行，请先 linuxbox start"; exit 1; }
 	ns_uts_exec /usr/bin/env -i \
@@ -449,6 +778,7 @@ cmd_exec() {
 }
 
 cmd_ip() {
+	lbx_apply_n
 	IP=$(lease_get IP)
 	[ -n "$IP" ] || exit 1
 	echo "$IP"
@@ -629,14 +959,24 @@ EOF
 }
 
 cmd_term_status() {
+	lbx_apply_n
 	port=$(cat "$TERM_DIR/port" 2>/dev/null)
 	alive=$(term_srv_alive && echo 1 || echo 0)
 	info "PORT=$port"
 	info "ALIVE=$alive"
 }
 
+# 停止指定子系统的网页终端后端（不停止子系统本身）
+cmd_term_stop() {
+	require_root
+	lbx_apply_n
+	term_destroy
+	info "ok"
+}
+
 cmd_term_serve() {
 	require_root
+	lbx_apply_n
 	is_running || { err "LinuxBox 未运行，请先启动子系统"; exit 1; }
 	[ -x "$ROOTFS/bin/sh" ] || { err "未安装子系统根文件系统"; exit 1; }
 	term_setup_cgi
@@ -684,6 +1024,7 @@ set_guest_password() {
 
 cmd_passwd() {
 	require_root
+	lbx_apply_n
 	pw="$1"
 	[ -n "$pw" ] || { err "用法: linuxbox passwd <新密码>"; exit 1; }
 	[ -x "$ROOTFS/bin/sh" ] || { err "系统尚未安装"; exit 1; }
@@ -694,7 +1035,7 @@ cmd_passwd() {
 	[ "${#pw}" -ge 4 ] || { err "密码至少 4 位"; exit 1; }
 	[ "${#pw}" -le 64 ] || { err "密码最长 64 位"; exit 1; }
 	if set_guest_password "$pw"; then
-		uci set linuxbox.main.custom_password=1 2>/dev/null && uci commit linuxbox 2>/dev/null || true
+		uci set "linuxbox.$SUB_CFG.custom_password=1" 2>/dev/null && uci commit linuxbox 2>/dev/null || true
 		info "root 密码已更新"
 		IP=$(lease_get IP)
 		[ -n "$IP" ] && info "SSH 登录: ssh root@$IP"
@@ -722,6 +1063,7 @@ sync_guest_hostname() {
 
 cmd_hostname() {
 	require_root
+	lbx_apply_n
 	local new="$1"
 	if [ -z "$new" ]; then
 		info "hostname: $HOSTNAME"
@@ -745,7 +1087,7 @@ cmd_hostname() {
 	if ! command -v uci >/dev/null 2>&1; then
 		err "缺少 uci 命令"; exit 1
 	fi
-	uci set "linuxbox.main.hostname=$new" 2>/dev/null || { err "写入配置失败"; exit 1; }
+	uci set "linuxbox.$SUB_CFG.hostname=$new" 2>/dev/null || { err "写入配置失败"; exit 1; }
 	uci commit linuxbox 2>/dev/null || true
 	HOSTNAME="$new"
 	sync_guest_hostname
@@ -768,6 +1110,7 @@ cmd_hostname() {
 #     （如 syslog、messages、auth.log、secure、dnf.log…），也可写 /var/log/xxx 相对/绝对路径
 cmd_logs() {
 	require_root
+	lbx_apply_n
 	local src="$1" lines="${2:-200}"
 	case "$lines" in ''|*[!0-9]*) lines=200 ;; esac
 	[ "$lines" -gt 0 ] || lines=200
@@ -827,6 +1170,7 @@ job_running() {
 
 cmd_install() {
 	require_root
+	lbx_apply_n
 	term_destroy
 	os="$1"; ver="$2"; pw="${3:-}"; force="${4:-0}"; disk="${5:-}"
 	[ -n "$os" ] && [ -n "$ver" ] || { err "用法: linuxbox install <系统> <版本> [密码] [强制重装=1] [硬盘ID]"; exit 1; }
@@ -857,6 +1201,8 @@ cmd_install() {
 	farg=""
 	[ "$force" = "1" ] && farg="--reinstall"
 	# 新会话运行安装器：脱离 rpcd 的进程组/管道，取消任务时可整组结束
+	# 多子系统：把当前子系统的数据目录 / 配置段 / 状态目录传给安装脚本
+	export LINUXBOX_DATA_DIR="$DATA_DIR" LINUXBOX_CFG="$SUB_CFG" LINUXBOX_ID="$SUB_ID" LINUXBOX_STATE="$STATE_DIR"
 	if command -v setsid >/dev/null 2>&1; then
 		setsid "$INSTALLER" --os "$os" --ver "$ver" $pwarg $farg $diskarg >/dev/null 2>&1 </dev/null &
 	else
@@ -878,6 +1224,7 @@ cmd_install() {
 
 cmd_install_stop() {
 	require_root
+	lbx_apply_n
 	if job_running; then
 		pid=$(job_get PID)
 		kill -TERM -"$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
@@ -970,6 +1317,10 @@ rootfs_kb() {
 }
 
 cmd_info() {
+	lbx_apply_n
+	# 可选参数 file（任意位置）：把 JSON 写到 /tmp/run/linuxbox/info.<id>.json，stdout 只回一行 OK
+	local info_file=0 _a
+	for _a in "$@"; do [ "$_a" = "file" ] && info_file=1; done
 	local installed=0 id="" ver="" pretty="" family="apt" running=false ip="" gateway="" dns="" mac="" uptime=0
 	local sshd="false" rootkb=0 custom_pw=0
 	local mem_total=0 mem_avail=0 disk_total=0 disk_free=0 cores=0 load1=0 cpu_total=0 cpu_idle=0
@@ -979,8 +1330,8 @@ cmd_info() {
 	mkdir -p "$STATE_DIR" 2>/dev/null || true
 
 	# 资源限制（uci: linuxbox.main.mem_limit_mb / cpu_limit_pct；0=不限）
-	lim_mem=$(num "$(cfg mem_limit_mb 0)")
-	lim_cpu=$(num "$(cfg cpu_limit_pct 0)")
+	lim_mem=$(num "$(ucfg mem_limit_mb 0)")
+	lim_cpu=$(num "$(ucfg cpu_limit_pct 0)")
 	cg=""
 	[ -d /sys/fs/cgroup ] && { [ -f /sys/fs/cgroup/cgroup.controllers ] && cg=cgroup2; }
 	lim_mem_eff=0; lim_cpu_eff=0; lim_cg_procs=0
@@ -1017,6 +1368,9 @@ cmd_info() {
 	set -- $(awk '/^cpu /{t=0; for(i=2;i<=NF;i++) t+=$i; print t, $5+$6; exit}' /proc/stat 2>/dev/null)
 	cpu_total=$(num "${1:-0}"); cpu_idle=$(num "${2:-0}")
 
+	# 每次 info 都按 rootfs 重新识别系统（重装 / 备份恢复后配置里的 os/ver 可能过期）
+	CUR_OS=""
+	CUR_VER=""
 	if [ -x "$ROOTFS/bin/sh" ] && [ -f "$ROOTFS/etc/os-release" ]; then
 		installed=1
 		pretty=$(sed -n 's/^PRETTY_NAME=//p' "$ROOTFS/etc/os-release" | sed -e 's/^\"//' -e 's/\"$//' -e "s/^'//" -e "s/'$//" | head -1)
@@ -1029,7 +1383,7 @@ cmd_info() {
 		fi
 		[ -n "$CUR_OS" ] || CUR_OS="$id"
 		[ -n "$CUR_VER" ] || CUR_VER="$ver"
-		family=$(cfg family apt)
+		family=$(ucfg family apt)
 		case "$family" in
 			ubuntu|debian) family="apt" ;;
 			alpine) family="alpine" ;;
@@ -1060,7 +1414,7 @@ cmd_info() {
 			[ "$uptime" -lt 0 ] && uptime=0
 		fi
 		sshd_running && sshd="true"
-		[ "$(cfg custom_password 0)" = "1" ] && custom_pw=1
+		[ "$(ucfg custom_password 0)" = "1" ] && custom_pw=1
 	fi
 
 	if [ -f "$STATE_DIR/job" ]; then
@@ -1090,7 +1444,9 @@ cmd_info() {
 		job_log=$(tail -n 100 "$STATE_DIR/job.log" 2>/dev/null)
 	fi
 
-	cat <<EOF
+	# file 模式：先写临时文件再改名，避免读取到半截内容
+	local _info_out
+	_info_out=$(cat <<EOF
 {
   "ok": true,
   "version": "$VERSION",
@@ -1129,6 +1485,10 @@ cmd_info() {
   "rootfs_kb": $rootkb,
   "custom_password": $custom_pw,
   "hostname": $(jstr "$HOSTNAME"),
+  "network": {"mode": $(jstr "$( [ -n "$(uv_s static_ip)" ] && echo static || { [ "$(uv_s gateway_only)" = "1" ] && echo gateway || echo dhcp; } )"), "static_ip": $(jstr "$(uv_s static_ip)"), "static_gw": $(jstr "$(uv_s static_gw)"), "static_dns": $(jstr "$(uv_s static_dns)")},
+  "autostart": {"count": $(as_count | tr -d ' '), "state": $(jstr "$(sed -n 's/^RESULT=//p' "$STATE_DIR/autostart.state" 2>/dev/null | head -1)")},
+  "sub_id": $(jstr "$SUB_ID"),
+  "sub_name": $(jstr "$SUB_NAME"),
   "limits": {
     "mem_mb": $lim_mem,
     "cpu_pct": $lim_cpu,
@@ -1152,6 +1512,628 @@ cmd_info() {
   }
 }
 EOF
+)
+	if [ "$info_file" = 1 ]; then
+		local _tmpf="/tmp/run/linuxbox/info.${SUB_ID}.json.tmp.$$"
+		mkdir -p /tmp/run/linuxbox 2>/dev/null
+		printf '%s\n' "$_info_out" > "$_tmpf" 2>/dev/null && mv -f "$_tmpf" "/tmp/run/linuxbox/info.${SUB_ID}.json" 2>/dev/null
+		printf 'OK %s\n' "/tmp/run/linuxbox/info.${SUB_ID}.json"
+		return 0
+	fi
+	printf '%s\n' "$_info_out"
+}
+
+cmd_stop_all() {
+	require_root
+	local id line rid
+	# 停止所有正在运行的子系统（尽力而为）
+	for id in $(sub_rows | cut -d'|' -f1); do
+		line=$(sub_rows | awk -F'|' -v x="$id" '$1 == x { print; exit }')
+		[ -n "$line" ] || continue
+		# 用子 shell 避免修改当前全局变量
+		(
+			LBX_SUB_REQ="${id#sub_}"
+			[ "$id" = "main" ] && LBX_SUB_REQ="linuxbox"
+			sub_locate "$LBX_SUB_REQ" || exit 0
+			if is_running; then cmd_stop >/dev/null 2>&1 || true; fi
+		)
+	done
+	info "已停止全部子系统"
+}
+
+# ---------- 网络配置（多子系统：写当前子系统段，运行中立即生效） ----------
+# 读取当前生效的网络：输出 key=value 行（含 uci 配置与 lease 实际值）
+cmd_network() {
+	require_root
+	lbx_apply_n
+	local mode sip gw dns go
+	if [ "$#" -eq 0 ]; then
+		sip=$(uv_s static_ip)
+		gw=$(uv_s static_gw)
+		dns=$(uv_s static_dns)
+		go=$(uv_s gateway_only)
+		mode="dhcp"
+		[ -n "$sip" ] && mode="static"
+		[ -z "$sip" ] && [ "$go" = "1" ] && mode="gateway"
+		echo "mode=$mode"
+		echo "static_ip=$sip"
+		echo "static_gw=$gw"
+		echo "static_dns=$dns"
+		echo "ip=$(lease_get IP)"
+		echo "prefix=$(lease_get PREFIX 24)"
+		echo "router=$(lease_get ROUTER)"
+		echo "dns=$(lease_get DNS)"
+		echo "iface=$GUEST_IF"
+		echo "namespace=$NS"
+		return 0
+	fi
+	# 子命令：network set <dhcp|static|gateway> [ip[/prefix]] [gw] [dns]
+	#   dhcp    : 清空 static_ip/static_gw/static_dns/gateway_only（下次启动纯 DHCP）
+	#   static  : 需要 ip（可带 /prefix，缺省 /24）；gw / dns 可留空
+	#   gateway : 需 gw；dns 可留空
+	#   运行中会立即应用（静态 IP 会直接切换地址与默认路由，SSH 用新 IP 重连）
+	if [ "$1" != "set" ]; then
+		err "用法: linuxbox network [set <dhcp|static|gateway> [ip[/prefix]] [gw] [dns]]"; exit 1
+	fi
+	shift
+	local mode="$1"; sip="${2:-}"; gw="${3:-}"; dns="${4:-}"
+	# 可选位置参数留空时用 "-" 占位（页面/脚本传参）
+	[ "$sip" = "-" ] && sip=""
+	[ "$gw" = "-" ] && gw=""
+	[ "$dns" = "-" ] && dns=""
+	case "$mode" in
+		dhcp)
+			uci -q delete "linuxbox.$SUB_CFG.static_ip" 2>/dev/null
+			uci -q delete "linuxbox.$SUB_CFG.static_gw" 2>/dev/null
+			uci -q delete "linuxbox.$SUB_CFG.static_dns" 2>/dev/null
+			uci -q delete "linuxbox.$SUB_CFG.gateway_only" 2>/dev/null
+			uci commit linuxbox 2>/dev/null || true
+			# 立即恢复：直接重新应用 DHCP 租约（重启 udhcpc 前先按当前 lease 复位）
+			if is_running; then
+				local curip curprefix
+				curip=$(lease_get IP); curprefix=$(lease_get PREFIX 24)
+				# 用一次 DHCP renew 取回真实租约（简单起见：删完配置后重启子系统）
+				cmd_restart >/dev/null 2>&1 || true
+			fi
+			log "network set dhcp"
+			info "OK dhcp"
+			;;
+		static)
+			local ip="${sip%%/*}" prefix=""
+			case "$sip" in */*) prefix="${sip#*/}" ;; esac
+			lbx_ipv4_ok "$ip" || { err "IP 地址格式错误: $sip（如 192.168.1.100 或 192.168.1.100/24）"; exit 1; }
+			[ -n "$prefix" ] || prefix=24
+			case "$prefix" in ''|*[!0-9]*) err "前缀长度错误: $prefix"; exit 1 ;; esac
+			[ "$prefix" -ge 1 ] && [ "$prefix" -le 32 ] || { err "前缀长度需在 1-32 之间"; exit 1; }
+			[ -z "$gw" ] || lbx_ipv4_ok "$gw" || { err "网关格式错误: $gw"; exit 1; }
+			[ -z "$dns" ] || { local _d; for _d in $(echo "$dns" | tr ',' ' '); do lbx_ipv4_ok "$_d" || { err "DNS 格式错误: $_d"; exit 1; }; done; }
+			uci set "linuxbox.$SUB_CFG.static_ip=$ip/$prefix" 2>/dev/null
+			[ -n "$gw" ] && uci set "linuxbox.$SUB_CFG.static_gw=$gw" 2>/dev/null || uci -q delete "linuxbox.$SUB_CFG.static_gw" 2>/dev/null
+			[ -n "$dns" ] && uci set "linuxbox.$SUB_CFG.static_dns=$dns" 2>/dev/null || uci -q delete "linuxbox.$SUB_CFG.static_dns" 2>/dev/null
+			uci -q delete "linuxbox.$SUB_CFG.gateway_only" 2>/dev/null
+			uci commit linuxbox 2>/dev/null || true
+					if is_running; then apply_lease_ip >/dev/null 2>&1; _al_rc=$?; else _al_rc=0; fi
+			log "network set static $ip/$prefix gw=$gw dns=$dns rc=$_al_rc"
+			info "OK static $ip/$prefix"
+			;;
+		gateway)
+			# 调用形式：network set gateway <gw> [dns]（gw 在 sip 位置）
+			local g_gw="$sip" g_dns="$gw"
+			lbx_ipv4_ok "$g_gw" || { err "网关格式错误: $g_gw"; exit 1; }
+			[ -z "$g_dns" ] || { local _d2; for _d2 in $(echo "$g_dns" | tr ',' ' '); do lbx_ipv4_ok "$_d2" || { err "DNS 格式错误: $_d2"; exit 1; }; done; }
+			uci -q delete "linuxbox.$SUB_CFG.static_ip" 2>/dev/null
+			uci set "linuxbox.$SUB_CFG.static_gw=$g_gw" 2>/dev/null
+			[ -n "$g_dns" ] && uci set "linuxbox.$SUB_CFG.static_dns=$g_dns" 2>/dev/null || uci -q delete "linuxbox.$SUB_CFG.static_dns" 2>/dev/null
+			uci set "linuxbox.$SUB_CFG.gateway_only=1" 2>/dev/null
+			uci commit linuxbox 2>/dev/null || true
+					if is_running; then apply_lease_ip >/dev/null 2>&1; _al_rc=$?; else _al_rc=0; fi
+			log "network set gateway $g_gw dns=$g_dns rc=$_al_rc"
+			info "OK gateway $g_gw"
+			;;
+		*) err "用法: linuxbox network set <dhcp|static|gateway> [ip[/prefix]] [gw] [dns]"; exit 1 ;;
+	esac
+	return 0
+}
+
+# ---------- 子系统自启（启动后钩子） ----------
+# 配置：在当前子系统段里追加 config autostart（anonymous section），字段 name / cmd / net / port / keepalive
+#   cmd  : 在子系统内执行的命令（PATH 与 linuxbox exec 一致，cwd=/root）
+#   net  : 逗号分隔依赖：lan（有 IP）/ gateway（有默认网关）/ sshd（子系统 sshd 在跑）
+#   port : 逗号分隔端口，等其 LISTEN 再执行（最多等 autostart_timeout 秒）
+#   keepalive=1：常驻，进程退出 3 秒后自动重启（后台运行，不阻塞后续条目）
+as_list_out() {
+	# 输出 name<TAB>cmd<TAB>net<TAB>port<TAB>keepalive（顶层命名段 linuxbox.as_<cfg>_<n>=autostart）
+	# 全部在 awk 内完成：字段用占位避免空字段错位，net 只保留 lan/gateway/sshd，port 只保留正整数
+	uci -q show linuxbox 2>/dev/null | awk -F= -v Q="'" -v MY="$SUB_CFG" '
+		function unq(v) { gsub(Q, "", v); return v }
+		/^linuxbox\.as_[^=.]+=/ { sec=$1; sub(/^linuxbox\./, "", sec); sub(/=.*/, "", sec); ord[sec]=1; next }
+		/^linuxbox\.as_[^.]{1,}\.[^.=]+=/ {
+			k=$1; sub(/^linuxbox\./, "", k); p=index(k, "."); sec=substr(k, 1, p-1); opt=substr(k, p+1)
+			val[sec, opt]=unq(substr($0, index($0, "=")+1)); next
+		}
+		END {
+			for (sec in ord) {
+				if (val[sec, "sub"] != MY) continue
+				c=val[sec, "cmd"]; if (c == "") continue
+				nm=val[sec, "name"]; if (nm == "") nm=sec
+				kp=(val[sec, "keepalive"] == "1" ? "1" : "0")
+				nn=""; m=split(val[sec, "net"], na, ",")
+				for (i=1; i<=m; i++) { d=na[i]; gsub(/[ \t]/, "", d); if (d=="lan" || d=="gateway" || d=="sshd") nn=nn (nn=="" ? "" : ",") d }
+				pp=""; m=split(val[sec, "port"], pa, ",")
+				for (i=1; i<=m; i++) { e=pa[i]; gsub(/[ \t]/, "", e); if (e ~ /^[0-9]+$/ && e+0 > 0 && e+0 < 65536) pp=pp (pp=="" ? "" : ",") e }
+				n2=sec; sub(/^as_[^_]+_/, "", n2); if (n2 !~ /^[0-9]+$/) n2=0
+				# 空字段用 "-" 占位：TAB 属于 IFS 空白字符，read 会折叠连续 TAB 导致字段错位
+				nn2=(nn=="" ? "-" : nn); pp2=(pp=="" ? "-" : pp)
+				printf "%06d\t%s\t%s\t%s\t%s\t%s\n", n2, nm, c, nn2, pp2, kp
+			}
+		}' 2>/dev/null | sort | cut -f2-
+}
+
+# as_sec_of <名称>：返回当前子系统里该名称对应的顶层段名（as_<cfg>_<n>）
+as_sec_of() {
+	uci -q show linuxbox 2>/dev/null | awk -F= -v Q="'" -v MY="$SUB_CFG" -v N="$1" '
+		function unq(v) { gsub(Q, "", v); return v }
+		/^linuxbox\.as_[^=.]+=/ { sec=$1; sub(/^linuxbox\./, "", sec); sub(/=.*/, "", sec); ord[sec]=1; next }
+		/^linuxbox\.as_[^.]+\.[^.]+=/ {
+			k=$1; sub(/^linuxbox\./, "", k); p=index(k, "."); sec=substr(k, 1, p-1); opt=substr(k, p+1)
+			val[sec, opt]=unq(substr($0, index($0, "=")+1))
+		}
+		# 注意：不能遍历 val（二维数组，拿到的是 SUBSEP 复合键），要遍历单独的段名数组 ord
+		END { for (sec in ord) if (val[sec, "sub"] == MY && val[sec, "name"] == N) { print sec; exit } }' 2>/dev/null
+}
+
+as_count() { as_list_out | grep -c . 2>/dev/null || true; }
+
+cmd_autostart() {
+	require_root
+	lbx_apply_n
+	local sub="${1:-}"
+	case "$sub" in
+		""|list)
+			local line
+			line=$(as_list_out)
+			if [ -z "$line" ]; then
+				echo "（未配置自启项：linuxbox autostart add \"<命令>\" <名称> [net] [port] [keepalive]）"
+			else
+				printf '%s\n' "$line" | while IFS='	' read -r n c ne po kp; do
+					[ "$ne" = "-" ] && ne=""
+					[ "$po" = "-" ] && po=""
+					printf '%-14s %s' "$n" "$c"
+					[ -n "$ne" ] && printf '  [net=%s]' "$ne"
+					[ -n "$po" ] && printf '  [port=%s]' "$po"
+					[ "$kp" = "1" ] && printf '  [常驻]'
+					printf '\n'
+				done
+			fi
+			;;
+		list-json)
+			local first=1 n c ne po kp
+			mkdir -p "$STATE_DIR" 2>/dev/null || true
+			printf '{"ok":true,"items":['
+			as_list_out > "$STATE_DIR/as.json.tmp" 2>/dev/null || true
+			if [ -s "$STATE_DIR/as.json.tmp" ]; then
+				while IFS='	' read -r n c ne po kp; do
+					[ "$ne" = "-" ] && ne=""
+					[ "$po" = "-" ] && po=""
+					[ -n "$c" ] || continue
+					[ "$first" = 1 ] || printf ','
+					first=0
+					if [ "$kp" = "1" ]; then kpv=true; else kpv=false; fi
+					printf '{"name":%s,"cmd":%s,"net":%s,"port":%s,"keepalive":%s}' "$(jstr "$n")" "$(jstr "$c")" "$(jstr "$ne")" "$(jstr "$po")" "$kpv"
+				done < "$STATE_DIR/as.json.tmp"
+			fi
+			rm -f "$STATE_DIR/as.json.tmp"
+			printf ']}\n'
+			;;
+		add)
+			local cmd="${2:-}" nm="${3:-}" ne="${4:-}" po="${5:-}" kp="${6:-0}"
+			# "-" 作为空参数占位（页面传参时可选参数留空）
+			[ "$nm" = "-" ] && nm=""
+			[ "$ne" = "-" ] && ne=""
+			[ "$po" = "-" ] && po=""
+			[ -n "$cmd" ] || { err "用法: linuxbox autostart add \"<命令>\" [名称] [net] [port] [常驻=1]"; exit 1; }
+			# 名称去空格（避免按名称查找/删除失败）
+			nm=$(printf '%s' "$nm" | tr -d ' ')
+			[ -n "$nm" ] || nm="autostart"
+			# 名称已存在则自动加序号后缀（-2, -3…）
+			local base_nm="$nm" _sn=1 _cur
+			while :; do
+				_cur=$(as_sec_of "$nm")
+				[ -z "$_cur" ] && break
+				_sn=$((_sn + 1)); nm="${base_nm}-${_sn}"
+				[ "$_sn" -lt 100 ] || { err "同名自启项过多: $base_nm"; exit 1; }
+			done
+			case "$ne" in *[!a-z,]* ) err "net 只能是逗号分隔的 lan/gateway/sshd"; exit 1 ;; esac
+			case "$po" in *[!0-9,]* ) [ -n "$po" ] && { err "port 只能是数字或逗号分隔的端口"; exit 1; } ;; esac
+			case "$cmd" in *\"*) err "命令中不能包含双引号（sh 转义限制），请改用单引号或无引号"; exit 1 ;; esac
+			uci -q get "linuxbox.$SUB_CFG" >/dev/null 2>&1 || { err "找不到子系统配置段 linuxbox.$SUB_CFG"; exit 1; }
+			# 段名：as_<cfg>_<序号>（顶层命名段；uci add 不支持命名段内的匿名段）
+			local seq=1 sec oldcnt newcnt
+			oldcnt=$(as_list_out | grep -c . 2>/dev/null || true)
+			while :; do
+				sec="as_${SUB_CFG}_${seq}"
+				[ -z "$(uci -q get "linuxbox.$sec" 2>/dev/null)" ] && break
+				seq=$((seq + 1))
+			done
+			uci set "linuxbox.$sec=autostart" 2>/dev/null || { err "无法写入自启配置"; exit 1; }
+			uci set "linuxbox.$sec.sub=$SUB_CFG" 2>/dev/null
+			[ -n "$nm" ] || nm="autostart.$seq"
+			uci set "linuxbox.$sec.name=$nm" 2>/dev/null
+			uci set "linuxbox.$sec.cmd=$cmd" 2>/dev/null
+			[ -n "$ne" ] && uci set "linuxbox.$sec.net=$ne" 2>/dev/null
+			[ -n "$po" ] && uci set "linuxbox.$sec.port=$po" 2>/dev/null
+			[ "$kp" = "1" ] && uci set "linuxbox.$sec.keepalive=1" 2>/dev/null
+			uci commit linuxbox 2>/dev/null || true
+			newcnt=$(as_list_out | grep -c . 2>/dev/null || true)
+			[ -n "$newcnt" ] || newcnt=0
+			if [ "$newcnt" -le "$oldcnt" ]; then err "写入自启项后列表未增加（配置未生效）"; exit 1; fi
+			log "autostart add: $nm"
+			info "OK ${nm}"
+			;;
+		del|rm)
+			local nm="${2:-}" idx
+			[ -n "$nm" ] || { err "用法: linuxbox autostart del <名称>"; exit 1; }
+			nm=$(printf '%s' "$nm" | tr -d ' ')
+			idx=$(as_sec_of "$nm")
+			[ -n "$idx" ] || { err "找不到自启项: $nm"; exit 1; }
+			uci -q delete "linuxbox.$idx" 2>/dev/null || { err "删除失败"; exit 1; }
+			uci commit linuxbox 2>/dev/null || true
+			log "autostart del: $nm"
+			info "OK $nm"
+			;;
+		run)
+			local only="${2:-}" line name cmd net port keep
+			is_running || { err "LinuxBox 未运行，请先启动子系统"; exit 1; }
+			[ -e "$ROOTFS/bin/sh" ] || { err "未安装子系统"; exit 1; }
+			mkdir -p "$STATE_DIR" 2>/dev/null || true
+			[ -f "$STATE_DIR/autostart.log" ] || : > "$STATE_DIR/autostart.log" 2>/dev/null || true
+			as_list_out > "$STATE_DIR/as.plan.tmp" 2>/dev/null || true
+			while IFS='	' read -r name cmd net port keep; do
+				[ "$net" = "-" ] && net=""
+				[ "$port" = "-" ] && port=""
+				[ -n "$cmd" ] || continue
+				[ -n "$only" ] && [ "$name" != "$only" ] && continue
+				as_exec_one "$name" "$cmd"
+			done < "$STATE_DIR/as.plan.tmp"
+			rm -f "$STATE_DIR/as.plan.tmp"
+			tail -n 80 "$STATE_DIR/autostart.log" 2>/dev/null
+			info "OK"
+			;;
+		log)
+			if [ -f "$STATE_DIR/autostart.log" ]; then tail -n "${2:-80}" "$STATE_DIR/autostart.log"; else info "（暂无自启输出）"; fi
+			;;
+		log-clear)
+			rm -f "$STATE_DIR/autostart.log"
+			info "OK"
+			;;
+		_keepalive)
+			# 内部命令：由独立进程承载常驻项（见 lbx_autostart_run），不输出任何内容
+			local kn="${2:-}" kc="${3:-}"
+			[ -n "$kn" ] && [ -n "$kc" ] || exit 1
+			as_keepalive "$kn" "$kc"
+			;;
+		*) err "用法: linuxbox autostart [list|list-json|add|del|run|log|log-clear]"; exit 1 ;;
+	esac
+	return 0
+}
+
+# 在子系统内执行一条自启命令（UTS 隔离 + chroot），输出追加到日志
+as_exec_one() {
+	local name="$1" cmd="$2" out rc ts
+	ts=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '-')
+	out=$(ns_uts_exec /usr/bin/env -i \
+		HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+		/bin/sh -c "$cmd" 2>&1)
+	rc=$?
+	if [ -n "$out" ]; then
+		printf '[%s] %s (rc=%s)\n%s\n' "$ts" "$name" "$rc" "$out" >> "$STATE_DIR/autostart.log" 2>/dev/null || true
+	fi
+	log "autostart: $name rc=$rc"
+	return 0
+}
+
+# 常驻模式：循环执行命令，退出后 3 秒重启（子系统停止即退出）
+as_keepalive() {
+	local name="$1" cmd="$2" out rc ts tries=0
+	log "autostart: $name keepalive start"
+	while is_running; do
+		ts=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '-')
+		out=$(ns_uts_exec /usr/bin/env -i \
+			HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+			/bin/sh -c "$cmd" 2>&1)
+		rc=$?
+		tries=$((tries + 1))
+		if [ -n "$out" ]; then
+			printf '[%s] %s (rc=%s)\n%s\n' "$ts" "$name" "$rc" "$out" >> "$STATE_DIR/autostart.log" 2>/dev/null || true
+		else
+			printf '[%s] %s (rc=%s)\n' "$ts" "$name" "$rc" >> "$STATE_DIR/autostart.log" 2>/dev/null || true
+		fi
+		is_running || break
+		if [ "$AUTO_MAXRESTART" -gt 0 ] && [ "$tries" -ge "$AUTO_MAXRESTART" ]; then
+			printf '[%s] %s 已达最大重启次数 %s，停止守护\n' "$ts" "$name" "$AUTO_MAXRESTART" >> "$STATE_DIR/autostart.log" 2>/dev/null || true
+			break
+		fi
+		sleep 3
+	done
+	return 0
+}
+
+# 等待依赖：ip 就绪（lease 有 IP 且内核真正配到 guest 网卡上）/ 网关 / sshd / 端口 LISTEN
+as_wait_deps() {
+	local net="$1" port="$2" name="$3" left dep p all t0
+	t0=$(date +%s 2>/dev/null || echo 0)
+	while :; do
+		left=$(( AUTO_TIMEOUT - ( $(date +%s 2>/dev/null || echo 0) - t0 ) ))
+		[ "$left" -gt 0 ] || { log "autostart: $name 等待依赖超时（${AUTO_TIMEOUT}s），改为直接执行"; return 1; }
+		all=1
+		if [ -n "$net" ]; then
+			for dep in $(echo "$net" | tr ',' ' '); do
+				case "$dep" in
+					lan) [ -n "$(lease_get IP)" ] || all=0 ;;
+					gateway) [ -n "$(lease_get ROUTER)" ] || all=0 ;;
+					sshd) sshd_running || all=0 ;;
+				esac
+			done
+		fi
+		# port 依赖：等子系统内 127.0.0.1 上出现 LISTEN（在子系统命名空间里直接读 /proc/net/tcp）
+		if [ "$all" = 1 ] && [ -n "$port" ]; then
+			for p in $(echo "$port" | tr ',' ' '); do
+				case "$p" in ''|*[!0-9]*) continue ;; esac
+				port_listening "$p" || all=0
+			done
+		fi
+		[ "$all" = 1 ] && return 0
+		sleep 1
+	done
+}
+
+# port_listening <端口>：子系统内是否有进程 LISTEN 该端口
+port_listening() {
+	local hp
+	hp=$(printf '%04X' "$1" 2>/dev/null) || return 1
+	[ -n "$hp" ] || return 1
+	# 直接在子系统的 netns 里读 /proc/net/tcp*：awk 里只比较列，避免多层引号转义
+	ip netns exec "$NS" sh -c '
+		hp="$1"
+		for f in /proc/net/tcp /proc/net/tcp6; do
+			[ -r "$f" ] || continue
+			awk -v hp="$hp" '"'"'NR>1 && $4=="0A" { n=split($2,a,":"); if (a[2]==hp) { found=1; exit } } END { exit !found }'"'"' "$f" 2>/dev/null && exit 0
+		done
+		exit 1' _ "$hp" >/dev/null 2>&1
+}
+
+# cmd_start 末尾调用：子系统已运行且 rootfs 已挂载时按顺序执行自启条目；
+# 常驻条目放后台循环（不阻塞后续条目，也不阻塞 cmd_start），普通条目同步执行
+lbx_autostart_run() {
+	is_running || return 0
+	[ -e "$ROOTFS/bin/sh" ] || return 0
+	local line
+	line=$(as_list_out)
+	[ -n "$line" ] || return 0
+	mkdir -p "$STATE_DIR" 2>/dev/null || true
+	[ -f "$STATE_DIR/autostart.log" ] || : > "$STATE_DIR/autostart.log" 2>/dev/null || true
+	echo "RESULT=RUNNING" > "$STATE_DIR/autostart.state" 2>/dev/null || true
+	as_list_out > "$STATE_DIR/as.plan.tmp" 2>/dev/null || true
+	local name cmd net port keep
+	while IFS='	' read -r name cmd net port keep; do
+		[ "$net" = "-" ] && net=""
+		[ "$port" = "-" ] && port=""
+		[ -n "$cmd" ] || continue
+		# 依赖等待：只允许 gateway / sshd / port（lan 在 cmd_start 时已就绪，不等待；
+		# 过滤旧数据里的无效值）。总等待上限：每次启动最多等 autostart_timeout 秒，超出直接执行
+		# 依赖分两类：
+		#  - lan：cmd_start 已拿到 IP 并写 lease，到这里必然就绪 → 不等待
+		#  - gateway/sshd/port：可能需要等待（如自启脚本先启动服务、端口随后监听）
+		_wait_net=""
+		for _dep in $(echo "$net" | tr ',' ' '); do
+			case "$_dep" in
+				gateway|sshd) _wait_net="${_wait_net:+$_wait_net,}$_dep" ;;
+			esac
+		done
+		if [ -n "$_wait_net" ] || [ -n "$port" ]; then
+			as_wait_deps "$_wait_net" "$port" "$name" || true
+		fi
+		if [ "$keep" = "1" ]; then
+			# 常驻条目后台执行：必须把 stdin 也重定向（否则后台子进程继承 as.plan.tmp 的 fd，while read 读到 EOF 后
+			# busybox ash 仍可能一直等常驻进程结束；同时也防止常驻命令吃掉计划文件的后续行）
+			# 独立进程承载常驻项：fd 11/12 是命令替换留下的管道写端，
+			# 若被后台进程继承，LuCI/SSH 调用方会一直等 EOF（表现为 start/restart 卡住）。
+			# 在新进程启动时直接关闭这两个 fd，不依赖子 shell。
+			if command -v setsid >/dev/null 2>&1; then
+				setsid /usr/sbin/linuxbox -n "$SUB_ID" autostart _keepalive "$name" "$cmd" 11>&- 12>&- </dev/null >/dev/null 2>&1 &
+			else
+				/usr/sbin/linuxbox -n "$SUB_ID" autostart _keepalive "$name" "$cmd" 11>&- 12>&- </dev/null >/dev/null 2>&1 &
+			fi
+			log "autostart: $name 常驻（后台）"
+		else
+			as_exec_one "$name" "$cmd"
+		fi
+	done < "$STATE_DIR/as.plan.tmp"
+	rm -f "$STATE_DIR/as.plan.tmp"
+	echo "RESULT=OK" > "$STATE_DIR/autostart.state" 2>/dev/null || true
+	lbx_apply_limits >/dev/null 2>&1 || true
+	return 0
+}
+
+# ---------- 多子系统管理命令 ----------
+# 读取 uci show 到内存很慢；这里用命令行操作 sub_<id> 段
+cmd_add() {
+	require_root
+	local name="$1" id ns dd
+	[ -n "$name" ] || { err "用法: linuxbox add <名称>（可加 -n <已存在子系统> 表示复制其系统配置）"; exit 1; }
+	sub_name_ok "$name" || { err "名称不合法（不能为空，不能含 / \\ 引号 ; | & 等字符）: $name"; exit 1; }
+	[ "${#name}" -le 16 ] || { err "名称最多 16 个字符（作为子系统主机名默认值）"; exit 1; }
+	if sub_rows | awk -F'|' -v w="$name" '$2 == w { f=1 } END { exit !f }'; then
+		err "子系统名称已存在: $name"; exit 1
+	fi
+	# id 直接取自名称（已校验为 [A-Za-z0-9_-]，且不与已有段冲突）；若名称与已有 ID 冲突则加后缀
+	local id base n=1
+	base=$(printf '%s' "$name" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9_-')
+	[ -n "$base" ] || base="sub"
+	id="$base"
+	while [ -n "$(uci -q get "linuxbox.sub_$id" 2>/dev/null)" ] || [ -e "/opt/linuxbox/$id" ]; do
+		n=$((n + 1))
+		[ "$n" -le 40 ] || { err "子系统数量已达上限"; exit 1; }
+		id="${base}$n"
+	done
+	ns="lbx-$id"
+	dd="/opt/linuxbox/$id"
+	uci set "linuxbox.sub_$id=subsystem" 2>/dev/null || { err "无法写入配置"; exit 1; }
+	uci set "linuxbox.sub_$id.name=$name" 2>/dev/null
+	uci set "linuxbox.sub_$id.data_dir=$dd" 2>/dev/null
+	uci set "linuxbox.sub_$id.namespace=$ns" 2>/dev/null
+	# 默认 hostname：取名称中合法的 ASCII 字符；无（如纯中文）则用 linuxbox-<id>（<id> 已保证唯一）
+	_hn=$(printf '%s' "$name" | LC_ALL=C tr -d ' ' | LC_ALL=C tr -cd 'A-Za-z0-9._-')
+	[ -n "$_hn" ] || _hn="$id"
+	hostname_ok "$_hn" || _hn="$id"
+	uci set "linuxbox.sub_$id.hostname=$_hn" 2>/dev/null
+	uci set "linuxbox.sub_$id.enabled=1" 2>/dev/null
+	uci commit linuxbox 2>/dev/null || true
+	mkdir -p "$dd" 2>/dev/null || true
+	log "add subsystem: $name id=$id ns=$ns"
+	# json 模式：写 /tmp/run/linuxbox/add.json（供页面读取，避免输出被截断）；默认文本输出
+	if [ "${2:-}" = "json" ]; then
+		mkdir -p /tmp/run/linuxbox 2>/dev/null
+		printf '{"ok":true,"name":%s,"id":%s,"namespace":%s,"data_dir":%s}\n' "$(jstr "$name")" "$(jstr "$id")" "$(jstr "$ns")" "$(jstr "$dd")" > /tmp/run/linuxbox/add.json 2>/dev/null
+		cat /tmp/run/linuxbox/add.json
+	else
+		info "OK $name $id $ns $dd"
+	fi
+}
+
+cmd_name() {
+	require_root
+	local new="$1"
+	[ -n "$new" ] || { err "用法: linuxbox name <新名称>"; exit 1; }
+	sub_name_ok "$new" || { err "名称不合法: $new"; exit 1; }
+	[ "${#new}" -le 16 ] || { err "名称最多 16 个字符"; exit 1; }
+	lbx_select_sub
+	if [ "$SUB_NAME" != "$new" ] && sub_rows | awk -F'|' -v w="$new" '$2 == w { f=1 } END { exit !f }'; then
+		err "子系统名称已存在: $new"; exit 1
+	fi
+	uci set "linuxbox.$SUB_CFG.name=$new" 2>/dev/null || { err "写入配置失败"; exit 1; }
+	uci commit linuxbox 2>/dev/null || true
+	# 默认主机名跟随名称（仅当仍是旧名时）
+	[ "$HOSTNAME" = "$SUB_NAME" ] && uci set "linuxbox.$SUB_CFG.hostname=$new" 2>/dev/null
+	uci commit linuxbox 2>/dev/null || true
+	log "rename subsystem: $SUB_NAME -> $new"
+	info "OK $SUB_NAME $new"
+}
+
+cmd_remove() {
+	require_root
+	local keep=0 a
+	for a in "$@"; do [ "$a" = "--keep-data" ] && keep=1; done
+	lbx_select_sub
+	# 不能删除当前唯一子系统
+	local cnt
+	cnt=$(sub_rows | grep -c . 2>/dev/null || echo 0)
+	[ "$cnt" -gt 1 ] || { err "这是唯一的子系统，不能删除（可用 linuxbox uninstall 卸载整个 LinuxBox）"; exit 1; }
+	# 运行中不允许直接删除，防止误删
+	if is_running; then
+		err "子系统「$SUB_NAME」正在运行：请先执行 linuxbox stop -n $SUB_NAME"; exit 1
+	fi
+	if [ "$keep" = 1 ]; then
+		uci -q delete "linuxbox.$SUB_CFG" 2>/dev/null
+		rm -f "/var/run/netns/$NS" 2>/dev/null || true
+		uci commit linuxbox 2>/dev/null || true
+		info "已删除子系统配置「$SUB_NAME」（保留数据目录 $DATA_DIR）"
+	else
+		rm -rf "$DATA_DIR" 2>/dev/null || true
+		uci -q delete "linuxbox.$SUB_CFG" 2>/dev/null
+		rm -f "/var/run/netns/$NS" 2>/dev/null || true
+		uci commit linuxbox 2>/dev/null || true
+		info "已删除子系统「$SUB_NAME」及数据目录 $DATA_DIR"
+	fi
+	log "remove subsystem: $SUB_NAME"
+}
+
+# 把旧式 main 段迁移为命名段 sub_linuxbox（保留 id=linuxbox，路径 / 名称 / 网络语义不变）
+cmd_migrate() {
+	require_root
+	if [ -n "$(uci -q get linuxbox.main.name 2>/dev/null)" ]; then
+		info "已是多子系统配置，无需迁移"
+		return 0
+	fi
+	if [ -n "$(uci -q get linuxbox.sub_linuxbox 2>/dev/null)" ]; then
+		err "sub_linuxbox 段已存在，跳过迁移"; exit 1
+	fi
+	if is_running; then
+		err "请先停止子系统（linuxbox stop）再迁移配置段"; exit 1
+	fi
+	# 逐项复制 main 的选项到 sub_linuxbox（然后删除 old main 段，避免两段重复）
+	local k v
+	for k in $(uci -q show linuxbox 2>/dev/null | awk -F= '$1 ~ /^linuxbox\.main\./ { n=$1; sub(/^linuxbox\.main\./, "", n); print n }'); do
+		v=$(uci -q get "linuxbox.main.$k" 2>/dev/null)
+		[ -n "$v" ] && uci set "linuxbox.sub_linuxbox.$k=$v" 2>/dev/null
+	done
+	uci set "linuxbox.sub_linuxbox=subsystem" 2>/dev/null
+	uci set "linuxbox.sub_linuxbox.name=$(uci -q get linuxbox.main.hostname 2>/dev/null || echo linuxbox)" 2>/dev/null
+	uci set "linuxbox.sub_linuxbox.enabled=1" 2>/dev/null
+	uci commit linuxbox 2>/dev/null || true
+	# 迁移完成后删除 main 段的设备级字段（lan_if 等保留在 main 仍可读，这里只清子系统选项）
+	for k in enabled data_dir namespace host_if guest_if mac dhcp_timeout os ver family hostname 		disk_dev disk_mnt disk_fs disk_uuid disk_managed custom_password mem_limit_mb cpu_limit_pct static_ip static_gw static_dns; do
+		uci -q delete "linuxbox.main.$k" 2>/dev/null || true
+	done
+	uci commit linuxbox 2>/dev/null || true
+	info "OK 已迁移为命名段 sub_linuxbox（id=linuxbox，路径不变）"
+}
+
+# 列出全部子系统（JSON 或文本），供页面子系统切换与列表使用
+cmd_list() {
+	local fmt="${1:-json}" rows id nm dd ns hn os1 ver fam sec mac dt hif gif
+	local tofile=0 out
+	[ "$fmt" = "file" ] && { tofile=1; fmt="json"; }
+	rows=$(sub_rows)
+	if [ "$fmt" = "text" ]; then
+		printf '%-10s %-10s %-16s %-10s %-22s %s\n' "ID" "名称" "IP" "NATS" "系统" "数据目录"
+	fi
+	# 生成 JSON 到变量（子系统数量少，几 KB）；--tofile 写 /tmp/run/linuxbox/list.json，规避 LuCI json.field 输出上限
+	out=""
+	[ "$fmt" = "json" ] && out='{"ok":true,"items":['
+	local first=1
+	local self="${sub_id:-}"
+	[ -n "$self" ] || self="linuxbox"
+	while IFS='|' read -r id nm dd ns hn os1 ver fam sec mac dt hif gif; do
+		[ -n "$id" ] || continue
+		local real_id
+		if [ "$id" = "main" ]; then real_id="linuxbox"; else real_id="${id#sub_}"; fi
+		# 运行状态：netns 存在 + 本子系统 host 侧 veth 在 + lease 有 IP 才算运行中
+		local r_state="/tmp/run/linuxbox"
+		[ "$real_id" = "linuxbox" ] || r_state="/tmp/run/linuxbox/$real_id"
+		local runip="" runns="$ns"
+		local r_hif
+		r_hif=$(lbx_ifname "$runns" "-h")
+		if [ "$runns" = "linuxbox" ]; then
+			r_hif=$(uci -q get linuxbox.main.host_if 2>/dev/null); [ -n "$r_hif" ] || r_hif="lb-host"
+		fi
+		if ip netns list 2>/dev/null | awk '{print $1}' | grep -qx "$runns" && [ -n "$(sed -n 's/^IP=//p' "$r_state/lease" 2>/dev/null | head -1)" ] && ip link show dev "$r_hif" >/dev/null 2>&1; then
+			runip=$(sed -n 's/^IP=//p' "$r_state/lease" 2>/dev/null | head -1)
+		fi
+		if [ "$fmt" = "text" ]; then
+			[ -n "$runip" ] || runip="-"
+			printf '%-10s %-10s %-16s %-10s %-22s %s\n' "$real_id" "$nm" "$runip" "${runns}" "${os1:-?} ${ver:-}" "$dd"
+		else
+			local cur=false; [ "$real_id" = "$self" ] && cur=true
+			local rj=false; [ -n "$runip" ] && rj=true
+			[ "$first" = 1 ] || out="$out,"
+			first=0
+			out="$out"$(printf '{"id":%s,"name":%s,"data_dir":%s,"namespace":%s,"hostname":%s,"os":%s,"ver":%s,"family":%s,"running":%s,"ip":%s,"current":%s}' \
+				"$(jstr "$real_id")" "$(jstr "$nm")" "$(jstr "$dd")" "$(jstr "$runns")" "$(jstr "$hn")" "$(jstr "$os1")" "$(jstr "$ver")" "$(jstr "$fam")" "$rj" "$(jstr "$runip")" "$cur")
+		fi
+	done <<EOF_LST
+$rows
+EOF_LST
+	[ "$fmt" = "json" ] || return 0
+	out="${out}]}"
+	if [ "$tofile" = 1 ]; then
+		mkdir -p /tmp/run/linuxbox 2>/dev/null
+		printf '%s\n' "$out" > /tmp/run/linuxbox/list.json 2>/dev/null
+		printf '%s\n' "$out"
+	else
+		printf '%s\n' "$out"
+	fi
+	return 0
 }
 
 cmd_catalog() {
@@ -1246,6 +2228,7 @@ svc_runit_list() {
 # 输出 JSON 数组：[{name,desc,enabled,running,active}]
 cmd_services() {
 	require_root
+	lbx_apply_n
 	[ -x "$ROOTFS/bin/sh" ] || { echo '[]'; return 0; }
 	mgr=$(svc_manager)
 	[ "$mgr" = "systemd-offline" ] && { svc_systemd_list; return 0; }
@@ -1297,6 +2280,7 @@ cmd_services() {
 
 cmd_service() {
 	require_root
+	lbx_apply_n
 	act="$1"; name="$2"
 	case "$act" in
 		start|stop|restart|enable|disable|status|list) ;;
@@ -1444,7 +2428,22 @@ chroot_cmd() {
 # 自定义根 cgroup：/sys/fs/cgroup/linuxbox；子系统内所有进程在 start 后并入（含其子进程）
 cg_base() {
 	[ -f /sys/fs/cgroup/cgroup.controllers ] || return 1
-	echo "/sys/fs/cgroup/linuxbox"
+	# 多子系统：每个子系统独立 cgroup（/sys/fs/cgroup/linuxbox/<id>）；默认子系统沿用 /sys/fs/cgroup/linuxbox
+	case "${SUB_ID:-linuxbox}" in
+		""|linuxbox|main) echo "/sys/fs/cgroup/linuxbox" ;;
+		*) echo "/sys/fs/cgroup/linuxbox/$SUB_ID" ;;
+	esac
+	return 0
+}
+
+# 父组（/sys/fs/cgroup/linuxbox）在启用子组控制器前，需要它自己的父组（根）先开 cpu/memory
+cg_ensure_parent() {
+	if [ -f /sys/fs/cgroup/cgroup.subtree_control ] && ! grep -q 'memory' /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null; then
+		echo "+cpu +memory" > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null || true
+	fi
+	if [ -d /sys/fs/cgroup/linuxbox ] && ! grep -q 'memory' /sys/fs/cgroup/linuxbox/cgroup.subtree_control 2>/dev/null; then
+		echo "+cpu +memory" > /sys/fs/cgroup/linuxbox/cgroup.subtree_control 2>/dev/null || true
+	fi
 	return 0
 }
 
@@ -1477,8 +2476,8 @@ lbx_cg_migrate() {
 	if ns_exists; then
 		pids=$(ip netns pids "$NS" 2>/dev/null | tr '\n' ' ')
 	fi
-	# 宿主侧 udhcpc（LBX udhcpc.script 启动，argv 含 lb-linux）
-	pids="$pids $(ps w 2>/dev/null | awk '/[u]dhcpc .*-i lb-linux/{print $1}')"
+	# 宿主侧 udhcpc（LBX udhcpc.script 启动，argv 含该子系统的 guest 网卡名）
+	pids="$pids $(ps w 2>/dev/null | awk -v g="$GUEST_IF" '$0 ~ /[u]dhcpc/ && index($0, "-i " g) {print $1}')"
 	# 网页终端后端（通过 /start 的 {"spawned":N} 或直接扫描 argv 中的端口号）
 	pids="$pids $(ps w 2>/dev/null | awk '/[l]bx-term-py.py/{print $1}')"
 	for p in $pids; do
@@ -1492,8 +2491,8 @@ lbx_cg_migrate() {
 # apply_limits：按 uci 配置写入 cgroup 限值并迁移子系统进程
 lbx_apply_limits() {
 	local mem cpu dir s
-	mem=$(num "$(cfg mem_limit_mb 0)")
-	cpu=$(num "$(cfg cpu_limit_pct 0)")
+	mem=$(num "$(ucfg mem_limit_mb 0)")
+	cpu=$(num "$(ucfg cpu_limit_pct 0)")
 	dir=$(cg_sub "limits") || return 0
 	# 进程迁移前先放开限值，避免已在该组的进程被新限额触发 OOM；写入新限值后再迁移并校验
 	echo max > "$dir/memory.max" 2>/dev/null || true
@@ -1538,6 +2537,7 @@ backup_usage() {
 
 cmd_backup() {
 	require_root
+	lbx_apply_n
 	[ -x "$ROOTFS/bin/sh" ] || { err "未安装子系统，请先安装再备份"; exit 1; }
 	out="$1"
 	[ -n "$out" ] || { backup_usage; exit 1; }
@@ -1570,6 +2570,7 @@ cmd_backup() {
 
 cmd_restore() {
 	require_root
+	lbx_apply_n
 	[ -x "$ROOTFS/bin/sh" ] || { err "未安装子系统，请先安装再恢复"; exit 1; }
 	file="$1"
 	[ -n "$file" ] || { err "用法: linuxbox restore <备份文件> [--force]"; exit 1; }
@@ -1626,8 +2627,9 @@ cmd_restore() {
 
 cmd_limits() {
 	require_root
+	lbx_apply_n
 	if [ "$#" -eq 0 ]; then
-		mem=$(num "$(cfg mem_limit_mb 0)"); cpu=$(num "$(cfg cpu_limit_pct 0)")
+		mem=$(num "$(ucfg mem_limit_mb 0)"); cpu=$(num "$(ucfg cpu_limit_pct 0)")
 		info "MEM=$mem"
 		info "CPU=$cpu"
 		return 0
@@ -1637,8 +2639,8 @@ cmd_limits() {
 	case "$cpu" in ''|*[!0-9]*) err "CPU 上限必须是非负整数（%）"; exit 1 ;; esac
 	[ "$mem" -le 65536 ] || { err "内存上限过大"; exit 1; }
 	[ "$cpu" -le 800 ] || { err "CPU 上限过大（最多 800%）"; exit 1; }
-	uci set "linuxbox.main.mem_limit_mb=$mem" 2>/dev/null
-	uci set "linuxbox.main.cpu_limit_pct=$cpu" 2>/dev/null
+	uci set "linuxbox.$SUB_CFG.mem_limit_mb=$mem" 2>/dev/null
+	uci set "linuxbox.$SUB_CFG.cpu_limit_pct=$cpu" 2>/dev/null
 	uci commit linuxbox 2>/dev/null
 	# 正在运行则立即写入 cgroup
 	is_running && lbx_apply_limits >/dev/null 2>&1 || true
@@ -1647,6 +2649,7 @@ cmd_limits() {
 
 cmd_backups() {
 	require_root
+	lbx_apply_n
 	bdir="$DATA_DIR/backups"
 	echo '['
 	first=1
@@ -1840,6 +2843,7 @@ files_ro_guard() {
 
 cmd_files_list() {
 	require_root
+	lbx_apply_n
 	local cpath host base size mtime link target t
 	cpath=$(files_norm "${1:-/etc}")
 	# 目录浏览允许进入 /etc 等，即使目录下存在关键只读文件；路径非法才拒绝
@@ -1882,6 +2886,7 @@ cmd_files_list() {
 
 cmd_files_read() {
 	require_root
+	lbx_apply_n
 	local cpath host
 	cpath=$(files_norm "${1:-}")
 	host=$(files_hostpath "$cpath" "etc root tmp opt var home" ro) || true
@@ -1902,6 +2907,7 @@ cmd_files_read() {
 
 cmd_files_write() {
 	require_root
+	lbx_apply_n
 	local cpath host tmp
 	cpath=$(files_norm "${1:-}")
 	host=$(files_hostpath "$cpath" "etc root tmp opt var home") || { [ -n "$_ferr" ] && err "$_ferr" >&2; exit 1; }
@@ -1915,6 +2921,7 @@ cmd_files_write() {
 
 cmd_files_delete() {
 	require_root
+	lbx_apply_n
 	local cpath host
 	cpath=$(files_norm "${1:-}")
 	case "$cpath" in /|/etc|/root|/tmp|/opt|/var|/home) err "禁止删除关键目录或根目录"; exit 1 ;; esac
@@ -1954,7 +2961,12 @@ cmd_uninstall() {
 	if [ "$keep" = 1 ]; then
 		info "已卸载 LinuxBox（保留数据目录 $DATA_DIR）"
 	else
-		rm -rf "$DATA_DIR"
+		# 多子系统：连同其它子系统的数据目录 / 状态目录一起清理
+		for _dd in $(sub_rows | cut -d'|' -f3); do
+			[ -n "$_dd" ] || continue
+			rm -rf "$_dd" 2>/dev/null || true
+		done
+		rm -rf "$DATA_DIR" /tmp/run/linuxbox 2>/dev/null || true
 		info "已卸载 LinuxBox，并删除数据目录 $DATA_DIR"
 		# 若数据盘是 LinuxBox 自动挂载的，卸载后恢复未挂载状态
 		if [ "$old_disk_managed" = "1" ] && [ -n "$old_disk_mnt" ] && [ "$old_disk_mnt" != "/" ]; then
@@ -2034,6 +3046,16 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
   passwd <新密码>               设置子系统 root 密码
   hostname [新主机名]           查看或设置子系统主机名（独立 UTS 命名空间）
   logs [源] [行数]              查看子系统日志（linuxbox / kernel / /var/log 下的文件）
+  network [set <dhcp|static|gateway> [ip[/prefix]] [gw] [dns]]
+                                查看/设置当前子系统网络（静态 IP / 自定义网关 / DNS，运行中立即生效）
+  autostart [list|list-json|add|del|run|log|log-clear]
+                                子系统启动后自动执行的命令（add "<命令>" [名称] [net] [port] [常驻=1]）
+  list [json|text|file]         列出全部子系统（ID / 名称 / IP / 运行状态）
+  -n <名称|ID>                  多子系统：指定要操作的子系统（也可放在命令之后）
+  add [名称]                    新建一个子系统（配置段 + 数据目录，重名会报错）
+  name <新名称>                 重命名当前子系统
+  remove                         删除当前子系统（需先停止；--keep-data 仅删配置）
+  migrate                       把旧式单子系统（linuxbox.main）迁移为命名段
   catalog                       输出可安装的系统/版本（JSON）
   disks                         输出自动识别的硬盘列表（JSON）
   info                          输出状态、资源、硬盘、安装进度（JSON）
@@ -2046,6 +3068,25 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
 EOF
 }
 
+# 全局 -n <子系统>：可在任何位置出现（命令前/后），其它参数原样传递
+# 注意：不能用 $(...) 调用，否则函数内赋给 LBX_SUB_REQ 的值会留在子 shell 中
+_LBX_ARGS=""
+lbx_parse_n "$@" > "$STATE_DIR/.args.$$" 2>/dev/null || true
+if [ -f "$STATE_DIR/.args.$$" ]; then
+	_LBX_ARGS=$(cat "$STATE_DIR/.args.$$")
+	rm -f "$STATE_DIR/.args.$$"
+fi
+# 用换行重新构造参数数组（ash 无数组）
+set --
+_IFS_SAVE="$IFS"
+IFS='
+'
+for _a in $_LBX_ARGS; do
+	set -- "$@" "$_a"
+done
+IFS="$_IFS_SAVE"
+unset _LBX_ARGS _a
+
 case "$1" in
 	start) shift; cmd_start "$@" ;;
 	stop) shift; cmd_stop "$@" ;;
@@ -2057,7 +3098,7 @@ case "$1" in
 	term-serve) shift; cmd_term_serve "$@" ;;
 	term-status) cmd_term_status ;;
 	term-setup-cgi) require_root; term_setup_cgi; info "ok" ;;
-	term-stop) require_root; term_destroy; info "ok" ;;
+	term-stop) shift; cmd_term_stop "$@" ;;
 	limits) shift; cmd_limits "$@" ;;
 	backups) cmd_backups ;;
 	backup-rm) shift; cmd_backup_rm "$@" ;;
@@ -2079,6 +3120,14 @@ case "$1" in
 	install) shift; cmd_install "$@" ;;
 	install-stop) shift; cmd_install_stop "$@" ;;
 	uninstall) shift; cmd_uninstall "$@" ;;
+	list) shift; cmd_list "$@" ;;
+	add) shift; cmd_add "$@" ;;
+	name) shift; cmd_name "$@" ;;
+	remove|rm) shift; cmd_remove "$@" ;;
+	network) shift; cmd_network "$@" ;;
+	autostart) shift; cmd_autostart "$@" ;;
+	stop-all) shift; cmd_stop_all "$@" ;;
+	migrate) shift; cmd_migrate "$@" ;;
 	version|--version) echo "$VERSION" ;;
 	""|help|--help|-h) usage ;;
 	*) err "未知命令: $1"; usage; exit 1 ;;

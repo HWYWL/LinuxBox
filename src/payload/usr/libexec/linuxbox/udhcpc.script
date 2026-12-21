@@ -2,7 +2,8 @@
 # udhcpc 回调脚本（仅在 LinuxBox 的 netns 内运行，不触碰宿主 /etc/resolv.conf）
 # 环境变量由 udhcpc 提供：$interface $ip $subnet $router $dns $domain $lease ...
 
-STATE=/tmp/run/linuxbox
+# 多子系统：STATE 由 linuxbox start 通过 LINUXBOX_STATE_DIR 传入（每个子系统独立的状态目录）
+STATE="${LINUXBOX_STATE_DIR:-/tmp/run/linuxbox}"
 ROOTFS="${LINUXBOX_ROOTFS:-}"
 if [ -z "$ROOTFS" ]; then
 	dir=$(uci -q get linuxbox.main.data_dir 2>/dev/null) || dir=""

@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.5.0 (2026-12-21)
+
+- **多子系统并行运行（核心新功能）**：可同时安装并运行多个相互隔离的 Linux 子系统
+  - 每个子系统独立：配置段（`linuxbox.sub_<id>`）、数据目录（`/opt/linuxbox/<id>` 或外置盘 `<mnt>/linuxbox/<id>`）、netns（`lbx-<id>`）、veth 与独立 MAC、独立 IP、独立 hostname/UTS、cgroup、日志与自启项
+  - 默认子系统沿用 `linuxbox`（旧配置 `linuxbox.main` 完全兼容，可用 `linuxbox migrate` 迁移为命名子系统）
+  - CLI 全局 `-n <id|名称>` 选择子系统：`linuxbox -n s7 start|stop|status|shell|exec|info|network|autostart…`；`linuxbox list` 列出全部；`linuxbox add <名称>` / `rename` / `remove` 管理生命周期
+  - 开机自启：init.d 遍历所有 `enabled=1` 的子系统；`stop-all` 一次停止全部
+- **切换更方便（页面）**：顶部出现「子系统」芯片栏，点击芯片即切换（整页重载，确保所有状态/终端/资源统计都指向新子系统），「+ 新建子系统」弹窗一步创建并自动切过去；支持 URL 深链 `?lbxsub=<id>` 与 localStorage 记忆；切到「运行环境安装器」时自动隐藏芯片栏
+- **网络三模式（每子系统独立）**：DHCP / 静态 IP（`ip/prefix` + 网关 + DNS）/ 仅网关模式；页面「网络模式」卡片可视化配置，命令行 `linuxbox network set dhcp|static|gateway …`
+- **启动自启项（每子系统独立）**：页面「启动自启项」卡片可添加/删除/立即执行/查看日志；支持依赖 `lan/gateway/sshd` 与端口 LISTEN 等待、常驻（退出后 3 秒自动重启）；独立进程承载常驻项，避免 LuCI/SSH 调用被后台 fd 阻塞
+- **修复**：`restart` 不再固定等待 60 秒（TAB 分隔的空字段被 `read` 折叠导致 `port=0` 误判）；常驻项 fd 不再继承调用方管道；`fs.exec` 输出过大时 `info`/`list` 走文件兜底
+- 版本 0.4.0 → 0.5.0
+
 ## v0.4.0 (2026-12-20)
 
 - **子系统主机名（独立 UTS + 可自定义）**：新增 `linuxbox hostname [名称]`，页面「高级设置 → 主机名」可改，默认 `linuxbox`

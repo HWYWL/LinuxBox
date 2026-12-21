@@ -9,7 +9,7 @@
 #
 # 所有进度写入 /tmp/run/linuxbox/job 与 job.log，供 LuCI 页面实时读取。
 
-VERSION=0.4.0
+VERSION=0.5.0
 # 从 LuCI(rpcd) 启动时可能继承 umask 077，统一为 022，避免 rootfs 内文件（resolv.conf 等）只有 root 可读
 umask 022
 PKG_DIR=/usr/libexec/linuxbox
@@ -24,14 +24,24 @@ ensure_term_cgi() {
 ensure_term_cgi
 DISKS_SH=$PKG_DIR/disks.sh
 STATUS_CLI=/usr/sbin/linuxbox
+# 多子系统：子段（SUB_CFG=sub_N）独立读写、独立状态目录 / 独立数据目录；默认子系统 SUB_CFG=main
+SUB_CFG="${LINUXBOX_CFG:-main}"
+STATE_DIR="${LINUXBOX_STATE:-/tmp/run/linuxbox}"
+# 后续 start/stop/exec 等命令都指向当前子系统（默认子系统不带参数，保持旧行为）
+SUBARG=""
+[ "$SUB_CFG" = "main" ] || [ -z "$SUB_CFG" ] || SUBARG="-n ${LINUXBOX_ID:-}"
 # 当前配置的数据目录 / 根文件系统（旧系统所在位置）
-OLD_DATA_DIR="${LINUXBOX_DATA_DIR:-$(uci -q get linuxbox.main.data_dir 2>/dev/null || true)}"
-[ -n "$OLD_DATA_DIR" ] || OLD_DATA_DIR=/opt/linuxbox
+if [ "${LINUXBOX_ID:-linuxbox}" = "linuxbox" ] || [ "$SUB_CFG" = "main" ]; then
+	OLD_DATA_DIR="${LINUXBOX_DATA_DIR:-$(uci -q get linuxbox.main.data_dir 2>/dev/null || true)}"
+	[ -n "$OLD_DATA_DIR" ] || OLD_DATA_DIR=/opt/linuxbox
+else
+	OLD_DATA_DIR="${LINUXBOX_DATA_DIR:-$(uci -q get "linuxbox.$SUB_CFG.data_dir" 2>/dev/null || true)}"
+	[ -n "$OLD_DATA_DIR" ] || OLD_DATA_DIR="/opt/linuxbox/${LINUXBOX_ID:-s1}"
+fi
 OLD_ROOTFS="$OLD_DATA_DIR/rootfs"
 # 本次安装目标（默认与旧位置相同；--disk 可切换到其他硬盘）
 DATA_DIR="$OLD_DATA_DIR"
 ROOTFS="$DATA_DIR/rootfs"
-STATE_DIR=/tmp/run/linuxbox
 JOB="$STATE_DIR/job"
 LOG="$STATE_DIR/job.log"
 
@@ -58,8 +68,8 @@ log() { logger -t linuxbox-install "$*" 2>/dev/null || true; }
 [ -f "$DISKS_SH" ] && . "$DISKS_SH"
 
 # ---------- 旧磁盘信息（切换硬盘成功后用于清理） ----------
-OLD_DISK_MNT=$(uci -q get linuxbox.main.disk_mnt 2>/dev/null || true)
-OLD_DISK_MANAGED=$(uci -q get linuxbox.main.disk_managed 2>/dev/null || true)
+OLD_DISK_MNT=$(uci -q get "linuxbox.$SUB_CFG.disk_mnt" 2>/dev/null || true)
+OLD_DISK_MANAGED=$(uci -q get "linuxbox.$SUB_CFG.disk_managed" 2>/dev/null || true)
 [ -n "$OLD_DISK_MANAGED" ] || OLD_DISK_MANAGED=0
 OLD_HAS_ROOTFS=0
 [ -x "$OLD_ROOTFS/bin/sh" ] && OLD_HAS_ROOTFS=1
@@ -74,6 +84,10 @@ if [ -n "$TARGET_DISK" ]; then
 	TARGET_KIND="$DSK_KIND"; TARGET_DEV="$DSK_DEV"; TARGET_MNT="$DSK_MOUNT"; TARGET_FS="$DSK_FS"; TARGET_UUID="$DSK_UUID"
 	[ "$DSK_KIND" = "unmounted" ] && TARGET_NEED_MOUNT=1
 	DATA_DIR="$DSK_DATA_DIR"
+	# 多子系统：外置盘按子系统分目录（<mnt>/linuxbox/<id>），默认子系统沿用 <mnt>/linuxbox
+	if [ "${LINUXBOX_ID:-linuxbox}" != "linuxbox" ] && [ "$SUB_CFG" != "main" ]; then
+		DATA_DIR="${DSK_DATA_DIR%/}/$LINUXBOX_ID"
+	fi
 else
 	DATA_DIR="$OLD_DATA_DIR"
 fi
@@ -228,7 +242,7 @@ fi
 img_lookup "$OS" "$VER" || fail "不支持的系统/版本: $OS $VER"
 
 # 保留系统的自定义密码状态（仅在不动 rootfs 时沿用）
-CUSTOM_PW=$(uci -q get linuxbox.main.custom_password 2>/dev/null || true)
+CUSTOM_PW=$(uci -q get "linuxbox.$SUB_CFG.custom_password" 2>/dev/null || true)
 [ -n "$CUSTOM_PW" ] || CUSTOM_PW=0
 
 mkdir -p "$STATE_DIR" || fail "无法创建 $STATE_DIR"
@@ -543,7 +557,7 @@ fi
 # ---------- 停止旧实例 ----------
 [ "$NEED_INSTALL" = 1 ] && job_set switch 65 "停止旧系统并切换 rootfs ..." || job_log "停止现有实例 ..."
 if [ -x "$STATUS_CLI" ]; then
-	"$STATUS_CLI" stop >>"$LOG" 2>&1 || true
+	"$STATUS_CLI" stop $SUBARG >>"$LOG" 2>&1 || true
 fi
 # 保证旧挂载点已卸载，避免误删挂载内容（同一挂载点可能被重复挂载，循环卸载至干净）
 still_mounted() {
@@ -559,7 +573,8 @@ for _base in "$ROOTFS" "$OLD_ROOTFS"; do
 			umount "$mnt" 2>/dev/null || umount -l "$mnt" 2>/dev/null || break
 			i=$((i + 1))
 		done
-		if still_mounted "$mnt"; then
+		# 目标 rootfs 还不存在时 still_mounted 的 df 会退回到父目录，判断无意义；改为直接看 /proc/mounts
+		if grep -qs " $mnt " /proc/mounts; then
 			[ "$NEED_INSTALL" = 1 ] && [ -d "$ROOTFS.new" ] && rm -rf "$ROOTFS.new"
 			job_fail "无法卸载旧根文件系统挂载点（$mnt），请重启后再试"
 		fi
@@ -577,25 +592,25 @@ if [ "$NEED_INSTALL" = 1 ]; then
 fi
 
 # ---------- 写入安装位置配置（切换硬盘时原子指向新数据目录） ----------
-if [ -n "$TARGET_DISK" ] || [ "$DATA_DIR" != "$(uci -q get linuxbox.main.data_dir 2>/dev/null || true)" ]; then
-	uci set "linuxbox.main.data_dir=$DATA_DIR" 2>/dev/null || true
+if [ -n "$TARGET_DISK" ] || [ "$DATA_DIR" != "$(uci -q get "linuxbox.$SUB_CFG.data_dir" 2>/dev/null || true)" ]; then
+	uci set "linuxbox.$SUB_CFG.data_dir=$DATA_DIR" 2>/dev/null || true
 	if [ "$TARGET_KIND" = "internal" ] || [ -z "$TARGET_KIND" ]; then
-		uci set linuxbox.main.disk_dev="" 2>/dev/null || true
-		uci set linuxbox.main.disk_mnt="" 2>/dev/null || true
-		uci set linuxbox.main.disk_fs="" 2>/dev/null || true
-		uci set linuxbox.main.disk_uuid="" 2>/dev/null || true
-		uci set linuxbox.main.disk_managed=0 2>/dev/null || true
+		uci set linuxbox.$SUB_CFG.disk_dev="" 2>/dev/null || true
+		uci set linuxbox.$SUB_CFG.disk_mnt="" 2>/dev/null || true
+		uci set linuxbox.$SUB_CFG.disk_fs="" 2>/dev/null || true
+		uci set linuxbox.$SUB_CFG.disk_uuid="" 2>/dev/null || true
+		uci set linuxbox.$SUB_CFG.disk_managed=0 2>/dev/null || true
 	else
-		uci set "linuxbox.main.disk_dev=$TARGET_DEV" 2>/dev/null || true
-		uci set "linuxbox.main.disk_mnt=$TARGET_MNT" 2>/dev/null || true
-		uci set "linuxbox.main.disk_fs=$TARGET_FS" 2>/dev/null || true
-		uci set "linuxbox.main.disk_uuid=$TARGET_UUID" 2>/dev/null || true
+		uci set "linuxbox.$SUB_CFG.disk_dev=$TARGET_DEV" 2>/dev/null || true
+		uci set "linuxbox.$SUB_CFG.disk_mnt=$TARGET_MNT" 2>/dev/null || true
+		uci set "linuxbox.$SUB_CFG.disk_fs=$TARGET_FS" 2>/dev/null || true
+		uci set "linuxbox.$SUB_CFG.disk_uuid=$TARGET_UUID" 2>/dev/null || true
 		# 挂载点由 LinuxBox 自建（/mnt/lbx-*）时由我们负责卸载；用户自己的挂载点（如 /mnt/sdb1）保持不动
 		case "$TARGET_MNT" in
 			/mnt/lbx-*) _managed=1 ;;
 			*) _managed=$TARGET_MOUNTED_BY_US ;;
 		esac
-		uci set "linuxbox.main.disk_managed=$_managed" 2>/dev/null || true
+		uci set "linuxbox.$SUB_CFG.disk_managed=$_managed" 2>/dev/null || true
 	fi
 	CONFIG_SWITCHED=1
 	job_log "数据目录已切换为：$DATA_DIR"
@@ -603,7 +618,7 @@ fi
 
 # ---------- 子系统基础配置 ----------
 configure_base() {
-	_lbx_host=$(uci -q get linuxbox.main.hostname 2>/dev/null)
+	_lbx_host=$(uci -q get "linuxbox.$SUB_CFG.hostname" 2>/dev/null)
 	case "$_lbx_host" in ''|*[!A-Za-z0-9._-]*|*[.-]|.*) _lbx_host=linuxbox ;; esac
 	[ "${#_lbx_host}" -le 63 ] || _lbx_host=linuxbox
 	echo "$_lbx_host" > "$ROOTFS/etc/hostname"
@@ -847,24 +862,24 @@ EOF
 configure_base
 
 # 记住当前系统（配置目录）
-uci set "linuxbox.main.os=$OS" 2>/dev/null || true
-uci set "linuxbox.main.ver=$VER" 2>/dev/null || true
-uci set "linuxbox.main.family=$IMG_FAMILY" 2>/dev/null || true
+uci set "linuxbox.$SUB_CFG.os=$OS" 2>/dev/null || true
+uci set "linuxbox.$SUB_CFG.ver=$VER" 2>/dev/null || true
+uci set "linuxbox.$SUB_CFG.family=$IMG_FAMILY" 2>/dev/null || true
 uci commit linuxbox 2>/dev/null || true
 
 # ---------- 启动虚拟网络（DHCP 独立 IP） ----------
 job_set net 68 "创建独立 IP 网络（DHCP）..."
-if ! "$STATUS_CLI" start >>"$LOG" 2>&1; then
+if ! "$STATUS_CLI" start $SUBARG >>"$LOG" 2>&1; then
 	job_fail "虚拟网络启动失败：未能通过 DHCP 获取独立 IP，请检查 OpenWrt 网络后重试"
 fi
-job_log "独立网络已就绪，IP: $("$STATUS_CLI" ip 2>/dev/null)"
+job_log "独立网络已就绪，IP: $("$STATUS_CLI" ip $SUBARG 2>/dev/null)"
 
 # ---------- 安装 SSH 与基础工具 ----------
 # 刚获取 DHCP 租约时 DNS 可能尚未就绪，包管理命令失败时重试最多 3 次
 run_pm() {
 	pm_desc="$1"; pm_cmd="$2"; pm_i=1
 	while [ "$pm_i" -le 3 ]; do
-		"$STATUS_CLI" exec "$pm_cmd" >>"$LOG" 2>&1 && return 0
+		"$STATUS_CLI" exec $SUBARG "$pm_cmd" >>"$LOG" 2>&1 && return 0
 		if [ "$pm_i" -lt 3 ]; then
 			job_log "$pm_desc失败，3 秒后重试（第 $((pm_i + 1)) 次）..."
 			sleep 3
@@ -889,11 +904,11 @@ elif [ "$IMG_FAMILY" = "ubuntu" ] || [ "$IMG_FAMILY" = "debian" ]; then
 		else
 			job_set packages 80 "重试 apt-get update / 安装组件（第 $apt_i 次）..."
 		fi
-		"$STATUS_CLI" exec "DEBIAN_FRONTEND=noninteractive apt-get update" >>"$LOG" 2>&1
+		"$STATUS_CLI" exec $SUBARG "DEBIAN_FRONTEND=noninteractive apt-get update" >>"$LOG" 2>&1
 		if [ "$apt_i" -eq 1 ]; then
 			job_set packages 80 "安装 openssh-server / iproute2 / curl（约 1 分钟）..."
 		fi
-		if "$STATUS_CLI" exec "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-client openssh-server iproute2 curl ca-certificates iputils-ping" >>"$LOG" 2>&1; then
+		if "$STATUS_CLI" exec $SUBARG "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-client openssh-server iproute2 curl ca-certificates iputils-ping" >>"$LOG" 2>&1; then
 			apt_ok=1
 			break
 		fi
@@ -998,7 +1013,7 @@ if [ -f "$ROOTFS/etc/ssh/sshd_config" ]; then
 else
 	printf 'Include /etc/ssh/sshd_config.d/*.conf\n' > "$ROOTFS/etc/ssh/sshd_config"
 fi
-"$STATUS_CLI" exec "ssh-keygen -A" >>"$LOG" 2>&1 || true
+"$STATUS_CLI" exec $SUBARG "ssh-keygen -A" >>"$LOG" 2>&1 || true
 
 # ---------- root 密码 ----------
 set_guest_password() {
@@ -1035,7 +1050,7 @@ job_set password 94 "设置 root 密码 ..."
 if [ -n "$PW" ]; then
 	if set_guest_password "$PW"; then
 		CUSTOM_PW=1
-		uci set linuxbox.main.custom_password=1 2>/dev/null || true
+		uci set "linuxbox.$SUB_CFG.custom_password=1" 2>/dev/null || true
 		job_log "已设置自定义 root 密码"
 	else
 		job_fail "设置 root 密码失败（密码可能包含不支持的字符）"
@@ -1043,7 +1058,7 @@ if [ -n "$PW" ]; then
 elif [ "$NEED_INSTALL" = 1 ]; then
 	if sync_root_password; then
 		CUSTOM_PW=0
-		uci set linuxbox.main.custom_password=0 2>/dev/null || true
+		uci set "linuxbox.$SUB_CFG.custom_password=0" 2>/dev/null || true
 		job_log "root 密码已同步为 OpenWrt root 密码"
 	fi
 fi
@@ -1051,7 +1066,7 @@ uci commit linuxbox 2>/dev/null || true
 
 # ---------- 重启并启用开机自启 ----------
 job_set config 97 "启动子系统与 SSH 服务 ..."
-if ! "$STATUS_CLI" restart >>"$LOG" 2>&1; then
+if ! "$STATUS_CLI" restart $SUBARG >>"$LOG" 2>&1; then
 	job_fail "子系统启动失败（请查看日志）"
 fi
 sleep 1
@@ -1080,7 +1095,7 @@ if [ "$DISK_CHANGED" = 1 ] && [ -n "$OLD_DATA_DIR" ] && [ "$OLD_DATA_DIR" != "$D
 fi
 
 # ---------- 完成 ----------
-IP=$("$STATUS_CLI" ip 2>/dev/null)
+IP=$("$STATUS_CLI" ip $SUBARG 2>/dev/null)
 J_RUNNING=0; J_DONE=1; J_OK=1; J_PHASE="done"; J_PERCENT=100
 J_MSG="安装完成，IP: ${IP:-未知}"
 job_flush
