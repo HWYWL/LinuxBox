@@ -3,7 +3,7 @@
 # 支持 OpenWrt 24.x（opkg）与 25.x（apk）；x86_64 / aarch64 / armv7 / armv6 / x86 32位
 set -e
 
-VER=0.5.0
+VER=0.5.1
 
 [ "$(id -u)" = "0" ] || { echo "请以 root 运行"; exit 1; }
 

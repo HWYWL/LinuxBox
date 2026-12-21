@@ -1420,6 +1420,8 @@ return view.extend({
 	render: function(data) {
 		var cat = data[0] || {}, info = data[1] || {};
 		var rtData = data[2] || null;
+		/* 切换子系统时复用同一份 catalog / 运行环境数据，避免重复慢查询 */
+		this._rtData = rtData;
 		/* 多子系统：先解析当前子系统（URL ?lbxsub= 优先，其次 localStorage 记忆） */
 		this._subResolve();
 		/* load 阶段已拉到的子系统列表（可能为空：超时/失败时由 _syncSubbar 再拉） */
@@ -2187,24 +2189,136 @@ return view.extend({
 	_tabSubbarVisibility: function() {
 		if (this.el && this.el.subBar) this.el.subBar.hidden = (this.tab === 'runtime');
 	},
-	_switchSub: function(id) {
-		if (!id || id === this.subId) return;
+	/* 轻量切换遮罩：挂到 body，不随 view 重建而销毁 */
+	_subVeil: function(name) {
+		var veil = document.getElementById('lbx-switch-veil');
+		if (veil) {
+			var t0 = veil.querySelector('.lbx-switch-veil-text');
+			if (t0) t0.textContent = '正在切换到「' + name + '」…';
+			return veil;
+		}
+		veil = document.createElement('div');
+		veil.className = 'lbx-switch-veil';
+		veil.id = 'lbx-switch-veil';
+		veil.setAttribute('role', 'status');
+		veil.setAttribute('aria-live', 'polite');
+		veil.innerHTML = '<div class="lbx-switch-veil-box"><span class="lbx-switch-veil-spin" aria-hidden="true"></span><span class="lbx-switch-veil-text"></span></div>';
+		veil.querySelector('.lbx-switch-veil-text').textContent = '正在切换到「' + name + '」…';
+		(document.body || document.documentElement).appendChild(veil);
+		window.requestAnimationFrame(function() { veil.classList.add('lbx-switch-veil-on'); });
+		return veil;
+	},
+	_subVeilHide: function(veil) {
+		if (!veil) return;
+		veil.classList.remove('lbx-switch-veil-on');
+		window.setTimeout(function() { if (veil.parentNode) veil.parentNode.removeChild(veil); }, 240);
+	},
+	/* 子系统切换专用轻量加载：只拉目标子系统的 info，目录/安装器数据沿用本次页面已有结果 */
+	_subLoad: function() {
+		var self = this;
+		return this._fetchInfo().then(function(info) {
+			return [self.state.catalog, info, self._rtData || [], self._subs || []];
+		});
+	},
+	/* 无刷新换根：用新子系统数据重建 view，交叉淡入替换；浏览器不导航、不白屏 */
+	_swapSubRoot: function(data, oldRoot, target, veil) {
+		var self = this;
+		/* 运行环境安装器是全局的：把已渲染的安装器 DOM 迁到新 root，保留安装进度 */
+		var rtNode = null;
+		try {
+			if (this._rtMounted && this.el && this.el.tabRt && this.el.tabRt.firstChild)
+				rtNode = this.el.tabRt.removeChild(this.el.tabRt.firstChild);
+		} catch (e) { rtNode = null; }
+
+		var newRoot = null;
+		try { newRoot = this.render(data); } catch (e) { newRoot = null; }
+		if (!newRoot) {
+			self._switching = false;
+			self._subVeilHide(veil);
+			self.toast('切换失败：页面渲染异常', 'err', 4000);
+			return;
+		}
+		if (rtNode && this.el && this.el.tabRt) {
+			try { this.el.tabRt.innerHTML = ''; this.el.tabRt.appendChild(rtNode); } catch (e) {}
+		}
+		if (oldRoot && oldRoot.parentNode) oldRoot.parentNode.replaceChild(newRoot, oldRoot);
+		else (document.getElementById('maincontent') || document.body).appendChild(newRoot);
+
+		/* 先上屏（opacity 0），下一帧开始淡入，避免浏览器合并成一次绘制 */
+		window.requestAnimationFrame(function() {
+			window.requestAnimationFrame(function() {
+				newRoot.classList.remove('lbx-swap-pre');
+				newRoot.classList.add('lbx-swap-in');
+			});
+		});
+		window.setTimeout(function() {
+			newRoot.classList.remove('lbx-swap-in');
+			self._switching = false;
+			self._subVeilHide(veil);
+			self.startPoll();
+			self.toast('已切换到「' + (target.name || target.id) + '」', 'ok', 1600);
+		}, 380);
+		/* 快照属于旧子系统，切换后清掉，避免下次命中错误状态 */
+		try { sessionStorage.removeItem(SNAP_KEY); } catch (e) {}
+	},
+	_switchSub: function(id, opts) {
+		opts = opts || {};
+		if (!id || id === this.subId || this._switching) return;
 		var target = null;
 		for (var i = 0; i < this._subs.length; i++) if (this._subs[i].id === id) target = this._subs[i];
-		if (!target) return;
+		if (!target && !opts.force) return;
+		target = target || { id: id, name: id };
+		var self = this;
+		var prevId = this.subId || 'linuxbox';
+		this._switching = true;
+
+		/* 即时反馈：芯片高亮目标 + 过渡遮罩（浏览器不导航、不白屏） */
+		var oldRoot = (this.el && this.el.root) || document.getElementById('lbx-root');
+		if (oldRoot) {
+			oldRoot.classList.add('lbx-sub-switching');
+			var chips = oldRoot.querySelectorAll('.lbx-subchip');
+			for (var ci = 0; ci < chips.length; ci++) {
+				var on = chips[ci].getAttribute('data-sub') === id;
+				chips[ci].classList.toggle('lbx-subchip-on', on);
+				chips[ci].classList.toggle('lbx-subchip-pending', on);
+				chips[ci].setAttribute('aria-selected', on ? 'true' : 'false');
+			}
+		}
+		var veil = this._subVeil(target.name || id);
+
+		/* 暂停旧子系统轮询/终端/页面监听；新的 render 会按新 subId 重建 */
+		this._teardown();
 		this._subPersist(id);
-		this.toast('正在切换到「' + (target.name || id) + '」…', 'info', 1200);
-		/* 整页重载：所有面板（子系统/安装器/终端/编辑态）回到干净初始状态，避免跨子系统的状态残留 */
-		window.setTimeout(function() { try { location.reload(); } catch (e) { location.href = location.href; } }, 60);
+		withTimeout(this._subLoad(), 8000).then(function(data) {
+			var info = data && data[1];
+			if (!info || !info.ok) throw new Error((info && info.error) || '状态读取失败');
+			self._swapSubRoot(data, oldRoot, target, veil);
+		}).catch(function(e) {
+			self._switching = false;
+			if (oldRoot) oldRoot.classList.remove('lbx-sub-switching');
+			self._subVeilHide(veil);
+			self._subPersist(prevId);
+			self.subId = prevId;
+			self.toast('切换失败：' + (e && e.message ? e.message : e), 'err', 4000);
+			if (self._vis && !document.__lbxVisHandler) {
+				document.__lbxVisHandler = self._vis;
+				document.addEventListener('visibilitychange', self._vis);
+			}
+			self.startPoll();
+		});
 	},
 	_afterAddSub: function(name, newId) {
+		var self2 = this;
 		this.toast('已创建子系统「' + name + '」' + (newId ? '（ID: ' + newId + '）' : ''), 'ok', 2600);
 		this._subsLoaded = false;
 		this._subLoading = false;
 		this._syncSubbar(this.state && this.state.info);
 		if (newId) {
-			this._subPersist(newId);
-			window.setTimeout(function() { try { location.reload(); } catch (e) {} }, 500);
+			/* 新建后直接无刷新切过去：列表可能尚未返回，force 跳过校验 */
+			var known = false;
+			for (var i = 0; i < this._subs.length; i++) if (this._subs[i].id === newId) known = true;
+			if (!known) this._subs.push({ id: newId, name: name, os: '', running: false });
+			window.setTimeout(function() { self2._switchSub(newId, { force: true }); }, 220);
 		}
 	},
 	_addSubPrompt: function() {
@@ -6837,8 +6951,41 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tab-rt #re-root .re-error { 
 	html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-hero { padding: 18px 16px 16px; border-radius: 18px; }
 	html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-card, html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tile, html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-os { border-radius: 16px; }
 
+/* ---- 子系统无刷新切换：即时反馈 + 交叉淡入 ---- */
+#lbx-root.lbx-sub-switching .lbx-tabs-panel { opacity: .42; transform: translateY(-4px); filter: blur(1px); transition: opacity .18s ease, transform .18s ease, filter .18s ease; }
+#lbx-root .lbx-subchip-pending { animation: lbxChipPulse 1s ease-in-out infinite; }
+@keyframes lbxChipPulse {
+	0%, 100% { box-shadow: 0 0 0 0 rgba(13, 148, 136, .48); }
+	50% { box-shadow: 0 0 0 6px rgba(13, 148, 136, 0); }
+}
+#lbx-root.lbx-swap-pre { opacity: 0; transform: translateY(10px) scale(.994); }
+#lbx-root.lbx-swap-in { animation: lbxSwapIn .34s cubic-bezier(.2, .75, .2, 1) both; }
+@keyframes lbxSwapIn {
+	from { opacity: 0; transform: translateY(10px) scale(.994); }
+	to { opacity: 1; transform: none; }
+}
+.lbx-switch-veil {
+	position: fixed; inset: 0; z-index: 9999;
+	display: flex; align-items: center; justify-content: center;
+	background: rgba(226, 232, 240, .42);
+	-webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+	opacity: 0; transition: opacity .18s ease;
+}
+.lbx-switch-veil-on { opacity: 1; }
+.lbx-switch-veil-box {
+	display: flex; align-items: center; gap: 10px;
+	padding: 10px 18px; border-radius: 999px;
+	background: rgba(255, 255, 255, .95); border: 1px solid rgba(15, 23, 42, .08);
+	box-shadow: 0 12px 40px -16px rgba(15, 23, 42, .45);
+	color: #0F766E; font-size: 13px; font-weight: 700;
+}
+.lbx-switch-veil-spin { width: 15px; height: 15px; border-radius: 50%; border: 2px solid rgba(13, 148, 136, .2); border-top-color: #0D9488; animation: lbxVeilSpin .7s linear infinite; }
+@keyframes lbxVeilSpin { to { transform: rotate(360deg); } }
+html.lbx-page[data-lbx-theme="dark"] .lbx-switch-veil { background: rgba(2, 6, 23, .52); }
+html.lbx-page[data-lbx-theme="dark"] .lbx-switch-veil-box { background: rgba(15, 23, 42, .95); border-color: rgba(148, 163, 184, .18); color: #5eead4; }
 @media (prefers-reduced-motion: reduce) {
 	#lbx-root *, #lbx-root *::before, #lbx-root *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+	.lbx-switch-veil, .lbx-switch-veil-spin { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 `;
 	}
