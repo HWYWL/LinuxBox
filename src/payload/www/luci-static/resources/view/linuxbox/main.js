@@ -1188,6 +1188,11 @@ function termSVG() {
 		'<rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M7 9.5l3 2.5-3 2.5M12.5 14.5h4.5"/></svg>';
 }
 
+function slidersSVG() {
+	return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+		'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>';
+}
+
 function noteIconSVG(warn) {
 	if (warn) {
 		return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -1576,6 +1581,10 @@ return view.extend({
 		el.termBtn = E('button', { 'class': 'lbx-copy lbx-term-open', type: 'button', id: 'lbx-open-term', 'aria-label': '打开子系统 SSH 终端' }, [
 			el.termIco, E('span', { id: 'lbx-open-term-txt' }, '打开终端')
 		]);
+		el.advIco = E('span', { 'class': 'lbx-copy-ico', 'aria-hidden': 'true' });
+		el.advBtn = E('button', { 'class': 'lbx-copy lbx-adv-open', type: 'button', id: 'lbx-open-adv', 'aria-haspopup': 'dialog', 'aria-controls': 'lbx-advmodal', 'aria-label': '打开高级设置弹窗（root 密码、电源与网络、网络模式、启动自启项、子系统文件与日志）' }, [
+			el.advIco, E('span', {}, '高级设置')
+		]);
 		el.heroInstalled = E('div', { 'class': 'lbx-hero-installed' }, [
 			E('div', { 'class': 'lbx-hero-ip-label' }, [
 				E('span', { 'class': 'lbx-pulse-dot', 'aria-hidden': 'true' }),
@@ -1583,7 +1592,7 @@ return view.extend({
 			]),
 			el.heroIp,
 			el.heroSub,
-			E('div', { 'class': 'lbx-hero-actions' }, [ el.copySsh, el.termBtn ])
+			E('div', { 'class': 'lbx-hero-actions' }, [ el.copySsh, el.advBtn, el.termBtn ])
 		]);
 		el.heroEmpty = E('div', { 'class': 'lbx-hero-empty' }, [
 			E('div', { 'class': 'lbx-hero-empty-title' }, '还没有安装系统'),
@@ -1813,7 +1822,7 @@ return view.extend({
 		el.btnPasswd = E('button', { 'class': 'lbx-btn lbx-btn-primary', type: 'button', id: 'lbx-btn-passwd' }, '修改 root 密码');
 		el.pwBadge = E('span', { 'class': 'lbx-pill', id: 'lbx-pw-badge' }, '…');
 
-		var pwCard = E('div', { 'class': 'lbx-card' }, [
+		var pwCard = E('div', { 'class': 'lbx-card', id: 'lbx-pw-card' }, [
 			E('div', { 'class': 'lbx-sec-head' }, [
 				E('div', { 'class': 'lbx-h2' }, [ E('span', { 'class': 'lbx-h2-bar', 'aria-hidden': 'true' }), ' root 密码' ]),
 				el.pwBadge
@@ -1833,7 +1842,7 @@ return view.extend({
 		el.cmdIp = E('b', {}, '—');
 		el.cmdIp2 = E('b', {}, '—');
 
-		var ctlCard = E('div', { 'class': 'lbx-card' }, [
+		var ctlCard = E('div', { 'class': 'lbx-card', id: 'lbx-ctl-card' }, [
 			E('div', { 'class': 'lbx-sec-head' }, [
 				E('div', { 'class': 'lbx-h2' }, [ E('span', { 'class': 'lbx-h2-bar', 'aria-hidden': 'true' }), ' 电源与网络' ])
 			]),
@@ -2006,6 +2015,50 @@ return view.extend({
 		el.toast = E('div', { 'class': 'lbx-toast', id: 'lbx-toast', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' }, '');
 		el.modal = E('div', { 'class': 'lbx-modal', id: 'lbx-modal', style: 'display:none', 'aria-hidden': 'true' });
 
+		/* ---------- 高级设置弹窗：统一收纳隐藏的子系统管理模块 ---------- */
+		var bottomGrid = E('div', { 'class': 'lbx-bottom-grid' }, [ pwCard, ctlCard ]);
+		el.advModalClose = E('button', { 'class': 'lbx-modal-x', type: 'button', id: 'lbx-advmodal-x', 'aria-label': '关闭高级设置弹窗' }, closeSVG());
+		var advNavDefs = [
+			['lbx-pw-card', 'root 密码'],
+			['lbx-ctl-card', '电源与网络'],
+			['lbx-adv-card', '高级设置'],
+			['lbx-net-card', '网络模式'],
+			['lbx-as-card', '启动自启项'],
+			['lbx-fm-card', '子系统文件'],
+			['lbx-log-card', '子系统日志']
+		];
+		var advNavBtns = [];
+		for (var ai = 0; ai < advNavDefs.length; ai++) {
+			advNavBtns.push(E('button', {
+				'class': 'lbx-advnav-btn' + (ai === 0 ? ' lbx-advnav-on' : ''),
+				type: 'button', 'data-adv-target': advNavDefs[ai][0], 'aria-controls': advNavDefs[ai][0]
+			}, advNavDefs[ai][1]));
+		}
+		el.advNav = E('div', { 'class': 'lbx-advmodal-nav', id: 'lbx-advmodal-nav', role: 'navigation', 'aria-label': '高级设置分区导航' }, advNavBtns);
+		el.advBody = E('div', { 'class': 'lbx-advmodal-body', id: 'lbx-advmodal-body' }, [
+			bottomGrid,
+			advCard,
+			netCard,
+			asCard,
+			fmCard,
+			logCard
+		]);
+		el.advCard = E('div', {
+			'class': 'lbx-modal-card lbx-advmodal-card', id: 'lbx-advmodal-card', role: 'dialog', 'aria-modal': 'true',
+			'aria-labelledby': 'lbx-advmodal-title', 'aria-describedby': 'lbx-advmodal-sub', tabindex: '-1'
+		}, [
+			E('div', { 'class': 'lbx-modal-head lbx-advmodal-head' }, [
+				E('div', { 'class': 'lbx-advmodal-heading' }, [
+					E('div', { 'class': 'lbx-modal-title', id: 'lbx-advmodal-title' }, '高级设置'),
+					E('div', { 'class': 'lbx-advmodal-sub', id: 'lbx-advmodal-sub' }, 'root 密码 · 电源与网络 · 资源限制 / 快照备份 / 服务控制 · 网络模式 · 启动自启项 · 子系统文件 · 子系统日志')
+				]),
+				E('div', { 'class': 'lbx-modal-head-actions' }, [ el.advModalClose ])
+			]),
+			el.advNav,
+			el.advBody
+		]);
+		el.advModal = E('div', { 'class': 'lbx-modal lbx-advmodal', id: 'lbx-advmodal', style: 'display:none', 'aria-hidden': 'true' }, [ el.advCard ]);
+
 		el.tabLbx = E('div', { 'class': 'lbx-tabs-panel', id: 'lbx-tab-linuxbox' }, [
 			hero,
 			el.stale,
@@ -2013,12 +2066,6 @@ return view.extend({
 			tiles,
 			el.installCard,
 			el.jobPanel,
-			E('div', { 'class': 'lbx-bottom-grid' }, [ pwCard, ctlCard ]),
-			advCard,
-			netCard,
-			asCard,
-			fmCard,
-			logCard,
 			E('div', { 'class': 'lbx-foot' }, [
 				E('span', {}, [
 					'LinuxBox v' + (info.version || '') + ((info.arch_label || (info.host && info.host.arch_label)) ? ' · ' + (info.arch_label || info.host.arch_label) : '') + ' · 数据目录 ' + ((info.host && info.host.data_dir) || '/opt/linuxbox'),
@@ -2066,6 +2113,7 @@ return view.extend({
 			el.tabLbx,
 			el.tabRt,
 			el.toast,
+			el.advModal,
 			el.modal
 		]);
 		el.tabBar = tabBar;
@@ -2083,6 +2131,7 @@ return view.extend({
 		this._subPersist(this.subId || this._subResolve());
 		el.copyIco.innerHTML = copySVG();
 		el.termIco.innerHTML = termSVG();
+		el.advIco.innerHTML = slidersSVG();
 
 		/* 页面可见性 / 离开时：暂停轮询并保存快照 */
 		if (document.__lbxVisHandler) document.removeEventListener('visibilitychange', document.__lbxVisHandler);
@@ -2652,6 +2701,9 @@ return view.extend({
 		/* 打开子系统 SSH 终端 */
 		this.el.termBtn.addEventListener('click', function() { self.openTerminal(); });
 
+		/* 高级设置弹窗（收纳 root 密码、电源与网络、网络模式、自启项、文件与日志等模块） */
+		this.el.advBtn.addEventListener('click', function() { self.openAdv(); });
+
 		/* 可选密码显示切换 */
 		this.el.pwOptEye.addEventListener('click', function() {
 			self.togglePwField(self.el.pwOpt, self.el.pwOptEye);
@@ -2752,6 +2804,24 @@ return view.extend({
 			self._modalDown = false;
 			self._modalUp = false;
 		});
+
+		/* 高级设置弹窗：关闭按钮 / 遮罩 / 分区导航 */
+		if (this.el.advModal) {
+			this.el.advModalClose.addEventListener('click', function() { self.closeAdv(); });
+			this.el.advModal.addEventListener('keydown', function(ev) { self.onAdvKey(ev); });
+			this.el.advModal.addEventListener('pointerdown', function(ev) { self._advDown = (ev.target === self.el.advModal); });
+			this.el.advModal.addEventListener('pointerup', function(ev) { self._advUp = (ev.target === self.el.advModal); });
+			this.el.advModal.addEventListener('click', function(ev) {
+				if (ev.target === self.el.advModal && self._advDown && self._advUp && !self.state.modal) self.closeAdv();
+				self._advDown = false;
+				self._advUp = false;
+			});
+			this.el.advNav.addEventListener('click', function(ev) {
+				var b = ev.target && ev.target.closest ? ev.target.closest('[data-adv-target]') : null;
+				if (!b) return;
+				self.advJump(b.getAttribute('data-adv-target'), b);
+			});
+		}
 	},
 
 	togglePwField: function(input, btn) {
@@ -4855,6 +4925,103 @@ return view.extend({
 		}, ms || 3000);
 	},
 
+	/* ---------- 高级设置弹窗 ---------- */
+	_advNavSet: function(id) {
+		var nav = this.el && this.el.advNav;
+		if (!nav) return;
+		var btns = nav.querySelectorAll('[data-adv-target]');
+		for (var i = 0; i < btns.length; i++) {
+			var on = btns[i].getAttribute('data-adv-target') === id;
+			btns[i].classList.toggle('lbx-advnav-on', on);
+			btns[i].setAttribute('aria-current', on ? 'true' : 'false');
+		}
+	},
+
+	advJump: function(id, btn) {
+		if (!id) return;
+		var body = this.el && this.el.advBody;
+		var target = document.getElementById(id);
+		if (!body || !target || !body.contains(target)) return;
+		this._advNavSet(id);
+		var top = target.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - 2;
+		try {
+			body.scrollTo({ top: Math.max(0, top), behavior: prefersReduced() ? 'auto' : 'smooth' });
+		} catch (e) { body.scrollTop = Math.max(0, top); }
+		if (btn && btn.scrollIntoView) {
+			try { btn.scrollIntoView({ block: 'nearest', inline: 'center', behavior: prefersReduced() ? 'auto' : 'smooth' }); } catch (e2) { /* ignore */ }
+		}
+	},
+
+	openAdv: function() {
+		var self = this;
+		var modal = this.el && this.el.advModal;
+		if (!modal || !this.el.advCard) return;
+		if (this.state.advModal || this.state.modal) return;
+		if (this.state.advModalTimer) { clearTimeout(this.state.advModalTimer); this.state.advModalTimer = null; }
+		this._advLastFocus = document.activeElement;
+		this._advSeq = (this._advSeq || 0) + 1;
+		var token = this._advSeq;
+		if (this.el.advBody) this.el.advBody.scrollTop = 0;
+		this._advNavSet('lbx-pw-card');
+		modal.style.display = 'flex';
+		modal.setAttribute('aria-hidden', 'false');
+		modal.classList.remove('lbx-modal-show');
+		void modal.offsetWidth;
+		this.state.advModal = { token: token, card: this.el.advCard };
+		requestAnimationFrame(function() {
+			if (self.state.advModal && self.state.advModal.token === token) modal.classList.add('lbx-modal-show');
+		});
+		var focusTarget = this.el.advModalClose || this.el.advCard;
+		requestAnimationFrame(function() {
+			if (!self.state.advModal || self.state.advModal.token !== token) return;
+			try { focusTarget.focus({ preventScroll: true }); } catch (e) { try { focusTarget.focus(); } catch (e2) { /* ignore */ } }
+		});
+	},
+
+	closeAdv: function() {
+		var self = this;
+		var modal = this.el && this.el.advModal;
+		if (!modal || !this.state.advModal) return;
+		this.state.advModal = null;
+		modal.classList.remove('lbx-modal-show');
+		if (this.state.advModalTimer) clearTimeout(this.state.advModalTimer);
+		this.state.advModalTimer = setTimeout(function() {
+			self.state.advModalTimer = null;
+			if (self.state.advModal) return;
+			modal.style.display = 'none';
+			modal.setAttribute('aria-hidden', 'true');
+			var lf = self._advLastFocus;
+			if (lf && lf.focus && document.contains(lf) && !lf.disabled) {
+				try { lf.focus({ preventScroll: true }); } catch (e) { try { lf.focus(); } catch (e2) { /* ignore */ } }
+			}
+		}, prefersReduced() ? 0 : 190);
+	},
+
+	onAdvKey: function(ev) {
+		if (!this.state || !this.state.advModal) return;
+		/* 上层还有确认弹窗时，Esc 与焦点陷阱交给确认弹窗处理 */
+		if (this.state.modal) return;
+		if (ev.key === 'Escape' || ev.key === 'Esc') {
+			ev.preventDefault();
+			ev.stopPropagation();
+			this.closeAdv();
+			return;
+		}
+		if (ev.key !== 'Tab') return;
+		var card = this.state.advModal.card;
+		if (!card) return;
+		var list = card.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+		var f = [];
+		for (var i = 0; i < list.length; i++) {
+			if (!list[i].disabled && list[i].offsetParent !== null) f.push(list[i]);
+		}
+		if (!f.length) { ev.preventDefault(); return; }
+		var first = f[0], last = f[f.length - 1], active = document.activeElement;
+		if (ev.shiftKey) {
+			if (active === first || !card.contains(active)) { ev.preventDefault(); last.focus(); }
+		} else if (active === last || !card.contains(active)) { ev.preventDefault(); first.focus(); }
+	},
+
 	openModal: function(opt) {
 		var self = this;
 		var modal = this.el && this.el.modal;
@@ -6137,6 +6304,23 @@ return view.extend({
 #lbx-root .lbx-mtext { font-size: 13.5px; line-height: 1.75; }
 #lbx-root .lbx-modal-foot { display: flex; justify-content: flex-end; gap: 9px; margin-top: 16px; }
 
+/* ---------- 高级设置弹窗（统一收纳隐藏的子系统管理模块） ---------- */
+#lbx-root .lbx-modal.lbx-advmodal { padding: 16px; }
+#lbx-root .lbx-advmodal-card { width: min(1060px, calc(100vw - 32px)); max-height: min(92vh, 960px); padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+#lbx-root .lbx-advmodal-card:focus { outline: none; }
+#lbx-root .lbx-advmodal-head { flex: 0 0 auto; align-items: flex-start; margin: 0; padding: 18px 18px 12px 20px; }
+#lbx-root .lbx-advmodal-heading { min-width: 0; }
+#lbx-root .lbx-advmodal-sub { margin-top: 4px; color: var(--lbx-muted); font-size: 12px; line-height: 1.55; }
+#lbx-root .lbx-advmodal-nav { flex: 0 0 auto; display: flex; align-items: center; gap: 7px; padding: 0 20px 12px; overflow-x: auto; overflow-y: hidden; border-bottom: 1px solid var(--lbx-border); scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+#lbx-root .lbx-advmodal-nav::-webkit-scrollbar { display: none; }
+#lbx-root .lbx-advnav-btn { flex: 0 0 auto; min-height: 32px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--lbx-border); background: var(--lbx-subtle); color: var(--lbx-muted); font-size: 12px; font-weight: 700; line-height: 1.4; transition: color .18s, background .18s, border-color .18s; }
+#lbx-root .lbx-advnav-btn:hover { color: var(--lbx-ink); border-color: rgba(24, 163, 186, .45); }
+#lbx-root .lbx-advnav-btn.lbx-advnav-on { color: #ffffff; background: linear-gradient(135deg, #0D9488, #14B8A6); border-color: transparent; box-shadow: 0 8px 18px -12px rgba(13, 148, 136, .8); }
+#lbx-root .lbx-advmodal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px 22px; display: flex; flex-direction: column; gap: 14px; background: var(--lbx-subtle); }
+#lbx-root .lbx-advmodal-body > .lbx-card, #lbx-root .lbx-advmodal-body > .lbx-bottom-grid { margin-top: 0; }
+#lbx-root .lbx-advmodal-body > .lbx-bottom-grid { gap: 14px; }
+#lbx-root .lbx-advmodal-body .lbx-card { box-shadow: 0 1px 2px rgba(15, 23, 42, .04); }
+
 /* ---------- SSH 终端弹窗 ---------- */
 #lbx-root .lbx-modal-card.lbx-modal-ssh-card { width: min(880px, 100%); height: min(76vh, 620px); max-height: min(88vh, 760px); padding: 0; overflow: hidden; display: flex; flex-direction: column; background: #0d141c; color: #dbe7ef; border-color: rgba(255,255,255,.12); }
 #lbx-root .lbx-modal-card.lbx-modal-ssh-card::before { display: none; }
@@ -7016,6 +7200,13 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-modal-title { color: #F8FAFC
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-modal-body { color: #cbd5e1; }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-modal-x { background: rgba(148, 163, 184, .14); color: #cbd5e1; }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-modal-x:hover { background: rgba(148, 163, 184, .26); color: #fff; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-advmodal-body { background: rgba(2, 6, 23, .32); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-advmodal-nav { border-bottom-color: rgba(148, 163, 184, .16); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-advnav-btn { background: rgba(148, 163, 184, .10); border-color: rgba(148, 163, 184, .2); color: #cbd5e1; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-advnav-btn:hover { color: #f8fafc; border-color: rgba(45, 212, 191, .45); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-advnav-btn.lbx-advnav-on { background: var(--lbx-grad); color: #ffffff; border-color: transparent; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-advmodal-body .lbx-card { box-shadow: var(--lbx-shadow); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-adv-sec { background: rgba(2, 6, 23, .35); border-color: rgba(148, 163, 184, .18); }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-toast {
 	background: rgba(15, 23, 42, .92); color: #F8FAFC;
 	border: 1px solid rgba(45, 212, 191, .35);
@@ -7167,6 +7358,16 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tab-rt #re-root .re-error { 
 @keyframes lbxVeilSpin { to { transform: rotate(360deg); } }
 html.lbx-page[data-lbx-theme="dark"] .lbx-switch-veil { background: rgba(2, 6, 23, .52); }
 html.lbx-page[data-lbx-theme="dark"] .lbx-switch-veil-box { background: rgba(15, 23, 42, .95); border-color: rgba(148, 163, 184, .18); color: #5eead4; }
+@media (max-width: 720px) {
+	#lbx-root .lbx-modal.lbx-advmodal { padding: 8px; }
+	#lbx-root .lbx-advmodal-card { width: 100%; max-height: calc(100vh - 16px); border-radius: 18px; }
+	#lbx-root .lbx-advmodal-head { padding: 15px 14px 10px; }
+	#lbx-root .lbx-advmodal-sub { font-size: 11px; }
+	#lbx-root .lbx-advmodal-nav { padding: 0 14px 10px; gap: 6px; }
+	#lbx-root .lbx-advmodal-body { padding: 12px 14px 18px; gap: 12px; }
+	#lbx-root .lbx-advmodal-body .lbx-card { padding: 16px 14px; border-radius: 16px; }
+	#lbx-root .lbx-advmodal-body > .lbx-bottom-grid { gap: 12px; }
+}
 @media (prefers-reduced-motion: reduce) {
 	#lbx-root *, #lbx-root *::before, #lbx-root *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 	.lbx-switch-veil, .lbx-switch-veil-spin { animation-duration: .01ms !important; transition-duration: .01ms !important; }
