@@ -2006,8 +2006,7 @@ return view.extend({
 
 		var subBar = E('div', { 'class': 'lbx-subbar', id: 'lbx-subbar' }, [
 			E('span', { 'class': 'lbx-subbar-label' }, [ '子系统' ]),
-			E('div', { 'class': 'lbx-subbar-chips', id: 'lbx-subbar-chips', role: 'tablist', 'aria-label': '子系统切换' }, []),
-			E('button', { 'class': 'lbx-sub-add', type: 'button', id: 'lbx-sub-add' }, [ '+ 新建子系统' ])
+			E('div', { 'class': 'lbx-subbar-chips', id: 'lbx-subbar-chips', role: 'tablist', 'aria-label': '子系统切换' }, [])
 		]);
 		el.subBar = subBar;
 		el.subChips = subBar.querySelector('#lbx-subbar-chips');
@@ -2120,9 +2119,7 @@ return view.extend({
 	_subs: [],
 	_subChipsSig: '',
 	_bindSubbar: function(root) {
-		var self = this;
-		var add = root.querySelector('#lbx-sub-add');
-		if (add) add.addEventListener('click', function() { self._addSubPrompt(); });
+		/* 新建子系统的入口已移到安装弹窗里，这里不再绑定独立按钮 */
 	},
 	_syncSubbar: function(info) {
 		var self = this;
@@ -2166,19 +2163,28 @@ return view.extend({
 		var host = this.el && this.el.subChips;
 		if (!host) return;
 		var cur = this.subId || 'linuxbox';
+		var systems = (self.state && self.state.catalog && self.state.catalog.systems) || [];
 		while (host.firstChild) host.removeChild(host.firstChild);
 		list.forEach(function(it) {
 			var on = (it.id === cur);
 			var st = it.running ? '●' : '○';
 			var tip = (it.name || it.id) + ' · ' + (it.os ? (it.os + ' ' + (it.ver || '')) : '未安装') + (it.running && it.ip ? (' · ' + it.ip) : '') + ' · ' + (it.namespace || '');
+			/* 上方系统名、下方版本号；未安装时退化为子系统名 + 未安装 */
+			var sysName = it.os ? it.os : (it.name || it.id);
+			for (var si = 0; si < systems.length; si++) {
+				if (systems[si].id === it.os) { sysName = systems[si].name || it.os; break; }
+			}
+			var verText = it.ver || (it.os ? '—' : '未安装');
 			var chip = E('button', {
 				'class': 'lbx-subchip' + (on ? ' lbx-subchip-on' : ''),
 				type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false',
 				'data-sub': it.id, title: tip
 			}, [
-				E('span', { 'class': 'lbx-subchip-dot' + (it.running ? ' on' : ''), 'aria-hidden': 'true' }, st),
-				E('span', { 'class': 'lbx-subchip-name' }, it.name || it.id),
-				E('span', { 'class': 'lbx-subchip-os' }, it.os || '—')
+				E('span', { 'class': 'lbx-subchip-line' }, [
+					E('span', { 'class': 'lbx-subchip-dot' + (it.running ? ' on' : ''), 'aria-hidden': 'true' }, st),
+					E('span', { 'class': 'lbx-subchip-name' }, sysName)
+				]),
+				E('span', { 'class': 'lbx-subchip-os' }, verText)
 			]);
 			chip.addEventListener('click', function() { self._switchSub(it.id); });
 			host.appendChild(chip);
@@ -2221,7 +2227,7 @@ return view.extend({
 		});
 	},
 	/* 无刷新换根：用新子系统数据重建 view，交叉淡入替换；浏览器不导航、不白屏 */
-	_swapSubRoot: function(data, oldRoot, target, veil) {
+	_swapSubRoot: function(data, oldRoot, target, veil, opts) {
 		var self = this;
 		/* 运行环境安装器是全局的：把已渲染的安装器 DOM 迁到新 root，保留安装进度 */
 		var rtNode = null;
@@ -2257,6 +2263,9 @@ return view.extend({
 			self._subVeilHide(veil);
 			self.startPoll();
 			self.toast('已切换到「' + (target.name || target.id) + '」', 'ok', 1600);
+			if (opts && typeof opts.onDone === 'function') {
+				try { opts.onDone(); } catch (e) { self.toast('后续操作失败：' + (e && e.message ? e.message : e), 'err', 4000); }
+			}
 		}, 380);
 		/* 快照属于旧子系统，切换后清掉，避免下次命中错误状态 */
 		try { sessionStorage.removeItem(SNAP_KEY); } catch (e) {}
@@ -2292,7 +2301,7 @@ return view.extend({
 		withTimeout(this._subLoad(), 8000).then(function(data) {
 			var info = data && data[1];
 			if (!info || !info.ok) throw new Error((info && info.error) || '状态读取失败');
-			self._swapSubRoot(data, oldRoot, target, veil);
+			self._swapSubRoot(data, oldRoot, target, veil, opts);
 		}).catch(function(e) {
 			self._switching = false;
 			if (oldRoot) oldRoot.classList.remove('lbx-sub-switching');
@@ -2307,7 +2316,7 @@ return view.extend({
 			self.startPoll();
 		});
 	},
-	_afterAddSub: function(name, newId) {
+	_afterAddSub: function(name, newId, onDone) {
 		var self2 = this;
 		this.toast('已创建子系统「' + name + '」' + (newId ? '（ID: ' + newId + '）' : ''), 'ok', 2600);
 		this._subsLoaded = false;
@@ -2318,10 +2327,10 @@ return view.extend({
 			var known = false;
 			for (var i = 0; i < this._subs.length; i++) if (this._subs[i].id === newId) known = true;
 			if (!known) this._subs.push({ id: newId, name: name, os: '', running: false });
-			window.setTimeout(function() { self2._switchSub(newId, { force: true }); }, 220);
+			window.setTimeout(function() { self2._switchSub(newId, { force: true, onDone: onDone }); }, 220);
 		}
 	},
-	_addSubPrompt: function() {
+	_addSubPrompt: function(onCreated) {
 		var self = this;
 		this.modalPrompt('新建子系统', '输入子系统名称（如 web、db、docker；最多 16 个字符，支持中文）。新子系统独立配置与独立 IP，安装系统后即可启动。', '', '创建', function(name) {
 			name = String(name || '').trim();
@@ -2339,10 +2348,10 @@ return view.extend({
 					/* 输出被截断（code 0 但 stdout 空）：读后端写入的 JSON 文件 */
 					return fs.read('/tmp/run/linuxbox/add.json').then(function(txt) {
 						try { var j2 = JSON.parse(String(txt || '')); newId = (j2 && j2.id) || ''; } catch (e2) { newId = ''; }
-						self._afterAddSub(name, newId);
+						self._afterAddSub(name, newId, onCreated);
 					}).catch(function() { self._afterAddSub(name, ''); });
 				}
-				self._afterAddSub(name, newId);
+				self._afterAddSub(name, newId, onCreated);
 			}).catch(function(e) { self.toast('创建失败：' + (e && e.message ? e.message : e), 'err', 3500); });
 		});
 	},
@@ -2918,10 +2927,7 @@ return view.extend({
 		var info = this.state.info;
 		if (this.state.busy === 'install-start') return '正在启动安装…';
 		if (this.isJobRunning()) return '安装进行中…';
-		if (!info.installed) return '确认安装 · 开始部署';
-		if (this._diskChanged()) return '确认切换硬盘并安装';
-		if (this._sameSel()) return '确认重新安装';
-		return '确认切换并安装';
+		return '确认安装';
 	},
 
 	updateInstallButton: function() {
@@ -3152,7 +3158,7 @@ return view.extend({
 
 	/* ---------- 信息渲染 ---------- */
 	_advExec: function(args) {
-		return fs.exec('/usr/sbin/linuxbox', args || []).then(function(res) {
+		return fs.exec('/usr/sbin/linuxbox', this._subArgs(args)).then(function(res) {
 			return { ok: !!(res && res.code === 0), out: String((res && res.stdout) || '').trim(), err: String((res && res.stderr) || '').trim() };
 		});
 	},
@@ -4359,7 +4365,7 @@ return view.extend({
 		var token = this.state.busyToken;
 		this.toast(label, 'info', 1800);
 
-		fs.exec('/usr/sbin/linuxbox', [cmd]).then(function(res) {
+		fs.exec('/usr/sbin/linuxbox', this._subArgs([cmd])).then(function(res) {
 			if (res && res.code === 0) {
 				return self.waitForState(cmd !== 'stop', 15000, token).then(function(info) {
 					self.clearBusy();
@@ -4504,7 +4510,26 @@ return view.extend({
 				E('b', {}, r[1])
 			]));
 		});
-		if (diskChanged) {
+		/* 已有子系统：弹窗里选择「新建子系统并安装」还是「重装当前子系统」 */
+		var targetNew = null;
+		if (info.installed) {
+			body.push(E('div', { 'class': 'lbx-mhint', style: 'margin-top:6px' }, '当前子系统已安装系统，请选择安装方式：'));
+			targetNew = E('input', {
+				type: 'radio', name: 'lbx-install-target', value: 'new',
+				id: 'lbx-target-new', checked: 'checked'
+			});
+			body.push(E('label', { 'class': 'lbx-install-target', 'for': 'lbx-target-new' }, [
+				targetNew, E('span', {}, '新建子系统：创建独立子系统并在其中安装，当前子系统保持不变')
+			]));
+			body.push(E('label', { 'class': 'lbx-install-target', 'for': 'lbx-target-reinstall' }, [
+				E('input', { type: 'radio', name: 'lbx-install-target', value: 'reinstall', id: 'lbx-target-reinstall' }),
+				E('span', {}, '重装当前子系统：清空当前 rootfs 重新安装，系统内软件与数据会丢失')
+			]));
+			body.push(E('div', { 'class': 'lbx-mwarn' },
+				diskChanged
+					? '注意：新系统将安装到所选硬盘 ' + disk.data_dir + '；仅选择「重装当前子系统」时原位置 ' + curDataDir + ' 的数据会被删除。'
+					: '注意：仅选择「重装当前子系统」会清空现有 rootfs，系统内已有软件与数据会丢失；选择「新建子系统」当前系统不受影响。'));
+		} else if (diskChanged) {
 			body.push(E('div', { 'class': 'lbx-mwarn' },
 				'注意：新系统将安装到所选硬盘 ' + disk.data_dir + '；安装成功后原位置 ' + curDataDir + ' 上的 LinuxBox 系统与数据会被删除，该硬盘上的其他文件不受影响。'));
 		} else if (replacing || same) {
@@ -4520,16 +4545,19 @@ return view.extend({
 		body.push(E('div', { 'class': 'lbx-mhint' },
 			'安装期间请不要断电或关闭页面；约需 30 秒（Alpine）到 1–2 分钟（Ubuntu）。'));
 
-		var title = diskChanged ? '确认切换硬盘并安装' : (!info.installed ? '确认安装系统' : (same ? '确认重新安装' : '确认切换系统'));
-		var okText = diskChanged ? '确认切换硬盘并安装' : (same ? '确认重新安装' : (replacing ? '确认替换并安装' : '确认安装'));
 		this.openModal({
-			title: title,
-			tone: (replacing || same || diskChanged) ? 'warn' : 'primary',
+			title: '确认安装',
+			tone: 'primary',
 			body: body,
-			okText: okText,
+			okText: '确认安装',
 			cancelText: '取消',
 			onOk: function() {
-				self.startInstall(sys, ver, pw, disk.id);
+				if (targetNew && targetNew.checked) {
+					/* 新建子系统 → 无刷新切换过去 → 在新子系统里启动安装 */
+					self._addSubPrompt(function() { self.startInstall(sys, ver, pw, disk.id); });
+				} else {
+					self.startInstall(sys, ver, pw, disk.id);
+				}
 			}
 		});
 	},
@@ -4539,7 +4567,7 @@ return view.extend({
 		if (this.state.busy || this.isJobRunning()) { this.toast('已有安装任务正在进行', 'warn', 3000); return; }
 		this.setBusy('install-start');
 		var token = this.state.busyToken;
-		fs.exec('/usr/sbin/linuxbox', ['install', sys.id, ver.ver, pw || '', '1', diskId || '']).then(function(res) {
+		fs.exec('/usr/sbin/linuxbox', this._subArgs(['install', sys.id, ver.ver, pw || '', '1', diskId || ''])).then(function(res) {
 			if (res && res.code === 0) {
 				return self.waitForJob(10000, token).then(function(info) {
 					self.clearBusy();
@@ -4575,7 +4603,7 @@ return view.extend({
 		if (this.state.busy || !this.isJobRunning()) return;
 		this.modalConfirm('取消安装任务', '已下载/解压的文件会被清理，系统停留在当前状态，可稍后重新安装。', '取消任务', 'warn', function() {
 			self.setBusy('cancel');
-			fs.exec('/usr/sbin/linuxbox', ['install-stop']).then(function(res) {
+			fs.exec('/usr/sbin/linuxbox', this._subArgs(['install-stop'])).then(function(res) {
 				self.clearBusy();
 				if (res && res.code === 0) self.toast('已取消安装', 'warn', 3000);
 				else {
@@ -4602,7 +4630,7 @@ return view.extend({
 		if (pw.length < 4 || pw.length > 64) { this.toast('密码长度需为 4–64 位', 'warn'); return; }
 		if (pw.indexOf(':') >= 0 || pw.indexOf('\n') >= 0) { this.toast('密码不能包含冒号或换行', 'warn'); return; }
 		this.setBusy('passwd');
-		fs.exec('/usr/sbin/linuxbox', ['passwd', pw]).then(function(res) {
+		fs.exec('/usr/sbin/linuxbox', this._subArgs(['passwd', pw])).then(function(res) {
 			self.clearBusy();
 			if (res && res.code === 0) {
 				self.el.pwInput.value = '';
@@ -6221,37 +6249,33 @@ html.lbx-page footer { background: transparent; }
 #lbx-root .lbx-subbar-label { flex: 0 0 auto; font-size: 12px; font-weight: 800; color: var(--lbx-muted); letter-spacing: .3px; }
 #lbx-root .lbx-subbar-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 240px; min-width: 0; }
 #lbx-root .lbx-subchip {
-	display: inline-flex; align-items: center; gap: 6px; min-height: 34px;
-	padding: 4px 11px; border-radius: 999px;
+	display: inline-flex; flex-direction: column; align-items: flex-start; gap: 0; min-height: 42px;
+	padding: 5px 12px 4px; border-radius: 12px;
 	border: 1px solid var(--lbx-border); background: var(--lbx-card); color: var(--lbx-ink);
 	font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
 	transition: border-color .18s ease, background-color .18s ease, color .18s ease, transform .16s var(--lbx-ease-out);
 }
+#lbx-root .lbx-subchip-line { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
 #lbx-root .lbx-subchip:hover { border-color: rgba(13, 148, 136, .45); }
 #lbx-root .lbx-subchip:active { transform: scale(.96); }
 #lbx-root .lbx-subchip-on { background: var(--lbx-grad); border-color: transparent; color: #fff; box-shadow: 0 4px 14px -6px rgba(13, 148, 136, .55); }
 #lbx-root .lbx-subchip-dot { font-size: 10px; line-height: 1; opacity: .75; }
 #lbx-root .lbx-subchip-dot.on { opacity: 1; }
-#lbx-root .lbx-subchip-os { font-size: 11px; font-weight: 600; opacity: .72; }
+#lbx-root .lbx-subchip-os { font-size: 10.5px; font-weight: 600; line-height: 1.2; opacity: .68; padding-left: 13px; margin-top: 1px; }
 #lbx-root .lbx-subchip-on .lbx-subchip-os { opacity: .92; }
-#lbx-root .lbx-sub-add {
 	flex: 0 0 auto; min-height: 34px; padding: 4px 12px; border-radius: 10px;
 	border: 1px dashed rgba(13, 148, 136, .5); background: transparent; color: #0F766E;
 	font-size: 12.5px; font-weight: 700; cursor: pointer;
 	transition: background-color .18s ease, border-color .18s ease, transform .16s var(--lbx-ease-out);
 }
-#lbx-root .lbx-sub-add:hover { background: rgba(13, 148, 136, .08); border-style: solid; }
-#lbx-root .lbx-sub-add:active { transform: scale(.96); }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subbar {
 	background: rgba(10, 16, 30, .78); border-color: rgba(148, 163, 184, .14);
 }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subchip { background: rgba(2, 6, 23, .45); border-color: rgba(148, 163, 184, .18); color: var(--lbx-ink); }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subchip-on { background: var(--lbx-grad); color: #fff; }
-html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-sub-add { color: #5eead4; border-color: rgba(45, 212, 191, .45); }
 @media (max-width: 640px) {
 	#lbx-root .lbx-subbar { top: 58px; padding: 6px 8px 6px 10px; gap: 6px; }
 	#lbx-root .lbx-subbar-chips { flex: 1 1 100%; order: 3; }
-	#lbx-root .lbx-sub-add { margin-left: auto; }
 }
 #lbx-root .lbx-tabbar {
 	position: sticky; top: 8px; z-index: 30;
@@ -6951,6 +6975,9 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tab-rt #re-root .re-error { 
 	html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-hero { padding: 18px 16px 16px; border-radius: 18px; }
 	html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-card, html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-tile, html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-os { border-radius: 16px; }
 
+/* ---- 安装弹窗：新建子系统 / 重装当前子系统 ---- */
+#lbx-root .lbx-install-target { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; margin-top: 6px; border: 1px solid var(--lbx-border); border-radius: 9px; background: var(--lbx-subtle); font-size: 12.5px; line-height: 1.45; cursor: pointer; }
+#lbx-root .lbx-install-target input { margin-top: 2px; accent-color: #0D9488; flex: 0 0 auto; }
 /* ---- 子系统无刷新切换：即时反馈 + 交叉淡入 ---- */
 #lbx-root.lbx-sub-switching .lbx-tabs-panel { opacity: .42; transform: translateY(-4px); filter: blur(1px); transition: opacity .18s ease, transform .18s ease, filter .18s ease; }
 #lbx-root .lbx-subchip-pending { animation: lbxChipPulse 1s ease-in-out infinite; }
