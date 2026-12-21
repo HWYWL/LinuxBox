@@ -59,6 +59,7 @@
 | 深链/记忆 | `?lbxsub=<id>` 直达指定子系统；选择会记到 localStorage，下次自动恢复 |
 | 命令行 | `linuxbox list` 查看；`linuxbox -n <id|名称> start\|stop\|status\|shell\|exec\|info` |
 | 新建/删除 | `linuxbox add <名称>`；`linuxbox remove <id> [--keep-data]` |
+| 页面删除 | 子系统页顶部「打开终端」右侧的「**删除子系统**」按钮：二次确认后自动停止（若运行中）并永久删除当前子系统的 rootfs、数据目录、配置与独立网络（唯一子系统不可删除，请用「卸载程序」）；同时清理数据卷中对该子系统的引用（仅指向它的卷会被移除，源目录保留）；`--keep-data` 仅删配置保留数据目录 |
 | 旧配置迁移 | `linuxbox migrate`（把 `linuxbox.main` 迁成 `sub_linuxbox`） |
 
 每个子系统可单独配置网络（DHCP / 静态 IP / 仅网关）与启动自启项（支持依赖、端口等待、常驻守护）；页面「网络模式」「启动自启项」两张卡片直接管理，命令行对应 `linuxbox network set …` 与 `linuxbox autostart add|del|run|log`。

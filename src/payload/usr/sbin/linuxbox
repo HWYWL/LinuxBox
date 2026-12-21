@@ -2043,11 +2043,16 @@ cmd_remove() {
 	lbx_select_sub
 	# 不能删除当前唯一子系统
 	local cnt
-	cnt=$(sub_rows | grep -c . 2>/dev/null || echo 0)
+	cnt=$(sub_rows | grep -c . 2>/dev/null)
+	cnt=${cnt:-0}
 	[ "$cnt" -gt 1 ] || { err "这是唯一的子系统，不能删除（可用 linuxbox uninstall 卸载整个 LinuxBox）"; exit 1; }
 	# 运行中不允许直接删除，防止误删
 	if is_running; then
 		err "子系统「$SUB_NAME」正在运行：请先执行 linuxbox stop -n $SUB_NAME"; exit 1
+	fi
+	# 清理数据卷配置中对本子系统的引用（仅引用它的卷会被移除，源目录保留）
+	if command -v lbx_vol_drop_sub >/dev/null 2>&1; then
+		lbx_vol_drop_sub "$SUB_ID" 2>/dev/null || true
 	fi
 	if [ "$keep" = 1 ]; then
 		uci -q delete "linuxbox.$SUB_CFG" 2>/dev/null
@@ -2060,6 +2065,10 @@ cmd_remove() {
 		rm -f "/var/run/netns/$NS" 2>/dev/null || true
 		uci commit linuxbox 2>/dev/null || true
 		info "已删除子系统「$SUB_NAME」及数据目录 $DATA_DIR"
+	fi
+	# 清理该子系统专属的运行时状态目录（主机 linuxbox 的状态目录是共享根目录，不能删除）
+	if [ "$SUB_ID" != "linuxbox" ] && [ -n "$STATE_DIR" ] && [ "$STATE_DIR" != "/tmp/run/linuxbox" ]; then
+		rm -rf "$STATE_DIR" 2>/dev/null || true
 	fi
 	log "remove subsystem: $SUB_NAME"
 }

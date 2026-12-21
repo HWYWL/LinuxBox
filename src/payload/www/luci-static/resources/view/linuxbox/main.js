@@ -1218,6 +1218,11 @@ function slidersSVG() {
 		'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>';
 }
 
+function trashSVG() {
+	return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+		'<path d="M4 7h16M9.5 7V4.8a.8.8 0 0 1 .8-.8h3.4a.8.8 0 0 1 .8.8V7"/><path d="M6.5 7l.9 12.2a1 1 0 0 0 1 .8h7.2a1 1 0 0 0 1-.8L17.5 7"/><path d="M10 11v5M14 11v5"/></svg>';
+}
+
 function noteIconSVG(warn) {
 	if (warn) {
 		return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -3051,6 +3056,11 @@ return view.extend({
 		el.advBtn = E('button', { 'class': 'lbx-copy lbx-adv-open', type: 'button', id: 'lbx-open-adv', 'aria-haspopup': 'dialog', 'aria-controls': 'lbx-advmodal', 'aria-label': '打开高级设置弹窗（root 密码、电源与网络、网络模式、启动自启项、子系统文件与日志）' }, [
 			el.advIco, E('span', {}, '高级设置')
 		]);
+		el.delIco = E('span', { 'class': 'lbx-copy-ico', 'aria-hidden': 'true' });
+		el.delTxt = E('span', { id: 'lbx-sub-del-txt' }, '删除子系统');
+		el.delBtn = E('button', { 'class': 'lbx-copy lbx-sub-del', type: 'button', id: 'lbx-sub-del', 'aria-label': '删除当前子系统（不可恢复）', title: '删除当前子系统及其 rootfs、数据目录与配置（不可恢复）' }, [
+			el.delIco, el.delTxt
+		]);
 		el.heroInstalled = E('div', { 'class': 'lbx-hero-installed' }, [
 			E('div', { 'class': 'lbx-hero-ip-label' }, [
 				E('span', { 'class': 'lbx-pulse-dot', 'aria-hidden': 'true' }),
@@ -3058,7 +3068,7 @@ return view.extend({
 			]),
 			el.heroIp,
 			el.heroSub,
-			E('div', { 'class': 'lbx-hero-actions' }, [ el.copySsh, el.advBtn, el.termBtn ])
+			E('div', { 'class': 'lbx-hero-actions' }, [ el.copySsh, el.advBtn, el.termBtn, el.delBtn ])
 		]);
 		el.heroEmpty = E('div', { 'class': 'lbx-hero-empty' }, [
 			E('div', { 'class': 'lbx-hero-empty-title' }, '还没有安装系统'),
@@ -3616,6 +3626,7 @@ return view.extend({
 		el.copyIco.innerHTML = copySVG();
 		el.termIco.innerHTML = termSVG();
 		el.advIco.innerHTML = slidersSVG();
+		el.delIco.innerHTML = trashSVG();
 
 		/* 页面可见性 / 离开时：暂停轮询并保存快照 */
 		if (document.__lbxVisHandler) document.removeEventListener('visibilitychange', document.__lbxVisHandler);
@@ -3934,6 +3945,81 @@ return view.extend({
 			self.startPoll();
 		});
 	},
+	/* ---------- 删除当前子系统（二次确认 → 停止 → 删除 → 切到剩余子系统） ---------- */
+	_subDeleteAsk: function() {
+		var self = this;
+		var info = this.state && this.state.info;
+		if (!info || !info.ok) { this.toast('状态尚未就绪，请稍后再试', 'warn', 2500); return; }
+		if (this.state.busy) { this.toast('有操作正在进行，请稍候', 'warn', 2500); return; }
+		if (this.isJobRunning()) { this.toast('安装任务进行中，暂时无法删除子系统', 'warn', 3000); return; }
+		if (this.state.failCount >= 2) { this.toast('状态可能已过期，请先点击「刷新」', 'warn', 3000); return; }
+		if (this._subs && this._subs.length === 1) {
+			this.toast('这是唯一的子系统，不能删除；如需移除整个程序请使用「卸载程序」', 'warn', 4200);
+			return;
+		}
+		var sid = info.sub_id || this.subId || 'linuxbox';
+		var sname = info.sub_name || sid;
+		var running = !!info.running;
+		var txt = '将永久删除当前子系统「' + sname + '」（' + sid + '）' + (running ? '：先停止运行，并' : '，并') +
+			'删除其 rootfs 与数据目录（系统内已安装的软件、文件、备份全部丢失）、配置和独立网络/IP，同时移除数据卷与自启项中对该子系统的引用。此操作不可恢复。';
+		this.modalConfirm('删除子系统', txt, '删除', 'danger', function() { self._subDeleteDo(); });
+	},
+	_subDeleteDo: function() {
+		var self = this;
+		var info = (this.state && this.state.info) || {};
+		var sid = info.sub_id || this.subId || 'linuxbox';
+		var sname = info.sub_name || sid;
+		var running = !!info.running;
+		if (this.state.busy) { this.toast('有操作正在进行，请稍候', 'warn', 2500); return; }
+		this.setBusy('remove');
+		this.toast(running ? '正在停止子系统…' : '正在删除子系统…', 'info', 4000);
+		var p = running ? fs.exec('/usr/sbin/linuxbox', this._subArgs(['stop'])) : Promise.resolve({ code: 0 });
+		p.then(function(res) {
+			if (running && (!res || res.code !== 0)) {
+				var em = String((res && (res.stderr || res.stdout)) || '').replace(/^错误:\s*/, '').trim();
+				throw new Error('停止失败' + (em ? '：' + em : ''));
+			}
+			self.toast('正在删除子系统「' + sname + '」…', 'info', 6000);
+			return fs.exec('/usr/sbin/linuxbox', self._subArgs(['remove']));
+		}).then(function(res) {
+			if (!res || res.code !== 0) {
+				var em2 = String((res && (res.stderr || res.stdout)) || '').replace(/^错误:\s*/, '').trim();
+				throw new Error(em2 || '删除失败');
+			}
+			self._afterSubRemoved(sname);
+		}).catch(function(e) {
+			self.clearBusy();
+			self.toast('删除子系统失败：' + (e && e.message ? e.message : e), 'err', 6000);
+			self.startPoll();
+			self.refresh(false);
+		});
+	},
+	_afterSubRemoved: function(sname) {
+		var self = this;
+		var prevId = this.subId || 'linuxbox';
+		this._listLoad().then(function(list) {
+			list = list || [];
+			var next = '';
+			for (var i = 0; i < list.length; i++) {
+				if (list[i].id !== prevId) { next = list[i].id; break; }
+			}
+			if (list.length) {
+				self._subs = list;
+			} else {
+				for (var k = 0; k < (self._subs || []).length; k++) {
+					if (self._subs[k].id !== prevId) { next = self._subs[k].id; break; }
+				}
+			}
+			self._subsLoaded = true;
+			self._subLoading = false;
+			self.clearBusy();
+			self._switching = false;
+			if (!next) { try { location.reload(); } catch (e) { /* ignore */ } return; }
+			self._switchSub(next, { force: true, onDone: function() {
+				self.toast('已删除子系统「' + sname + '」', 'ok', 3800);
+			} });
+		});
+	},
 	_afterAddSub: function(name, newId, onDone) {
 		var self2 = this;
 		this.toast('已创建子系统「' + name + '」' + (newId ? '（ID: ' + newId + '）' : ''), 'ok', 2600);
@@ -4224,6 +4310,9 @@ return view.extend({
 
 		/* 高级设置弹窗（收纳 root 密码、电源与网络、网络模式、自启项、文件与日志等模块） */
 		this.el.advBtn.addEventListener('click', function() { self.openAdv(); });
+
+		/* 删除当前子系统（位于「打开终端」右侧，二次确认后停止并删除） */
+		this.el.delBtn.addEventListener('click', function() { self._subDeleteAsk(); });
 
 		/* 可选密码显示切换 */
 		this.el.pwOptEye.addEventListener('click', function() {
@@ -4750,6 +4839,10 @@ return view.extend({
 		setText(el.btnRefresh, this.state.refreshing ? '刷新中…' : '刷新');
 		el.copySsh.disabled = !running || !info.ip;
 		el.termBtn.disabled = lock || !installed || !running || !info.sshd || !info.ip;
+		if (el.delBtn) {
+			el.delBtn.disabled = lock || job || this.state.busy === 'remove';
+			setText(el.delTxt, this.state.busy === 'remove' ? '正在删除…' : '删除子系统');
+		}
 
 		var cancelBtn = this.rootQ('#lbx-job-cancel');
 		if (cancelBtn) {
@@ -8572,6 +8665,14 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-copy {
 }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-copy:hover { background: rgba(45, 212, 191, .12); border-color: rgba(45, 212, 191, .45); }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-copy-ico { color: #5eead4; }
+/* 删除当前子系统按钮（「打开终端」右侧，危险色） */
+#lbx-root .lbx-copy.lbx-sub-del { color: #B91C1C; border-color: rgba(220, 38, 38, .32); background: #ffffff; }
+#lbx-root .lbx-copy.lbx-sub-del:hover:not(:disabled) { background: #FEF2F2; border-color: rgba(220, 38, 38, .55); }
+#lbx-root .lbx-copy.lbx-sub-del .lbx-copy-ico { color: #DC2626; }
+#lbx-root .lbx-copy.lbx-sub-del:disabled { opacity: .55; cursor: not-allowed; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-copy.lbx-sub-del { color: #fca5a5; border-color: rgba(248, 113, 113, .38); background: rgba(248, 113, 113, .10); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-copy.lbx-sub-del:hover:not(:disabled) { background: rgba(248, 113, 113, .20); border-color: rgba(248, 113, 113, .55); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-copy.lbx-sub-del .lbx-copy-ico { color: #fca5a5; }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-hero-empty-title { color: #F8FAFC; }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-hero-empty-sub { color: #cbd5e1; }
 html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-hero-chips span { background: rgba(148, 163, 184, .12); border-color: rgba(148, 163, 184, .22); color: #cbd5e1; }

@@ -174,6 +174,37 @@ lbx_vol_subs_match() { # subs 当前子系统ID
 	return 1
 }
 
+# 删除子系统后清理数据卷引用：从 subs 列表移除该 ID；若剩余为空则删除该卷配置（源目录保留）
+lbx_vol_drop_sub() {
+	local sid="$1" line id nm src dst mode subs en t new OLDIFS
+	[ -n "$sid" ] || return 0
+	lbx_vol_rows 2>/dev/null | while IFS='|' read -r id nm src dst mode subs en; do
+		case "$subs" in
+			""|"*"|all) continue ;;
+		esac
+		case ",$subs," in
+			*",$sid,"*) ;;
+			*) continue ;;
+		esac
+		new=""
+		OLDIFS=$IFS; IFS=','
+		for t in $subs; do
+			[ -n "$t" ] && [ "$t" != "$sid" ] || continue
+			new="${new:+$new,}$t"
+		done
+		IFS=$OLDIFS
+		if [ -n "$new" ]; then
+			uci -q set "linuxbox.$id.subs=$new" 2>/dev/null || true
+			log "volume $id: subs 移除已删除子系统 $sid（剩余 $new）"
+		else
+			uci -q delete "linuxbox.$id" 2>/dev/null || true
+			log "volume $id: 仅指向已删除子系统 $sid，配置已移除（源目录 $src 保留）"
+		fi
+	done
+	uci -q commit linuxbox 2>/dev/null || true
+	return 0
+}
+
 # 读取数据卷配置：每行 id|name|src|dst|mode|subs|enabled
 lbx_vol_rows() {
 	uci -q show linuxbox 2>/dev/null | awk -F= -v Q="'" '
