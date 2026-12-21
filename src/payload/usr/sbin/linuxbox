@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.4.0
+VERSION=0.5.7
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
@@ -2144,7 +2144,15 @@ EOF_LST
 
 cmd_catalog() {
 	[ -f "$CATALOG" ] || { err "缺少镜像目录 $CATALOG"; exit 1; }
-	catalog_json
+	local tofile=0 _a
+	for _a in "$@"; do [ "$_a" = "file" ] && tofile=1; done
+	if [ "$tofile" = 1 ]; then
+		mkdir -p "$STATE_DIR" 2>/dev/null
+		catalog_json > "$STATE_DIR/catalog.json" 2>/dev/null || { err "写入目录状态失败"; exit 1; }
+		printf 'OK %s/catalog.json\n' "$STATE_DIR"
+	else
+		catalog_json
+	fi
 }
 
 cmd_disks() {

@@ -49,6 +49,14 @@ cp -a "$PROJ/src/payload/." "$MAIN/root/"
 for f in $(grep -rlI "$(printf '\r')" "$MAIN/root" 2>/dev/null || true); do sed -i 's/\r$//' "$f"; done
 sed -i "s/^VERSION=[0-9.]*$/VERSION=$VER/" "$MAIN/root/usr/sbin/linuxbox"
 sed -i "s/^VERSION=[0-9.]*$/VERSION=$VER/" "$MAIN/root/usr/libexec/linuxbox/install.sh"
+# 页面 JS 按版本命名（main_v<ver>.js），menu.d 指向新文件：浏览器/Argon SPA 不会继续命中旧 main.js 缓存
+VIEWDIR="$MAIN/root/www/luci-static/resources/view/linuxbox"
+TAG=$(printf '%s' "$VER" | tr -cd '0-9')
+if [ -f "$VIEWDIR/main.js" ]; then
+	cp "$VIEWDIR/main.js" "$VIEWDIR/main_v${TAG}.js"
+	rm -f "$VIEWDIR/main.js"
+	sed -i "s#\"path\": \"linuxbox/main\"#\"path\": \"linuxbox/main_v${TAG}\"#" "$MAIN/root/usr/share/luci/menu.d/luci-app-linuxbox.json"
+fi
 chmod 755 "$MAIN/root/usr/sbin/linuxbox" "$MAIN/root/etc/init.d/linuxbox" \
 	"$MAIN/root/usr/libexec/linuxbox/"*.sh "$MAIN/root/usr/libexec/linuxbox/udhcpc.script" \
 	"$MAIN/root/usr/libexec/linuxbox/lbx-term-py.py" "$MAIN/root/www/linuxbox-term-cgi" "$MAIN/root/www/linuxbox-backup-cgi" "$MAIN/root/www/linuxbox-files-cgi"
@@ -57,7 +65,7 @@ chmod 644 "$MAIN/root/usr/libexec/runtime-installer/versions.conf" "$MAIN/root/u
 chmod 644 "$MAIN/root/usr/libexec/linuxbox/config.default" \
 	"$MAIN/root/usr/share/luci/menu.d/luci-app-linuxbox.json" \
 	"$MAIN/root/usr/share/rpcd/acl.d/luci-app-linuxbox.json" \
-	"$MAIN/root/www/luci-static/resources/view/linuxbox/main.js" \
+	"$VIEWDIR"/main_v*.js \
 	"$MAIN/root/www/luci-static/resources/view/linuxbox/xterm.js" \
 	"$MAIN/root/www/luci-static/resources/view/linuxbox/xterm.css" \
 	"$MAIN/root/www/luci-static/resources/view/linuxbox/addon-fit.js" \
@@ -85,8 +93,18 @@ chmod 644 /www/luci-static/resources/view/linuxbox/xterm.js /www/luci-static/res
 [ -x /usr/sbin/linuxbox ] && /usr/sbin/linuxbox term-setup-cgi >/dev/null 2>&1 || true
 [ -f /etc/config/linuxbox ] || { [ -f /usr/libexec/linuxbox/config.default ] && cp /usr/libexec/linuxbox/config.default /etc/config/linuxbox; }
 [ -x /etc/init.d/linuxbox ] && /etc/init.d/linuxbox enable >/dev/null 2>&1 || true
-# 运行环境安装器已集成进 LinuxBox 页面顶部切换栏：隐藏它原来的独立菜单入口
-rm -f /usr/share/luci/menu.d/luci-app-runtime-installer.json 2>/dev/null || true
+# 运行环境安装器已集成进 LinuxBox 页面顶部切换栏：清理旧版独立页面/菜单/控制器，避免侧栏出现重复入口和旧缓存页面
+rm -f /usr/share/luci/menu.d/luci-app-runtime-installer.json /usr/lib/lua/luci/controller/runtime_installer.lua 2>/dev/null || true
+rm -rf /usr/lib/lua/luci/view/runtime-installer /www/luci-static/resources/view/runtime-installer 2>/dev/null || true
+# 页面脚本按版本号命名（main_v<ver>.js）：清理旧版 main.js / 其他版本，避免浏览器与 Argon SPA 继续执行旧脚本
+_cur=$(sed -n 's#.*linuxbox/\(main[^"]*\)".*#\1#p' /usr/share/luci/menu.d/luci-app-linuxbox.json 2>/dev/null | head -1)
+[ -n "$_cur" ] || _cur=main
+case "$_cur" in *.js) ;; *) _cur="${_cur}.js" ;; esac
+for _f in /www/luci-static/resources/view/linuxbox/main*.js; do
+	[ -f "$_f" ] || continue
+	[ "$(basename "$_f")" = "$_cur" ] || rm -f "$_f"
+done
+chmod 644 /www/luci-static/resources/view/linuxbox/"$_cur" 2>/dev/null || true
 rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache /tmp/luci-theme-cache 2>/dev/null || true
 if [ -x /etc/init.d/rpcd ]; then
 	/etc/init.d/rpcd restart >/dev/null 2>&1 || true

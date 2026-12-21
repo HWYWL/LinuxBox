@@ -2,6 +2,10 @@
 'require view';
 'require fs';
 
+/* 页面脚本版本：与后台 linuxbox version 比对；不一致时提示刷新，避免长开标签页继续跑旧脚本 */
+var LBX_UI_VERSION = '0.5.7';
+var LBX_VIEW_FILE = 'main_v' + LBX_UI_VERSION.replace(/\./g, '') + '.js';
+
 function createRuntimeInstallerView() {
 
 // 阶段代码 -> 中文（在渲染时再过一遍 _()，模块加载时不调用翻译函数）
@@ -1261,12 +1265,25 @@ return view.extend({
 		});
 	},
 
+	/* 子系统列表：list 输出被截断时改用后端写出的 /tmp/run/linuxbox/list.json */
+	_listLoad: function() {
+		return fs.exec('/usr/sbin/linuxbox', ['list']).then(function(res) {
+			var out = (res && res.stdout) ? String(res.stdout).trim() : '';
+			try { var j = JSON.parse(out); if (j && j.items) return j.items; } catch (e) { /* fallthrough */ }
+			return fs.exec('/usr/sbin/linuxbox', ['list', 'file']).then(function() {
+				return fs.read('/tmp/run/linuxbox/list.json');
+			}).then(function(txt) {
+				try { var j2 = JSON.parse(String(txt || '')); return (j2 && j2.items) ? j2.items : []; } catch (e2) { return []; }
+			});
+		}).catch(function() { return []; });
+	},
+
 	load: function() {
 		/* 同标签页刷新时优先用最近 15 秒的快照立即渲染，随后立刻拉取实时状态 */
 		var cached = null;
+		var want = this._subResolve();
 		try {
 			cached = JSON.parse(sessionStorage.getItem(SNAP_KEY) || 'null');
-			var want = this._subResolve();
 			if (cached && cached.info && cached.info.ok && cached.catalog && cached.catalog.ok &&
 				typeof cached.t === 'number' && (Date.now() - cached.t) < 15000 &&
 				((cached.info.sub_id || 'linuxbox') === want)) {
@@ -1275,28 +1292,45 @@ return view.extend({
 				this.subId = want;
 				return Promise.all([
 					this._rtLoad(),
-					fs.exec('/usr/sbin/linuxbox', ['list']).then(function(res) {
-						var out = (res && res.stdout) ? String(res.stdout).trim() : '';
-						try { var j = JSON.parse(out); return (j && j.items) ? j.items : []; } catch (e) { return []; }
-					}).catch(function() { return []; })
+					this._listLoad()
 				]).then(function(r) { return [cached.catalog, cached.info, r[0], r[1]]; });
 			}
 		} catch (e) { /* ignore */ }
 		this._fromCache = false;
 		var self = this;
-		var lbxP = Promise.all([
-			this.execJSON(['catalog']),
-			/* info 输出较大，LuCI json.field 上限可能截断 stdout；用带 file 兜底 + 有限重试的读取 */
-			this._fetchInfoRetry(2),
-			/* 子系统列表：渲染 load 阶段就拉好，避免 ubus 串行加锁导致芯片延迟出现 */
-			fs.exec('/usr/sbin/linuxbox', ['list']).then(function(res) {
-				var out = (res && res.stdout) ? String(res.stdout).trim() : '';
-				try { var j = JSON.parse(out); return (j && j.items) ? j.items : []; } catch (e) { return []; }
-			}).catch(function() { return []; })
-		]);
-		var rtP = this._rtLoad();
-		return Promise.all([lbxP, rtP]).then(function(r) {
-			return [r[0][0], r[0][1], r[1], r[0][2]];
+		return this._listLoad().then(function(list) {
+			/* localStorage / URL 里记住的子系统若已被删除，自动回退到默认子系统，避免 info -n 失败触发「状态读取失败」 */
+			var ids = [];
+			for (var i = 0; i < list.length; i++) if (list[i] && list[i].id) ids.push(list[i].id);
+			if (ids.length && ids.indexOf(self.subId) < 0) {
+				self.subId = 'linuxbox';
+				try { localStorage.setItem(SUB_KEY, 'linuxbox'); } catch (e) {}
+				try {
+					if (typeof history !== 'undefined' && history.replaceState) {
+						var base = location.href.replace(/#.*$/, '').replace(/([?&])lbxsub=[A-Za-z0-9_-]*/g, '$1').replace(/[?&]$/, '').replace(/\?&/, '?');
+						history.replaceState(history.state || null, '', base + (location.hash || ''));
+					}
+				} catch (e2) {}
+			}
+			var lbxP = Promise.all([
+				/* catalog 同样可能被 LuCI json.field 上限截断：带 file 兜底 + 重试 */
+				self._fetchCatalogRetry(2),
+				/* info 输出较大：带 file 兜底 + 有限重试 */
+				self._fetchInfoRetry(3)
+			]);
+			var rtP = self._rtLoad();
+			return Promise.all([lbxP, rtP]).then(function(r) {
+				var cat = r[0][0] || {}, info = r[0][1] || {};
+				if ((!cat.ok || !info.ok) && cached && cached.catalog && cached.catalog.ok && cached.info && cached.info.ok &&
+					((cached.info.sub_id || 'linuxbox') === self.subId)) {
+					/* 后端瞬时抖动：先用上一次可用快照渲染，不把整页替换成错误页；render 后立即刷新恢复 */
+					self._fromCache = true;
+					self._cacheAt = cached.t || Date.now();
+					cat = cached.catalog;
+					info = cached.info;
+				}
+				return [cat, info, r[1], list];
+			});
 		});
 	},
 
@@ -1443,15 +1477,20 @@ return view.extend({
 					])
 				])
 			]);
+			var selfErr = this;
 			var rb0 = rootErr.querySelector('#lbx-reload');
-			if (rb0) rb0.addEventListener('click', function() {
-				/* 先强制刷新本页 JS 缓存（LuCI view 的 ?v= 随核心版本，升级插件不会变），再重载 */
-				try {
-					fetch('/luci-static/resources/view/linuxbox/main.js', { cache: 'reload' })
-						.then(function() { location.reload(); })
-						.catch(function() { location.reload(); });
-				} catch (e) { location.reload(); }
-			});
+			if (rb0) rb0.addEventListener('click', function() { selfErr._hardReload(); });
+			/* 升级/重启后的瞬时读取失败：自动重试最多 3 次；成功渲染后会清零计数 */
+			try {
+				var nTry = parseInt(sessionStorage.getItem('lbx.errReload') || '0', 10) || 0;
+				if (nTry < 3) {
+					sessionStorage.setItem('lbx.errReload', String(nTry + 1));
+					window.setTimeout(function() {
+						var rb = document.getElementById('lbx-reload');
+						if (rb && document.getElementById('lbx-root') && /状态读取失败/.test(document.body.innerText || '')) rb.click();
+					}, 2500);
+				}
+			} catch (e) { /* ignore */ }
 			return rootErr;
 		}
 
@@ -1488,6 +1527,7 @@ return view.extend({
 			lastFocus: null
 		};
 		var st = this.state;
+		try { sessionStorage.removeItem('lbx.errReload'); } catch (e) { /* ignore */ }
 
 		/* 默认选中：已安装系统（若目录内有），否则目录默认 */
 		var installed = info.installed;
@@ -3679,6 +3719,7 @@ return view.extend({
 
 	applyInfo: function(info) {
 		this.state.info = info;
+		this._checkUiVer(info);
 		var el = this.el;
 		var host = info.host || {};
 		var job = info.job || {};
@@ -4229,6 +4270,81 @@ return view.extend({
 		}).catch(function(e) { self.toast('读取失败：' + (e && e.message ? e.message : e), 'warn'); });
 	},
 
+	/* 强制刷新当前版本页面脚本并重载；LUCI 的 ?v= 随核心版本不变，不能依赖它过期旧缓存 */
+	_hardReload: function() {
+		var url = '/luci-static/resources/view/linuxbox/' + LBX_VIEW_FILE + '?t=' + Date.now();
+		try {
+			fetch(url, { cache: 'reload' }).then(function() { location.reload(); }, function() { location.reload(); });
+		} catch (e) { location.reload(); }
+	},
+
+	/* 页面脚本版本与后台版本不一致（升级后未刷新/长期开着 Argon SPA 页）时提示刷新 */
+	_checkUiVer: function(info) {
+		if (!info || !info.version) return;
+		var cur = String(info.version);
+		var host = document.getElementById('lbx-root');
+		var bar = document.getElementById('lbx-verbar');
+		if (!LBX_UI_VERSION || cur === LBX_UI_VERSION) {
+			if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+			return;
+		}
+		if (!host) return;
+		var self = this;
+		if (!bar) {
+			bar = E('div', { id: 'lbx-verbar', style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:9px 14px;border-radius:12px;background:#fff7e6;border:1px solid #f5c26b;color:#7a4a00;font-size:12.5px;line-height:1.5;position:relative;z-index:5' }, [
+				E('span', { id: 'lbx-verbar-txt', style: 'flex:1 1 260px' }, ''),
+				E('button', { type: 'button', id: 'lbx-verbar-btn', style: 'padding:4px 12px;border-radius:8px;border:1px solid #e0a43a;background:#fff;color:#7a4a00;font-weight:700;cursor:pointer' }, '刷新页面')
+			]);
+			var bb = bar.querySelector('#lbx-verbar-btn');
+			if (bb) bb.addEventListener('click', function() { self._hardReload(); });
+		}
+		var txt = bar.querySelector('#lbx-verbar-txt');
+		if (txt) txt.textContent = '后台已升级到 v' + cur + '，当前页面脚本仍为 v' + LBX_UI_VERSION + '，点右侧刷新即可加载最新界面。';
+		if (bar.parentNode !== host || host.firstChild !== bar) {
+			try { host.insertBefore(bar, host.firstChild); } catch (e) {}
+		}
+	},
+
+	/* catalog 读取：stdout 被截断时让后端写 /tmp/run/linuxbox/catalog.json 再读 */
+	_fetchCatalog: function() {
+		return fs.exec('/usr/sbin/linuxbox', ['catalog']).then(function(res) {
+			var out = (res && res.stdout) ? String(res.stdout).trim() : '';
+			if (out) {
+				try {
+					var cat = JSON.parse(out);
+					if (cat && cat.ok !== false) return cat;
+				} catch (e) { /* fallthrough */ }
+			}
+			return fs.exec('/usr/sbin/linuxbox', ['catalog', 'file']).then(function() {
+				return fs.read('/tmp/run/linuxbox/catalog.json');
+			}).then(function(txt) {
+				try {
+					var cat2 = JSON.parse(String(txt || ''));
+					return (cat2 && cat2.ok !== false) ? cat2 : { ok: false, error: '返回内容不是有效 JSON' };
+				} catch (e2) { return { ok: false, error: '返回内容不是有效 JSON' }; }
+			}).catch(function() {
+				return { ok: false, error: '返回内容不是有效 JSON' };
+			});
+		}).catch(function(e) {
+			return { ok: false, error: String(e && e.message ? e.message : e) };
+		});
+	},
+
+	_fetchCatalogRetry: function(maxRetry) {
+		var self = this;
+		var tries = 0;
+		var limit = (typeof maxRetry === 'number' && maxRetry > 0) ? maxRetry : 2;
+		function attempt() {
+			return self._fetchCatalog().then(function(cat) {
+				if (cat && cat.ok !== false) return cat;
+				if (tries >= limit) return cat;
+				tries++;
+				return new Promise(function(resolve) { setTimeout(resolve, 300 * tries); }).then(attempt);
+			});
+		}
+		return attempt();
+	},
+
 	/* 状态读取偶发失败时做有限次重试，避免 rpcd/ubus 瞬时抖动直接把页面替换成错误页 */
 	_fetchInfoRetry: function(maxRetry) {
 		var self = this;
@@ -4239,7 +4355,7 @@ return view.extend({
 				if (info && info.ok) return info;
 				if (tries >= limit) return info;
 				tries++;
-				return new Promise(function(resolve) { setTimeout(resolve, 250 * tries); }).then(attempt);
+				return new Promise(function(resolve) { setTimeout(resolve, 300 * tries); }).then(attempt);
 			});
 		}
 		return attempt();
@@ -4494,7 +4610,7 @@ return view.extend({
 		var deadline = Date.now() + 45000;
 		function probe() {
 			if (settled || token !== self.state.busyToken) return;
-			fetch('/luci-static/resources/view/linuxbox/main.js?lbx-probe=' + Date.now(), { method: 'HEAD', cache: 'no-store' })
+			fetch('/luci-static/resources/view/linuxbox/' + LBX_VIEW_FILE + '?lbx-probe=' + Date.now(), { method: 'HEAD', cache: 'no-store' })
 				.then(function(r) {
 					if (settled || token !== self.state.busyToken) return;
 					if (!r.ok) { finish(); return; }

@@ -28,6 +28,14 @@ sync_payload() {
 	done
 	sed -i "s/^VERSION=[0-9.]*$/VERSION=$VER/" "$_dst/usr/sbin/linuxbox" 2>/dev/null || true
 	sed -i "s/^VERSION=[0-9.]*$/VERSION=$VER/" "$_dst/usr/libexec/linuxbox/install.sh" 2>/dev/null || true
+	# 页面 JS 按版本命名（main_v<ver>.js），menu.d 指向新文件：浏览器/Argon SPA 不会继续命中旧 main.js 缓存
+	_viewdir="$_dst/www/luci-static/resources/view/linuxbox"
+	_tag=$(printf '%s' "$VER" | tr -cd '0-9')
+	if [ -f "$_viewdir/main.js" ]; then
+		cp "$_viewdir/main.js" "$_viewdir/main_v${_tag}.js"
+		rm -f "$_viewdir/main.js"
+		sed -i "s#\"path\": \"linuxbox/main\"#\"path\": \"linuxbox/main_v${_tag}\"#" "$_dst/usr/share/luci/menu.d/luci-app-linuxbox.json"
+	fi
 	chmod 755 "$_dst/usr/sbin/linuxbox" \
 		"$_dst/etc/init.d/linuxbox" \
 		"$_dst/usr/libexec/linuxbox/install.sh" \
@@ -40,7 +48,7 @@ sync_payload() {
 	chmod 644 "$_dst/usr/libexec/linuxbox/config.default" \
 		"$_dst/usr/share/luci/menu.d/luci-app-linuxbox.json" \
 		"$_dst/usr/share/rpcd/acl.d/luci-app-linuxbox.json" \
-		"$_dst/www/luci-static/resources/view/linuxbox/main.js" \
+		"$_viewdir"/main_v*.js \
 		"$_dst/www/luci-static/resources/view/linuxbox/xterm.js" \
 		"$_dst/www/luci-static/resources/view/linuxbox/xterm.css" \
 		"$_dst/www/luci-static/resources/view/linuxbox/addon-fit.js" \
