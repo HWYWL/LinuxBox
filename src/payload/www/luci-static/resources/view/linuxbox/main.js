@@ -1286,8 +1286,8 @@ return view.extend({
 		var self = this;
 		var lbxP = Promise.all([
 			this.execJSON(['catalog']),
-			/* info 输出较大，LuCI json.field 上限可能截断 stdout；用带 file 兜底的 _fetchInfo */
-			this._fetchInfo(),
+			/* info 输出较大，LuCI json.field 上限可能截断 stdout；用带 file 兜底 + 有限重试的读取 */
+			this._fetchInfoRetry(2),
 			/* 子系统列表：渲染 load 阶段就拉好，避免 ubus 串行加锁导致芯片延迟出现 */
 			fs.exec('/usr/sbin/linuxbox', ['list']).then(function(res) {
 				var out = (res && res.stdout) ? String(res.stdout).trim() : '';
@@ -2230,7 +2230,7 @@ return view.extend({
 	/* 子系统切换专用轻量加载：只拉目标子系统的 info，目录/安装器数据沿用本次页面已有结果 */
 	_subLoad: function() {
 		var self = this;
-		return this._fetchInfo().then(function(info) {
+		return this._fetchInfoRetry(2).then(function(info) {
 			return [self.state.catalog, info, self._rtData || [], self._subs || []];
 		});
 	},
@@ -4227,6 +4227,22 @@ return view.extend({
 			var out = ((res && res.stdout) || '').trim() || '（暂无日志）';
 			self.modalPrompt('自启日志', out.slice(0, 1200), '', '关闭', function() {}, '关闭');
 		}).catch(function(e) { self.toast('读取失败：' + (e && e.message ? e.message : e), 'warn'); });
+	},
+
+	/* 状态读取偶发失败时做有限次重试，避免 rpcd/ubus 瞬时抖动直接把页面替换成错误页 */
+	_fetchInfoRetry: function(maxRetry) {
+		var self = this;
+		var tries = 0;
+		var limit = (typeof maxRetry === 'number' && maxRetry > 0) ? maxRetry : 2;
+		function attempt() {
+			return self._fetchInfo().then(function(info) {
+				if (info && info.ok) return info;
+				if (tries >= limit) return info;
+				tries++;
+				return new Promise(function(resolve) { setTimeout(resolve, 250 * tries); }).then(attempt);
+			});
+		}
+		return attempt();
 	},
 
 	_fetchInfo: function() {

@@ -6,6 +6,9 @@
 				"/usr/sbin/linuxbox": [
 					"exec"
 				],
+				"/tmp/run/linuxbox/*.json": [
+					"read"
+				],
 				"/usr/libexec/runtime-installer/detect.sh": [
 					"exec"
 				],
@@ -35,6 +38,11 @@
 				],
 				"/usr/libexec/runtime-installer/setver.sh": [
 					"exec"
+				]
+			},
+			"ubus": {
+				"file": [
+					"read"
 				]
 			},
 			"uci": [

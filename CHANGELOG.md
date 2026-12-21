@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.5.6 (2026-12-21)
+
+- **修复页面偶尔突然跳回「状态读取失败 / 返回内容不是有效 JSON」**：v0.5.5 的 `info` 文件兜底读取 `/tmp/run/linuxbox/info.*.json` 被 rpcd ACL 拒绝（`Access denied`）——既缺 `ubus.file` 的 `read` 方法授权，也缺状态 JSON 路径的 read 权限；stdout 一旦被 LuCI json.field 截断就再也读不到状态。现已补齐两项授权
+- `load()` 与子系统切换读取增加有限次重试，rpcd/ubus 瞬时抖动不再直接把页面替换成错误页
+- 版本 0.5.5 → 0.5.6
+
 ## v0.5.5 (2026-12-21)
 
 - **修复偶发「状态读取失败：返回内容不是有效 JSON」**：`load()` 初次加载用裸 `execJSON(['info'])`，当 LuCI json.field 上限截断 stdout 时无兜底直接报错；改用带 file 兜底的 `_fetchInfo()`，并强化文件读取失败时的二次重试
