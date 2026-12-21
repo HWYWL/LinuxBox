@@ -2690,15 +2690,17 @@ return view.extend({
 			E('div', { 'class': 'lbx-st-blk-head' }, [
 				E('div', {}, [ E('b', {}, '沙箱缓存与日志'), E('span', { 'class': 'lbx-st-blk-sub' }, ' 位于 /tmp（内存盘），重启自动清空') ])
 			]),
-			E('div', { 'class': 'lbx-st-clean-row' }, [
-				E('div', { 'class': 'lbx-st-clean-info' }, [ E('b', {}, '基础环境缓存'), E('small', {}, 'Alpine minirootfs；清理后下次运行沙箱需重新下载并校验') ]),
-				E('span', { 'class': 'lbx-st-clean-size' }, fmtBytes(baseKb * 1024)),
-				sbcBtn
-			]),
-			E('div', { 'class': 'lbx-st-clean-row' }, [
-				E('div', { 'class': 'lbx-st-clean-info' }, [ E('b', {}, '沙箱日志'), E('small', {}, logCnt + ' 个日志文件（仅清理已结束的沙箱，运行中的日志保留）') ]),
-				E('span', { 'class': 'lbx-st-clean-size' }, fmtBytes(logKb * 1024)),
-				sblBtn
+			E('div', { 'class': 'lbx-st-cacherows' }, [
+				E('div', { 'class': 'lbx-st-clean-row' }, [
+					E('div', { 'class': 'lbx-st-clean-info' }, [ E('b', {}, '基础环境缓存'), E('small', {}, 'Alpine minirootfs；清理后下次运行沙箱需重新下载并校验') ]),
+					E('span', { 'class': 'lbx-st-clean-size' }, fmtBytes(baseKb * 1024)),
+					sbcBtn
+				]),
+				E('div', { 'class': 'lbx-st-clean-row' }, [
+					E('div', { 'class': 'lbx-st-clean-info' }, [ E('b', {}, '沙箱日志'), E('small', {}, logCnt + ' 个日志文件（仅清理已结束的沙箱，运行中的日志保留）') ]),
+					E('span', { 'class': 'lbx-st-clean-size' }, fmtBytes(logKb * 1024)),
+					sblBtn
+				])
 			])
 		]);
 
