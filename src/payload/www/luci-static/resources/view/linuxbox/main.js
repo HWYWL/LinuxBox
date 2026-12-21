@@ -2330,30 +2330,41 @@ return view.extend({
 			window.setTimeout(function() { self2._switchSub(newId, { force: true, onDone: onDone }); }, 220);
 		}
 	},
-	_addSubPrompt: function(onCreated) {
+	/* 新子系统名称直接用「系统名 + 版本号」，不再弹窗输入；重名自动加 -2/-3 后缀 */
+	_autoSubName: function(sys, ver) {
+		var base = (String((sys && (sys.name || sys.id)) || 'Linux') + ' ' + String((ver && ver.ver) || '')).trim();
+		base = base.replace(/[\/\\'"$`;|&<>]/g, '').trim();
+		if (!base) base = 'LinuxBox';
+		if (base.length > 16) base = base.slice(0, 16);
+		var used = {};
+		for (var i = 0; i < this._subs.length; i++) used[this._subs[i].name || this._subs[i].id] = 1;
+		if (!used[base]) return base;
+		for (var n = 2; n < 100; n++) {
+			var suf = '-' + n;
+			var cand = base.slice(0, 16 - suf.length) + suf;
+			if (!used[cand]) return cand;
+		}
+		return base.slice(0, 14) + '-9';
+	},
+	_addSubAuto: function(sys, ver, onCreated) {
 		var self = this;
-		this.modalPrompt('新建子系统', '输入子系统名称（如 web、db、docker；最多 16 个字符，支持中文）。新子系统独立配置与独立 IP，安装系统后即可启动。', '', '创建', function(name) {
-			name = String(name || '').trim();
-			if (!name) { self.toast('请输入子系统名称', 'warn', 2600); return; }
-			if (name.length > 16) { self.toast('名称最多 16 个字符', 'warn', 2600); return; }
-			if (/[\/\\'"$`;|&<>]/.test(name)) { self.toast('名称不能包含 / \\ \' " $ ` ; | & < > 等字符', 'warn', 3000); return; }
-			fs.exec('/usr/sbin/linuxbox', ['add', name, 'json']).then(function(res) {
-				var code = res && res.code;
-				var out = String((res && res.stdout) || '').trim();
-				var er = String((res && res.stderr) || '').trim();
-				if (code !== 0) { self.toast('创建失败：' + (er || out || '未知错误'), 'err', 3600); return; }
-				var newId = '';
-				try { var j = JSON.parse(out); newId = (j && j.id) || ''; } catch (e) { newId = ''; }
-				if (!newId) {
-					/* 输出被截断（code 0 但 stdout 空）：读后端写入的 JSON 文件 */
-					return fs.read('/tmp/run/linuxbox/add.json').then(function(txt) {
-						try { var j2 = JSON.parse(String(txt || '')); newId = (j2 && j2.id) || ''; } catch (e2) { newId = ''; }
-						self._afterAddSub(name, newId, onCreated);
-					}).catch(function() { self._afterAddSub(name, ''); });
-				}
-				self._afterAddSub(name, newId, onCreated);
-			}).catch(function(e) { self.toast('创建失败：' + (e && e.message ? e.message : e), 'err', 3500); });
-		});
+		var name = this._autoSubName(sys, ver);
+		fs.exec('/usr/sbin/linuxbox', ['add', name, 'json']).then(function(res) {
+			var code = res && res.code;
+			var out = String((res && res.stdout) || '').trim();
+			var er = String((res && res.stderr) || '').trim();
+			if (code !== 0) { self.toast('创建失败：' + (er || out || '未知错误'), 'err', 3600); return; }
+			var newId = '';
+			try { var j = JSON.parse(out); newId = (j && j.id) || ''; } catch (e) { newId = ''; }
+			if (!newId) {
+				/* 输出被截断（code 0 但 stdout 空）：读后端写入的 JSON 文件 */
+				return fs.read('/tmp/run/linuxbox/add.json').then(function(txt) {
+					try { var j2 = JSON.parse(String(txt || '')); newId = (j2 && j2.id) || ''; } catch (e2) { newId = ''; }
+					self._afterAddSub(name, newId, onCreated);
+				}).catch(function() { self._afterAddSub(name, ''); });
+			}
+			self._afterAddSub(name, newId, onCreated);
+		}).catch(function(e) { self.toast('创建失败：' + (e && e.message ? e.message : e), 'err', 3500); });
 	},
 
 	_bindTheme: function(root) {
@@ -4519,7 +4530,7 @@ return view.extend({
 				id: 'lbx-target-new', checked: 'checked'
 			});
 			body.push(E('label', { 'class': 'lbx-install-target', 'for': 'lbx-target-new' }, [
-				targetNew, E('span', {}, '新建子系统：创建独立子系统并在其中安装，当前子系统保持不变')
+				targetNew, E('span', {}, '新建子系统「' + self._autoSubName(sys, ver) + '」：以系统名+版本号命名，独立配置与 IP，当前子系统保持不变')
 			]));
 			body.push(E('label', { 'class': 'lbx-install-target', 'for': 'lbx-target-reinstall' }, [
 				E('input', { type: 'radio', name: 'lbx-install-target', value: 'reinstall', id: 'lbx-target-reinstall' }),
@@ -4553,8 +4564,8 @@ return view.extend({
 			cancelText: '取消',
 			onOk: function() {
 				if (targetNew && targetNew.checked) {
-					/* 新建子系统 → 无刷新切换过去 → 在新子系统里启动安装 */
-					self._addSubPrompt(function() { self.startInstall(sys, ver, pw, disk.id); });
+					/* 新建子系统（系统名+版本号）→ 无刷新切换过去 → 在新子系统里启动安装 */
+					self._addSubAuto(sys, ver, function() { self.startInstall(sys, ver, pw, disk.id); });
 				} else {
 					self.startInstall(sys, ver, pw, disk.id);
 				}
