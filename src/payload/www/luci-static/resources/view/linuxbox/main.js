@@ -4886,6 +4886,19 @@ return view.extend({
 		});
 	},
 
+	/* 长耗时命令（备份/恢复）：临时把 LuCI RPC 默认 20s 超时放宽到 600s，避免大 rootfs 备份被前端提前中断 */
+	_advExecLong: function(args) {
+		var env = (typeof L !== 'undefined' && L && L.env) ? L.env : null;
+		var old = env ? env.rpctimeout : undefined;
+		if (env) env.rpctimeout = 600;
+		var restore = function() {
+			if (!env) return;
+			if (old === undefined) { try { delete env.rpctimeout; } catch (e) { env.rpctimeout = old; } }
+			else env.rpctimeout = old;
+		};
+		return this._advExec(args).then(function(r) { restore(); return r; }, function(e) { restore(); throw e; });
+	},
+
 	/* ---------- 资源限制 ---------- */
 	syncLimits: function(info) {
 		var el = this.el;
@@ -5050,7 +5063,7 @@ return view.extend({
 		this.el.btnBackup.disabled = true;
 		this.el.btnBackup.textContent = '备份中…';
 		var name = 'lbx-' + new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14) + '.tar.gz';
-		this._advExec(['backup', name]).then(function(r) {
+		this._advExecLong(['backup', name]).then(function(r) {
 			self.el.btnBackup.disabled = false;
 			self.el.btnBackup.textContent = '立即备份';
 			if (!r.ok) { self.toast('备份失败：' + (r.err || r.out || '未知错误'), 'err', 5000); return; }
@@ -5069,7 +5082,7 @@ return view.extend({
 		if (!name) { this.toast('请选择要恢复的备份', 'warn', 2500); return; }
 		this.modalConfirm('从备份恢复子系统', '将用备份「' + name + '」覆盖当前 rootfs（先自动停止子系统，完成后重新启动）。当前系统文件会被替换，请确认已做好备份。', '停止并恢复', 'danger', function() {
 			self.toast('正在恢复，请稍候…', 'warn', 4000);
-			self._advExec(['restore', name, '--force']).then(function(r) {
+			self._advExecLong(['restore', name, '--force']).then(function(r) {
 				if (!r.ok) { self.toast('恢复失败：' + (r.err || r.out || '未知错误'), 'err', 6000); return; }
 				self.toast('恢复完成，子系统已重新启动', 'ok', 4500);
 				self.refresh(true);
