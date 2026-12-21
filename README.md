@@ -190,8 +190,8 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 |---|---|---|
 | `luci-app-linuxbox_0.5.12-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
 | `app-meta-linuxbox_0.5.12-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
-| `luci-app-linuxbox_0.5.9-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.5.9-r1.apk` | 同上 | 元数据包 |
+| `luci-app-linuxbox_0.5.12-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.5.12-r1.apk` | 同上 | 元数据包 |
 
 `SHA256SUMS` 包含以上 4 个文件的校验值。
 
