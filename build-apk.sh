@@ -55,6 +55,7 @@ TAG=$(printf '%s' "$VER" | tr -cd '0-9')
 if [ -f "$VIEWDIR/main.js" ]; then
 	cp "$VIEWDIR/main.js" "$VIEWDIR/main_v${TAG}.js"
 	rm -f "$VIEWDIR/main.js"
+	sed -i "s/^var LBX_UI_VERSION = '.*';/var LBX_UI_VERSION = '$VER';/" "$VIEWDIR/main_v${TAG}.js"
 	sed -i "s#\"path\": \"linuxbox/main\"#\"path\": \"linuxbox/main_v${TAG}\"#" "$MAIN/root/usr/share/luci/menu.d/luci-app-linuxbox.json"
 fi
 chmod 755 "$MAIN/root/usr/sbin/linuxbox" "$MAIN/root/etc/init.d/linuxbox" \

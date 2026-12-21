@@ -34,6 +34,7 @@ sync_payload() {
 	if [ -f "$_viewdir/main.js" ]; then
 		cp "$_viewdir/main.js" "$_viewdir/main_v${_tag}.js"
 		rm -f "$_viewdir/main.js"
+		sed -i "s/^var LBX_UI_VERSION = '.*';/var LBX_UI_VERSION = '$VER';/" "$_viewdir/main_v${_tag}.js"
 		sed -i "s#\"path\": \"linuxbox/main\"#\"path\": \"linuxbox/main_v${_tag}\"#" "$_dst/usr/share/luci/menu.d/luci-app-linuxbox.json"
 	fi
 	chmod 755 "$_dst/usr/sbin/linuxbox" \
