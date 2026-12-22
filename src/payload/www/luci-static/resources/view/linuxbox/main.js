@@ -3,7 +3,7 @@
 'require fs';
 
 /* 页面脚本版本：与后台 linuxbox version 比对；不一致时提示刷新，避免长开标签页继续跑旧脚本 */
-var LBX_UI_VERSION = '0.7.0';
+var LBX_UI_VERSION = '0.8.0';
 var LBX_VIEW_FILE = 'main_v' + LBX_UI_VERSION.replace(/\./g, '') + '.js';
 
 function createRuntimeInstallerView() {
@@ -1163,6 +1163,18 @@ function stHeroSVG() {
 		'</svg>';
 }
 
+function jbHeroSVG() {
+	return '<svg viewBox="0 0 48 48" width="44" height="44" role="img" aria-label="定时任务">' +
+		'<defs><linearGradient id="lbx-jb-g" x1="0" y1="0" x2="1" y2="1">' +
+		'<stop offset="0" stop-color="#0D9488"/><stop offset="0.55" stop-color="#14B8A6"/><stop offset="1" stop-color="#22C55E"/>' +
+		'</linearGradient></defs>' +
+		'<rect x="2" y="2" width="44" height="44" rx="13" fill="url(#lbx-jb-g)"/>' +
+		'<circle cx="24" cy="24" r="12.5" fill="none" stroke="#ffffff" stroke-width="2.3" opacity="0.95"/>' +
+		'<path d="M24 16.2V24l5.4 3.3" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+		'<path d="M24 7.2v2.6M40.8 24h-2.6M24 40.8v-2.6M7.2 24h2.6" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" opacity="0.9"/>' +
+		'</svg>';
+}
+
 function iconSVG(name) {
 	var p = {
 		disk: '<ellipse cx="12" cy="6.5" rx="7.5" ry="3.2"/><path d="M4.5 6.5v5c0 1.8 3.4 3.2 7.5 3.2s7.5-1.4 7.5-3.2v-5"/><path d="M4.5 11.5v5c0 1.8 3.4 3.2 7.5 3.2s7.5-1.4 7.5-3.2v-5"/>',
@@ -1385,13 +1397,13 @@ return view.extend({
 		var q = (typeof location !== 'undefined' && location.search) ? location.search : '';
 		var m = /[#&?](?:tab|view)=([a-z-]+)/i.exec(h + '&' + q);
 		var t = m ? m[1].toLowerCase() : 'linuxbox';
-		if (t !== 'runtime' && t !== 'sandbox' && t !== 'storage') t = 'linuxbox';
+		if (t !== 'runtime' && t !== 'sandbox' && t !== 'storage' && t !== 'jobs') t = 'linuxbox';
 		this.tab = t;
 		return t;
 	},
 
 	tabSet: function(t, opts) {
-		t = (t === 'runtime' || t === 'sandbox' || t === 'storage') ? t : 'linuxbox';
+		t = (t === 'runtime' || t === 'sandbox' || t === 'storage' || t === 'jobs') ? t : 'linuxbox';
 		if (this.tab === t) return;
 		this.tab = t;
 		try {
@@ -1409,21 +1421,25 @@ return view.extend({
 		var rtPanel = (this.el && this.el.tabRt) || document.getElementById('lbx-tab-runtime');
 		var sbPanel = (this.el && this.el.tabSb) || document.getElementById('lbx-tab-sandbox');
 		var stPanel = (this.el && this.el.tabSt) || document.getElementById('lbx-tab-storage');
-		if (!lbxPanel || !rtPanel || !sbPanel || !stPanel) return;
+		var jbPanel = (this.el && this.el.tabJb) || document.getElementById('lbx-tab-jobs');
+		if (!lbxPanel || !rtPanel || !sbPanel || !stPanel || !jbPanel) return;
 		var isRt = (t === 'runtime');
 		var isSb = (t === 'sandbox');
 		var isSt = (t === 'storage');
-		var isLbx = !isRt && !isSb && !isSt;
+		var isJb = (t === 'jobs');
+		var isLbx = !isRt && !isSb && !isSt && !isJb;
 		// 面板切换：active 属性 + 交叉淡入
 		lbxPanel.hidden = !isLbx;
 		rtPanel.hidden = !isRt;
 		sbPanel.hidden = !isSb;
 		stPanel.hidden = !isSt;
+		jbPanel.hidden = !isJb;
 		if (this.el && this.el.subBar) this.el.subBar.hidden = !isLbx;
 		lbxPanel.classList.toggle('lbx-tab-on', isLbx);
 		rtPanel.classList.toggle('lbx-tab-on', isRt);
 		sbPanel.classList.toggle('lbx-tab-on', isSb);
 		stPanel.classList.toggle('lbx-tab-on', isSt);
+		jbPanel.classList.toggle('lbx-tab-on', isJb);
 		var tabBtns = (this.el && this.el.root ? this.el.root : document).querySelectorAll('.lbx-tab');
 		for (var i = 0; i < tabBtns.length; i++) {
 			var b = tabBtns[i];
@@ -1449,6 +1465,9 @@ return view.extend({
 		// 存储：首次显示时构建并加载容量总览，之后每次进入刷新
 		if (isSt) { if (!this._stMounted) this._stEnsure(); else this._stRefresh(); }
 		else this._stStopPoll();
+		// 定时任务：首次显示时构建并加载，之后每次进入刷新；离开时停止轮询并作废未完成请求
+		if (isJb) { if (!this._jbMounted) this._jbEnsure(); else this._jbRefresh(); }
+		else if (this._jbStopPoll) this._jbStopPoll();
 	},
 
 	_rtEnsure: function(data, hostOverride) {
@@ -2918,6 +2937,528 @@ return view.extend({
 		});
 	},
 
+	/* ---------- 定时任务：周期调度子系统启停 / 备份 / 清理 / 自定义命令（lbx-jobs CGI） ---------- */
+	_jbAjax: function(qs, opt) {
+		opt = opt || {};
+		var init = { method: opt.method || 'GET', credentials: 'same-origin', cache: 'no-store' };
+		if (init.method === 'POST') init.headers = { 'Content-Type': 'application/octet-stream' };
+		if (typeof opt.body !== 'undefined' && opt.body !== null) init.body = opt.body;
+		return fetch('/cgi-bin/lbx-jobs?' + qs, init).then(function(res) {
+			if (res && res.status === 404) return { ok: false, error: '定时任务接口不可用：未找到 /cgi-bin/lbx-jobs（请重新安装 LinuxBox 以部署 lbx-jobs CGI）' };
+			if (res && res.status === 403) return { ok: false, error: '请求被拒绝（跨源校验失败）' };
+			return res.text();
+		}).then(function(txt) {
+			if (txt && typeof txt === 'object') return txt;
+			try {
+				var j = JSON.parse(txt);
+				return (j && typeof j === 'object') ? j : { ok: false, error: '接口返回格式异常' };
+			} catch (e) {
+				return { ok: false, error: '定时任务接口暂不可用（请确认已重新安装 LinuxBox 以部署 lbx-jobs CGI）' };
+			}
+		}).catch(function(e) {
+			return { ok: false, error: '请求失败：' + (e && e.message ? e.message : e) };
+		});
+	},
+
+	_jbStopPoll: function() {
+		this._jbSeq = (this._jbSeq || 0) + 1;
+		this._jbLoading = false;
+		this._jbAgain = false;
+	},
+
+	_jbEnsure: function() {
+		var host = (this.el && this.el.tabJb) || document.getElementById('lbx-tab-jobs');
+		if (!host) return;
+		if (!this._jbMounted) {
+			this._jbBuild(host);
+			this._jbMounted = true;
+		}
+		if (!this._jbData) this._jbRefresh();
+	},
+
+	_jbSetBusy: function(busy) {
+		var el = this._jbEl;
+		if (!el || !el.refreshBtn) return;
+		el.refreshBtn.disabled = !!busy;
+		setText(el.refreshBtn, busy ? '刷新中…' : '刷新');
+	},
+
+	_jbRefresh: function() {
+		var self = this;
+		if (this._jbLoading) { this._jbAgain = true; return; }
+		this._jbLoading = true;
+		var seq = ++this._jbSeq;
+		this._jbSetBusy(true);
+		this._jbAjax('action=list').then(function(j) {
+			if (seq !== self._jbSeq) { self._jbLoading = false; self._jbAgain = false; return; }
+			self._jbLoading = false;
+			self._jbSetBusy(false);
+			if (!j || !j.ok) {
+				var msg = (j && j.error) || '未知错误';
+				if (self.tab === 'jobs') self.toast('定时任务加载失败：' + msg, 'err', 5200);
+				if (!self._jbData) self._jbData = { ok: false, error: msg, jobs: [], subsystems: [] };
+				self._jbRender();
+				if (self._jbAgain) { self._jbAgain = false; self._jbRefresh(); }
+				return;
+			}
+			self._jbData = j;
+			self._jbRender();
+			if (self._jbAgain) { self._jbAgain = false; self._jbRefresh(); }
+		});
+	},
+
+	_jbBuild: function(host) {
+		var self = this;
+		var el = {};
+		this._jbEl = el;
+		this._jbData = null;
+		this._jbLoading = false;
+		this._jbAgain = false;
+		this._jbSeq = 0;
+		this._jbRunning = {};
+
+		var hero = E('div', { 'class': 'lbx-st-hero lbx-jb-hero' }, [
+			E('span', { 'class': 'lbx-st-hero-ico lbx-jb-hero-ico', 'aria-hidden': 'true' }),
+			E('div', { 'class': 'lbx-st-hero-txt' }, [
+				E('div', { 'class': 'lbx-st-hero-title' }, [ '定时任务 ', E('small', {}, 'SCHEDULED TASKS') ]),
+				E('div', { 'class': 'lbx-st-hero-sub' }, '按每天 / 每周 / 每月 / 固定间隔 / 开机后触发：启动、停止或重启子系统，自动备份子系统并清理旧备份，清理包管理器缓存与沙箱缓存，也可以在宿主或子系统内执行自定义命令。由系统 cron 每分钟检查到期任务。')
+			]),
+			E('div', { 'class': 'lbx-st-hero-chips' }, [
+				E('span', {}, '周期调度'),
+				E('span', {}, '自动备份'),
+				E('span', {}, '缓存清理'),
+				E('span', {}, '开机触发')
+			])
+		]);
+		try { hero.querySelector('.lbx-jb-hero-ico').innerHTML = jbHeroSVG(); } catch (e) { /* ignore */ }
+
+		el.jbCount = E('span', { 'class': 'lbx-st-count', id: 'lbx-jb-count' }, '0');
+		el.jbWarn = E('div', { 'class': 'lbx-jb-warn', id: 'lbx-jb-warn', hidden: '' });
+		el.jbList = E('div', { 'class': 'lbx-jb-list', id: 'lbx-jb-list' }, [
+			E('div', { 'class': 'lbx-st-loading' }, '正在读取定时任务…')
+		]);
+		el.refreshBtn = E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-ghost', type: 'button', id: 'lbx-jb-refresh' }, '刷新');
+		var addBtn = E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-primary', type: 'button', id: 'lbx-jb-add' }, '新建任务');
+		var listCard = E('div', { 'class': 'lbx-card lbx-st-card' }, [
+			E('div', { 'class': 'lbx-sec-head' }, [
+				E('div', {}, [
+					E('div', { 'class': 'lbx-st-card-title' }, [ '任务列表 ', el.jbCount ]),
+					E('div', { 'class': 'lbx-st-card-sub' }, '按计划自动执行；可随时「立即运行」测试或查看运行日志。备份、清理等耗时动作在后台执行，完成后自动记录结果。')
+				]),
+				E('div', { 'class': 'lbx-st-acts' }, [ el.refreshBtn, addBtn ])
+			]),
+			el.jbWarn,
+			el.jbList
+		]);
+
+		var tips = E('div', { 'class': 'lbx-card lbx-st-card lbx-jb-tips' }, [
+			E('div', { 'class': 'lbx-st-card-title' }, '运行说明'),
+			E('div', { 'class': 'lbx-jb-tip' }, [ E('b', {}, '调度方式'), '系统 cron 每分钟调用一次调度检查，到期即执行；设备关机或长时间未运行而错过的计划（超过 1 小时）会跳过并自动重排，不会在开机瞬间集中触发多个任务。' ]),
+			E('div', { 'class': 'lbx-jb-tip' }, [ E('b', {}, '开机后触发'), '系统启动约 1 分钟后执行一次，适合开机后自动启动某个子系统或延迟清理。' ]),
+			E('div', { 'class': 'lbx-jb-tip' }, [ E('b', {}, '备份'), '仅备份正在运行的子系统（与页面「立即备份」一致）；「成功后保留最近 N 份」仅清理该子系统的旧备份，0 表示不清理。' ]),
+			E('div', { 'class': 'lbx-jb-tip' }, [ E('b', {}, '自定义命令'), '在宿主（OpenWrt）或指定子系统内以 root 身份经 /bin/sh 执行单行命令；运行日志保留最近约 16KB 输出。' ]),
+			E('div', { 'class': 'lbx-jb-tip' }, [ E('b', {}, '子系统删除'), '删除子系统时，指向它的任务会自动停用（配置与日志保留），可编辑改绑其它子系统后重新启用。' ])
+		]);
+
+		host.appendChild(hero);
+		host.appendChild(listCard);
+		host.appendChild(tips);
+
+		el.refreshBtn.addEventListener('click', function() { self._jbRefresh(); });
+		addBtn.addEventListener('click', function() { self._jbEdit(null); });
+		el.jbList.addEventListener('click', function(ev) {
+			var t = ev.target;
+			if (!t || !t.closest) return;
+			var btn = t.closest('[data-jb-act]');
+			if (!btn || btn.disabled) return;
+			ev.preventDefault();
+			self._jbAct(btn.getAttribute('data-jb-act'), btn.getAttribute('data-jb-id'));
+		});
+	},
+
+	_jbRender: function() {
+		var j = this._jbData || {};
+		var el = this._jbEl;
+		if (!el) return;
+		var jobs = j.jobs || [];
+		setText(el.jbCount, String(jobs.length));
+		var warn = '';
+		if (j.ok && j.cron_running === false) warn = '系统 cron 服务（crond）未运行，定时任务不会被自动触发。请检查系统计划任务或执行 /etc/init.d/cron start。';
+		else if (j.ok && j.cron_running && j.cron_block === false && jobs.length) {
+			var anyOn = false;
+			for (var i = 0; i < jobs.length; i++) { if (jobs[i].enabled) anyOn = true; }
+			if (anyOn) warn = '已启用的任务尚未写入系统 crontab（/etc/crontabs/root），可点击「刷新」或执行 linuxbox job apply 重新同步。';
+		}
+		if (warn) { el.jbWarn.hidden = false; setText(el.jbWarn, '注意：' + warn); } else el.jbWarn.hidden = true;
+		this._jbRenderList(j);
+	},
+
+	_jbRenderList: function(j) {
+		var box = this._jbEl && this._jbEl.jbList;
+		if (!box) return;
+		box.innerHTML = '';
+		if (!j.ok) {
+			box.appendChild(E('div', { 'class': 'lbx-st-empty' }, [
+				E('b', {}, '无法获取定时任务列表'),
+				E('span', {}, j.error || '请确认已重新安装 LinuxBox 与 lbx-jobs CGI')
+			]));
+			return;
+		}
+		var jobs = j.jobs || [];
+		if (!jobs.length) {
+			box.appendChild(E('div', { 'class': 'lbx-st-empty' }, [
+				E('b', {}, '还没有定时任务'),
+				E('span', {}, '点击右上角「新建任务」，例如：每天 03:30 自动备份子系统并保留最近 3 份；每周一 04:00 清理包管理器缓存；开机后自动启动子系统。')
+			]));
+			return;
+		}
+		var self = this;
+		jobs.forEach(function(t) {
+			var running = !!t.running || !!(self._jbRunning && self._jbRunning[t.id]);
+			var badges = [];
+			if (running) badges.push(E('span', { 'class': 'lbx-jb-badge lbx-jb-badge-run' }, [ E('i', { 'class': 'lbx-jb-pulse', 'aria-hidden': 'true' }), '运行中' ]));
+			else if (t.enabled) badges.push(E('span', { 'class': 'lbx-jb-badge lbx-jb-badge-on' }, '已启用'));
+			else badges.push(E('span', { 'class': 'lbx-jb-badge lbx-jb-badge-off' }, '已停用'));
+
+			var lastParts;
+			if (Number(t.last_run || 0) > 0) {
+				lastParts = [
+					E('span', { 'class': 'lbx-jb-res ' + (t.last_ok ? 'lbx-jb-res-ok' : 'lbx-jb-res-err') }, (t.last_ok ? '成功' : '失败')),
+					E('span', { 'class': 'lbx-jb-time' }, (t.last_time || '') + ' · 耗时 ' + (Number(t.last_dur) || 0) + ' 秒'),
+					t.last_msg ? E('div', { 'class': 'lbx-jb-lastmsg' }, String(t.last_msg)) : null
+				];
+			} else {
+				lastParts = [ E('span', { 'class': 'lbx-jb-muted' }, running ? '正在执行…' : '尚未运行') ];
+			}
+			var nextTxt = t.sched === 'boot' ? '下次：开机后' : ('下次：' + (t.next_time || '—'));
+
+			var runBtn = E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-primary', type: 'button', 'data-jb-act': 'run', 'data-jb-id': t.id }, running ? '执行中…' : '立即运行');
+			if (running) runBtn.disabled = true;
+			var logBtn = E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-ghost', type: 'button', 'data-jb-act': 'log', 'data-jb-id': t.id }, '日志');
+			var editBtn = E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-ghost', type: 'button', 'data-jb-act': 'edit', 'data-jb-id': t.id }, '编辑');
+			var togBtn = E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-ghost', type: 'button', 'data-jb-act': 'toggle', 'data-jb-id': t.id }, t.enabled ? '停用' : '启用');
+			var rmBtn = E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-danger-ghost', type: 'button', 'data-jb-act': 'rm', 'data-jb-id': t.id }, '删除');
+
+			var lines = [
+				E('div', { 'class': 'lbx-jb-line' }, [ E('i', {}, '调度'), E('span', {}, t.sched_text || '') ]),
+				E('div', { 'class': 'lbx-jb-line' }, [ E('i', {}, '动作'), E('span', {}, t.action_text || '') ]),
+				E('div', { 'class': 'lbx-jb-line lbx-jb-line-last' }, [ E('i', {}, '上次') ].concat(lastParts.filter(function(x) { return !!x; })))
+			];
+			box.appendChild(E('div', { 'class': 'lbx-jb-item' + (t.enabled ? '' : ' lbx-jb-off') + (running ? ' lbx-jb-run' : ''), 'data-jb-id': t.id }, [
+				E('div', { 'class': 'lbx-jb-main' }, [
+					E('div', { 'class': 'lbx-jb-top' }, badges.concat([
+						E('b', { 'class': 'lbx-jb-name' }, t.name),
+						E('code', { 'class': 'lbx-jb-id' }, t.id),
+						E('span', { 'class': 'lbx-jb-next' }, nextTxt)
+					])),
+					E('div', { 'class': 'lbx-jb-lines' }, lines)
+				]),
+				E('div', { 'class': 'lbx-jb-acts' }, [ runBtn, logBtn, editBtn, togBtn, rmBtn ])
+			]));
+		});
+	},
+
+	_jbAct: function(act, id) {
+		var self = this;
+		var jobs = (this._jbData && this._jbData.jobs) || [];
+		var t = null;
+		for (var i = 0; i < jobs.length; i++) { if (jobs[i].id === id) { t = jobs[i]; break; } }
+		if (!t) return;
+		if (act === 'edit') { this._jbEdit(t); return; }
+		if (act === 'log') { this._jbLog(t); return; }
+		if (act === 'run') { this._jbRun(t); return; }
+		if (act === 'toggle') {
+			var to = t.enabled ? '0' : '1';
+			this._jbAjax('action=set&id=' + encodeURIComponent(t.id) + '&enabled=' + to, { method: 'POST', body: '' }).then(function(j) {
+				if (!j || !j.ok) { self.toast('操作失败：' + ((j && j.error) || '未知错误'), 'err', 5600); return; }
+				self.toast(t.enabled ? ('已停用任务「' + t.name + '」') : ('已启用任务「' + t.name + '」'), 'ok', 3600);
+				self._jbRefresh();
+			});
+			return;
+		}
+		if (act === 'rm') {
+			this.modalConfirm('删除定时任务', '将删除任务「' + t.name + '」（' + t.id + '）：不再按计划执行，并清除其运行状态与日志。已创建的备份、已清理的缓存不受影响。', '删除', 'danger', function() {
+				self._jbAjax('action=rm&id=' + encodeURIComponent(t.id), { method: 'POST', body: '' }).then(function(j) {
+					if (!j || !j.ok) { self.toast('删除失败：' + ((j && j.error) || '未知错误'), 'err', 5600); return; }
+					self.toast('已删除任务「' + t.name + '」', 'ok', 3400);
+					self._jbRefresh();
+				});
+			});
+		}
+	},
+
+	_jbRun: function(t) {
+		var self = this;
+		if (this._jbRunning && this._jbRunning[t.id]) return;
+		this._jbRunning = this._jbRunning || {};
+		this._jbRunning[t.id] = true;
+		this._jbRender();
+		this.toast('正在执行任务「' + t.name + '」…', '', 3200);
+		this._jbAjax('action=run&id=' + encodeURIComponent(t.id), { method: 'POST', body: '' }).then(function(j) {
+			self._jbRunning[t.id] = false;
+			if (!j || j.ok === false) {
+				self.toast('执行失败：' + ((j && (j.error || j.msg)) || '未知错误'), 'err', 6500);
+				self._jbRefresh();
+				return;
+			}
+			if (j.run_ok) self.toast(j.msg || ('任务「' + t.name + '」已执行完成'), 'ok', 5200);
+			else self.toast(j.msg || ('任务「' + t.name + '」执行失败'), 'err', 7000);
+			self._jbRefresh();
+		});
+	},
+
+	_jbLog: function(t) {
+		var self = this;
+		this._jbAjax('action=log&id=' + encodeURIComponent(t.id)).then(function(j) {
+			if (!j || !j.ok) { self.toast('日志加载失败：' + ((j && j.error) || '未知错误'), 'err', 5200); return; }
+			var txt = j.log || '';
+			var body = [
+				E('div', { 'class': 'lbx-jb-logmeta' }, '任务「' + t.name + '」' + (t.last_time ? (' · 上次运行 ' + t.last_time) : '') + ' · 显示最近约 16KB 输出'),
+				E('pre', { 'class': 'lbx-jb-log' }, txt || '（暂无运行日志）')
+			];
+			self.openModal({
+				title: '运行日志',
+				tone: 'primary',
+				body: body,
+				okText: '关闭',
+				onOpen: function(card) {
+					var cancel = card.querySelector('#lbx-modal-cancel');
+					if (cancel) cancel.hidden = true;
+				}
+			});
+		});
+	},
+
+	_jbEdit: function(t) {
+		var self = this;
+		var subs = (this._jbData && this._jbData.subsystems) || [];
+		var isEdit = !!t;
+		var opt = function(val, label) { return E('option', { value: String(val) }, label); };
+		var nameIn = E('input', { 'class': 'lbx-input', id: 'lbx-jb-f-name', type: 'text', value: t ? t.name : '', placeholder: '例如：每日备份、清理包缓存', maxlength: '48', spellcheck: 'false', autocomplete: 'off' });
+
+		var schedSel = E('select', { 'class': 'lbx-select', id: 'lbx-jb-f-sched' }, [
+			opt('daily', '每天'), opt('weekly', '每周'), opt('monthly', '每月'), opt('interval', '固定间隔'), opt('boot', '开机后')
+		]);
+		schedSel.value = t ? t.sched : 'daily';
+
+		var hourSel = E('select', { 'class': 'lbx-select lbx-jb-num', id: 'lbx-jb-f-hour' });
+		for (var h = 0; h < 24; h++) hourSel.appendChild(opt(h, h < 10 ? ('0' + h) : String(h)));
+		hourSel.value = String(t ? (Number(t.hour) || 0) : 3);
+		var minSel = E('select', { 'class': 'lbx-select lbx-jb-num', id: 'lbx-jb-f-minute' });
+		for (var mi = 0; mi < 60; mi++) minSel.appendChild(opt(mi, mi < 10 ? ('0' + mi) : String(mi)));
+		minSel.value = String(t ? (Number(t.minute) || 0) : 30);
+		var wdSel = E('select', { 'class': 'lbx-select lbx-jb-num', id: 'lbx-jb-f-weekday' }, [
+			opt(1, '周一'), opt(2, '周二'), opt(3, '周三'), opt(4, '周四'), opt(5, '周五'), opt(6, '周六'), opt(0, '周日')
+		]);
+		wdSel.value = String(t ? (Number(t.weekday) || 0) : 1);
+		var daySel = E('select', { 'class': 'lbx-select lbx-jb-num', id: 'lbx-jb-f-day' });
+		for (var d = 1; d <= 31; d++) daySel.appendChild(opt(d, String(d)));
+		daySel.value = String(t ? (Number(t.day) || 1) : 1);
+		var everyIn = E('input', { 'class': 'lbx-input lbx-jb-num', id: 'lbx-jb-f-every', type: 'number', min: '1', max: '168', step: '1', value: (t && t.sched === 'interval') ? String(t.every || 1) : '6' });
+		var unitSel = E('select', { 'class': 'lbx-select lbx-jb-num', id: 'lbx-jb-f-unit' }, [ opt('hour', '小时'), opt('minute', '分钟') ]);
+		unitSel.value = (t && t.sched === 'interval' && t.unit === 'minute') ? 'minute' : 'hour';
+
+		var wdWrap = E('label', { 'class': 'lbx-jb-iw' }, [ E('span', {}, '星期'), wdSel ]);
+		var dayWrap = E('label', { 'class': 'lbx-jb-iw' }, [ E('span', {}, '日期'), daySel ]);
+		var hourWrap = E('label', { 'class': 'lbx-jb-iw' }, [ E('span', {}, '时'), hourSel ]);
+		var minWrap = E('label', { 'class': 'lbx-jb-iw' }, [ E('span', {}, '分'), minSel ]);
+		var everyWrap = E('label', { 'class': 'lbx-jb-iw' }, [ E('span', {}, '每'), everyIn ]);
+		var unitWrap = E('label', { 'class': 'lbx-jb-iw' }, [ unitSel ]);
+		var schedNote = E('small', { 'class': 'lbx-jb-snote', id: 'lbx-jb-f-snote' }, '');
+
+		var makeSubSel = function(id, withAll) {
+			var s = E('select', { 'class': 'lbx-select', id: id });
+			if (withAll) s.appendChild(opt('*', '全部子系统'));
+			subs.forEach(function(x) {
+				s.appendChild(opt(x.id, (x.name || x.id) + '（' + x.id + '）' + (x.running ? ' · 运行中' : (x.installed === false ? ' · 未安装' : ''))));
+			});
+			if (!subs.length) s.appendChild(opt('', '（暂无子系统，请先安装）'));
+			return s;
+		};
+		var subSel = makeSubSel('lbx-jb-f-sub', false);
+		if (t && t.sub && t.sub !== '*') subSel.value = t.sub;
+		var subAllSel = makeSubSel('lbx-jb-f-suball', true);
+		if (t && t.sub) subAllSel.value = t.sub; else subAllSel.value = '*';
+		var whereSel = E('select', { 'class': 'lbx-select', id: 'lbx-jb-f-where' }, [ opt('host', '宿主（OpenWrt）'), opt('sub', '指定子系统') ]);
+		whereSel.value = (t && t.where === 'sub') ? 'sub' : 'host';
+		var execSubSel = makeSubSel('lbx-jb-f-execsub', false);
+		if (t && t.sub && t.sub !== '*') execSubSel.value = t.sub;
+
+		var actSel = E('select', { 'class': 'lbx-select', id: 'lbx-jb-f-act' }, [
+			opt('backup', '备份子系统'),
+			opt('start', '启动子系统'),
+			opt('stop', '停止子系统'),
+			opt('restart', '重启子系统'),
+			opt('clean-backups-keep', '清理旧备份（保留最近 N 份）'),
+			opt('clean-backups-older', '清理过期备份（N 天前）'),
+			opt('clean-caches', '清理包管理器缓存'),
+			opt('clean-sandbox-cache', '清理沙箱基础环境缓存'),
+			opt('clean-sandbox-logs', '清理已结束沙箱日志'),
+			opt('exec', '执行自定义命令')
+		]);
+		actSel.value = t ? t.action : 'backup';
+
+		var keepIn = E('input', { 'class': 'lbx-input lbx-jb-num', id: 'lbx-jb-f-keep', type: 'number', min: '0', max: '999', step: '1', value: (t && t.action === 'backup') ? String(t.arg || 0) : '0' });
+		var nInit = '3', nMin = '0', nMax = '999';
+		if (t && t.action === 'clean-backups-older') { nInit = String(t.arg || 30); nMin = '1'; nMax = '3650'; }
+		else if (t && t.action === 'clean-backups-keep') { nInit = String(t.arg || 0); }
+		var nIn = E('input', { 'class': 'lbx-input lbx-jb-num', id: 'lbx-jb-f-n', type: 'number', min: nMin, max: nMax, step: '1', value: nInit });
+		var nLabel = E('span', {}, '保留份数');
+		var execCmdIn = E('textarea', { 'class': 'lbx-input lbx-jb-cmd', id: 'lbx-jb-f-cmd', rows: '2', spellcheck: 'false', placeholder: '例如：uptime  或  apt-get update && apt-get -y upgrade' });
+		execCmdIn.value = (t && t.action === 'exec') ? String(t.arg || '') : '';
+		var enabledCb = E('input', { type: 'checkbox', id: 'lbx-jb-f-enabled' });
+		enabledCb.checked = !t || !!t.enabled;
+
+		var pSub = E('div', { 'class': 'lbx-jb-prow lbx-st-field', 'data-param': 'sub' }, [ E('label', { 'for': 'lbx-jb-f-sub' }, '目标子系统'), subSel, E('small', {}, '启动 / 停止 / 重启 / 备份都作用于该子系统；备份要求子系统处于运行中') ]);
+		var pKeep = E('div', { 'class': 'lbx-jb-prow lbx-st-field', 'data-param': 'keep' }, [ E('label', { 'for': 'lbx-jb-f-keep' }, '备份成功后保留最近 N 份（0 = 不清理）'), keepIn, E('small', {}, '填 3 表示备份完成后仅保留该子系统最新的 3 份备份（含手动备份）；备份失败时不会清理') ]);
+		var pSubAll = E('div', { 'class': 'lbx-jb-prow lbx-st-field', 'data-param': 'suball' }, [ E('label', { 'for': 'lbx-jb-f-suball' }, '适用子系统'), subAllSel, E('small', {}, '选择「全部子系统」会处理所有子系统的备份或缓存') ]);
+		var pN = E('div', { 'class': 'lbx-jb-prow lbx-st-field', 'data-param': 'n' }, [ E('label', { 'for': 'lbx-jb-f-n' }, [ nLabel ]), nIn ]);
+		var pWhere = E('div', { 'class': 'lbx-jb-prow lbx-st-field', 'data-param': 'where' }, [ E('label', { 'for': 'lbx-jb-f-where' }, '执行位置'), whereSel ]);
+		var pExecSub = E('div', { 'class': 'lbx-jb-prow lbx-st-field', 'data-param': 'execsub' }, [ E('label', { 'for': 'lbx-jb-f-execsub' }, '目标子系统'), execSubSel ]);
+		var pCmd = E('div', { 'class': 'lbx-jb-prow lbx-st-field', 'data-param': 'cmd' }, [ E('label', { 'for': 'lbx-jb-f-cmd' }, '命令内容'), execCmdIn, E('small', {}, '单行 shell 命令，最多 512 字节；以 root 权限执行，请确认命令来源可靠') ]);
+		var actNote = E('small', { 'class': 'lbx-jb-snote', id: 'lbx-jb-f-anote' }, '');
+
+		var syncSched = function() {
+			var v = schedSel.value;
+			var timed = (v === 'daily' || v === 'weekly' || v === 'monthly');
+			wdWrap.hidden = v !== 'weekly';
+			dayWrap.hidden = v !== 'monthly';
+			hourWrap.hidden = !timed;
+			minWrap.hidden = !timed;
+			everyWrap.hidden = v !== 'interval';
+			unitWrap.hidden = v !== 'interval';
+			everyIn.max = (unitSel.value === 'minute') ? '1440' : '168';
+			if (v === 'boot') schedNote.textContent = '系统启动约 1 分钟后触发一次，适合开机后自动启动子系统等场景。';
+			else if (v === 'interval') schedNote.textContent = '按固定间隔循环执行，首次执行在启用或保存任务的该间隔之后。';
+			else schedNote.textContent = '按设备本地时间触发，系统每分钟检查一次是否到期。';
+		};
+		var syncAct = function() {
+			var a = actSel.value;
+			pSub.hidden = !(a === 'start' || a === 'stop' || a === 'restart' || a === 'backup');
+			pKeep.hidden = a !== 'backup';
+			pSubAll.hidden = !(a === 'clean-backups-keep' || a === 'clean-backups-older' || a === 'clean-caches');
+			pN.hidden = !(a === 'clean-backups-keep' || a === 'clean-backups-older');
+			pWhere.hidden = a !== 'exec';
+			pExecSub.hidden = !(a === 'exec' && whereSel.value === 'sub');
+			pCmd.hidden = a !== 'exec';
+			if (a === 'clean-backups-keep') {
+				nLabel.textContent = '保留最新几份备份'; nIn.min = '0'; nIn.max = '999';
+				if (nIn.value === '30' || nIn.value === '') nIn.value = '3';
+				actNote.textContent = '按备份修改时间从新到旧保留 N 份，其余旧备份会被删除（无法恢复）。';
+			} else if (a === 'clean-backups-older') {
+				nLabel.textContent = '删除多少天前的备份'; nIn.min = '1'; nIn.max = '3650';
+				if (nIn.value === '3' || nIn.value === '') nIn.value = '30';
+				actNote.textContent = '删除修改时间早于 N 天前的所有备份（无法恢复）。';
+			} else if (a === 'backup') actNote.textContent = '对正在运行的子系统 rootfs 打包生成 tar.gz 备份（与页面「立即备份」相同）。';
+			else if (a === 'start' || a === 'stop' || a === 'restart') actNote.textContent = '对所选子系统执行一次「' + (a === 'start' ? '启动' : (a === 'stop' ? '停止' : '重启')) + '」操作。';
+			else if (a === 'clean-caches') actNote.textContent = '清理 apt / apk / dnf / pacman / zypper / xbps 等包管理器缓存，下次安装软件时重新下载索引。';
+			else if (a === 'clean-sandbox-cache') actNote.textContent = '删除沙箱 Alpine 基础环境缓存，下次运行沙箱时重新下载。';
+			else if (a === 'clean-sandbox-logs') actNote.textContent = '删除已结束沙箱的运行日志（运行中的日志保留）。';
+			else if (a === 'exec') actNote.textContent = whereSel.value === 'sub' ? '在所选子系统内以 root 身份执行命令（子系统需处于运行中）。' : '在 OpenWrt 宿主机上以 root 身份执行命令。';
+		};
+		schedSel.addEventListener('change', syncSched);
+		unitSel.addEventListener('change', syncSched);
+		actSel.addEventListener('change', syncAct);
+		whereSel.addEventListener('change', syncAct);
+		syncSched();
+		syncAct();
+
+		var collect = function() {
+			var sched = schedSel.value, act = actSel.value;
+			var timed = (sched === 'daily' || sched === 'weekly' || sched === 'monthly');
+			var sub = '', arg = '', where = 'host';
+			if (act === 'start' || act === 'stop' || act === 'restart' || act === 'backup') sub = subSel.value || '';
+			if (act === 'clean-backups-keep' || act === 'clean-backups-older' || act === 'clean-caches') sub = subAllSel.value || '*';
+			if (act === 'backup') arg = String(parseInt(keepIn.value, 10) || 0);
+			if (act === 'clean-backups-keep' || act === 'clean-backups-older') arg = String(parseInt(nIn.value, 10) || 0);
+			if (act === 'exec') {
+				where = whereSel.value === 'sub' ? 'sub' : 'host';
+				if (where === 'sub') sub = execSubSel.value || '';
+				arg = String(execCmdIn.value || '').replace(/\r/g, '').trim();
+			}
+			return {
+				name: String(nameIn.value || '').trim(), sched: sched,
+				hour: timed ? hourSel.value : '0', minute: timed ? minSel.value : '0',
+				weekday: sched === 'weekly' ? wdSel.value : '1', day: sched === 'monthly' ? daySel.value : '1',
+				every: sched === 'interval' ? String(parseInt(everyIn.value, 10) || 1) : '1', unit: sched === 'interval' ? unitSel.value : 'hour',
+				jobact: act, sub: sub, arg: arg, where: where, enabled: enabledCb.checked ? '1' : '0'
+			};
+		};
+
+		var body = [
+			E('div', { 'class': 'lbx-st-form' }, [
+				E('div', { 'class': 'lbx-st-field' }, [ E('label', { 'for': 'lbx-jb-f-name' }, '任务名称'), nameIn ]),
+				E('div', { 'class': 'lbx-st-field' }, [
+					E('label', { 'for': 'lbx-jb-f-sched' }, '何时执行'), schedSel,
+					E('div', { 'class': 'lbx-jb-srow' }, [ wdWrap, dayWrap, hourWrap, minWrap, everyWrap, unitWrap ]),
+					schedNote
+				]),
+				E('div', { 'class': 'lbx-st-field' }, [
+					E('label', { 'for': 'lbx-jb-f-act' }, '执行什么'), actSel,
+					actNote
+				]),
+				pSub, pKeep, pSubAll, pN, pWhere, pExecSub, pCmd,
+				E('div', { 'class': 'lbx-st-field' }, [
+					E('label', { 'class': 'lbx-st-check lbx-st-check-all' }, [ enabledCb, E('span', {}, '启用该任务（取消勾选则仅保存、不自动执行）') ])
+				])
+			])
+		];
+
+		this.openModal({
+			title: isEdit ? '编辑定时任务' : '新建定时任务',
+			tone: 'primary',
+			body: body,
+			okText: isEdit ? '保存' : '创建',
+			onOpen: function(card, close) {
+				var ok = card.querySelector('#lbx-modal-ok');
+				if (ok) {
+					/* 接管确认按钮：校验失败时保持弹窗打开，不丢失已填内容 */
+					var nb = ok.cloneNode(true);
+					ok.parentNode.replaceChild(nb, ok);
+					nb.addEventListener('click', function() {
+						if (nb.disabled) return;
+						var v = collect();
+						if (!v.name) { self.toast('请输入任务名称', 'warn', 3000); try { nameIn.focus(); } catch (e) { /* ignore */ } return; }
+						if (v.sched === 'interval') {
+							var ev = parseInt(v.every, 10);
+							var mx = v.unit === 'minute' ? 1440 : 168;
+							if (isNaN(ev) || ev < 1 || ev > mx) { self.toast('间隔范围：分钟 1-1440，小时 1-168', 'warn', 3400); return; }
+						}
+						if (v.jobact === 'backup' || v.jobact === 'clean-backups-keep' || v.jobact === 'clean-backups-older') {
+							var n = parseInt(v.arg, 10);
+							var bad = isNaN(n) || n < 0 || (v.jobact === 'backup' && n > 999) || (v.jobact === 'clean-backups-keep' && n > 999) || (v.jobact === 'clean-backups-older' && (n < 1 || n > 3650));
+							if (bad) {
+								self.toast(v.jobact === 'clean-backups-older' ? '天数必须为 1-3650' : '保留份数必须为 0-999', 'warn', 3400);
+								return;
+							}
+						}
+						if ((v.jobact === 'start' || v.jobact === 'stop' || v.jobact === 'restart' || v.jobact === 'backup') && !v.sub) { self.toast('请选择目标子系统', 'warn', 3000); return; }
+						if (v.jobact === 'exec') {
+							if (v.where === 'sub' && !v.sub) { self.toast('请选择执行命令的子系统', 'warn', 3000); return; }
+							if (!v.arg) { self.toast('请输入要执行的命令', 'warn', 3000); return; }
+							if (/[\r\n]/.test(v.arg)) { self.toast('命令只能为单行（不能包含换行）', 'warn', 3400); return; }
+							if (v.arg.length > 512) { self.toast('命令过长（最多 512 字节）', 'warn', 3400); return; }
+						}
+						var qs = 'action=' + (isEdit ? ('set&id=' + encodeURIComponent(t.id)) : 'add') +
+							'&name=' + encodeURIComponent(v.name) + '&sched=' + encodeURIComponent(v.sched) +
+							'&hour=' + encodeURIComponent(v.hour) + '&minute=' + encodeURIComponent(v.minute) +
+							'&weekday=' + encodeURIComponent(v.weekday) + '&day=' + encodeURIComponent(v.day) +
+							'&every=' + encodeURIComponent(v.every) + '&unit=' + encodeURIComponent(v.unit) +
+							'&jobact=' + encodeURIComponent(v.jobact) + '&sub=' + encodeURIComponent(v.sub) +
+							'&arg=' + encodeURIComponent(v.arg) + '&where=' + encodeURIComponent(v.where) + '&enabled=' + v.enabled;
+						close();
+						self._jbAjax(qs, { method: 'POST', body: '' }).then(function(j) {
+							if (!j || !j.ok) { self.toast((isEdit ? '保存失败：' : '创建失败：') + ((j && j.error) || '未知错误'), 'err', 6200); return; }
+							self.toast(isEdit ? '定时任务已更新' : ('已创建定时任务「' + (j.name || v.name) + '」'), 'ok', 3600);
+							self._jbRefresh();
+						});
+					});
+				}
+				try { window.setTimeout(function() { nameIn.focus(); nameIn.select(); }, 40); } catch (e) { /* ignore */ }
+			}
+		});
+	},
+
 	render: function(data) {
 		var cat = data[0] || {}, info = data[1] || {};
 		var rtData = data[2] || null;
@@ -3548,6 +4089,7 @@ return view.extend({
 		el.tabRt = E('div', { 'class': 'lbx-tabs-panel lbx-tab-rt', id: 'lbx-tab-runtime', hidden: '' });
 		el.tabSb = E('div', { 'class': 'lbx-tabs-panel lbx-tab-sb', id: 'lbx-tab-sandbox', hidden: '' });
 		el.tabSt = E('div', { 'class': 'lbx-tabs-panel lbx-tab-st', id: 'lbx-tab-storage', hidden: '' });
+		el.tabJb = E('div', { 'class': 'lbx-tabs-panel lbx-tab-jb', id: 'lbx-tab-jobs', hidden: '' });
 
 		/* 品牌标题栏（LinuxBox 版本 + 主题切换），不吸顶 */
 		var tabBar = E('div', { 'class': 'lbx-tabbar' }, [
@@ -3567,13 +4109,16 @@ return view.extend({
 					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-lbx', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '子系统')
 				]),
 				E('button', { 'class': 'lbx-tab', type: 'button', role: 'tab', 'data-tab': 'runtime', 'aria-selected': 'false', 'aria-controls': 'lbx-tab-runtime' }, [
-					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-rt', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '运行环境安装器')
+					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-rt', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, [ '运行环境', E('span', { 'class': 'lbx-tb-w' }, '安装器') ])
 				]),
 				E('button', { 'class': 'lbx-tab', type: 'button', role: 'tab', 'data-tab': 'sandbox', 'aria-selected': 'false', 'aria-controls': 'lbx-tab-sandbox' }, [
 					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-sb', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '沙箱')
 				]),
 				E('button', { 'class': 'lbx-tab', type: 'button', role: 'tab', 'data-tab': 'storage', 'aria-selected': 'false', 'aria-controls': 'lbx-tab-storage' }, [
 					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-st', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '存储')
+				]),
+				E('button', { 'class': 'lbx-tab', type: 'button', role: 'tab', 'data-tab': 'jobs', 'aria-selected': 'false', 'aria-controls': 'lbx-tab-jobs' }, [
+					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-jb', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '定时任务')
 				]),
 				E('span', { 'class': 'lbx-tab-ind', 'aria-hidden': 'true' })
 			])
@@ -3595,6 +4140,7 @@ return view.extend({
 			el.tabRt,
 			el.tabSb,
 			el.tabSt,
+			el.tabJb,
 			el.toast,
 			el.advModal,
 			el.modal
@@ -3629,6 +4175,8 @@ return view.extend({
 				self._sbxKick();
 			} else if (self.tab === 'storage') {
 				if (self._stMounted) self._stRefresh();
+			} else if (self.tab === 'jobs') {
+				if (self._jbMounted) self._jbRefresh();
 			} else if (self.tab === 'linuxbox') {
 				self.refresh(false);
 			}
@@ -3654,12 +4202,13 @@ return view.extend({
 		this._fromCache = false;
 		/* 根据 URL 参数/记忆恢复上次页面，再应用初始 tab */
 		this.tab = this.tabInit();
-		if (this.tab === 'runtime' || this.tab === 'sandbox' || this.tab === 'storage') {
+		if (this.tab === 'runtime' || this.tab === 'sandbox' || this.tab === 'storage' || this.tab === 'jobs') {
 			var initTab = this.tab;
 			el.tabLbx.hidden = true;
 			el.tabRt.hidden = initTab !== 'runtime';
 			el.tabSb.hidden = initTab !== 'sandbox';
 			el.tabSt.hidden = initTab !== 'storage';
+			el.tabJb.hidden = initTab !== 'jobs';
 			try {
 				var btns = root.querySelectorAll('.lbx-tab');
 				for (var bi = 0; bi < btns.length; bi++) {
@@ -5826,6 +6375,10 @@ return view.extend({
 		if (this._stStopPoll) this._stStopPoll();
 		this._stMounted = false;
 		this._stData = null;
+		if (this._jbStopPoll) this._jbStopPoll();
+		this._jbMounted = false;
+		this._jbData = null;
+		this._jbRunning = null;
 		if (this._term) this._termClose(this._term);
 		if (this.state && this.state.ageTimer) { clearInterval(this.state.ageTimer); this.state.ageTimer = null; }
 		if (document.__lbxVisHandler) { document.removeEventListener('visibilitychange', document.__lbxVisHandler); document.__lbxVisHandler = null; }
@@ -8233,8 +8786,8 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subchip-on { background: var
 	background: #F1F5F8; border: 1px solid rgba(15, 23, 42, .06); border-radius: 13px; padding: 4px; gap: 4px;
 	box-shadow: inset 0 1px 2px rgba(15, 23, 42, .06);
 }
-/* 四个切换方块等宽（子系统 / 运行环境安装器 / 沙箱 / 存储）：短标签留白居中 */
-#lbx-root .lbx-tab-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+/* 五个切换方块等宽（子系统 / 运行环境安装器 / 沙箱 / 存储 / 定时任务）：短标签留白居中 */
+#lbx-root .lbx-tab-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
 #lbx-root .lbx-tab-list .lbx-tab { justify-content: center; white-space: nowrap; gap: 0; }
 #lbx-root .lbx-tab-ico { display: none; }
 #lbx-root .lbx-tab-list .lbx-tab { grid-row: 1; }
@@ -9404,6 +9957,82 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-st-check { background: rgba(
 	#lbx-root .lbx-st-clean-row { align-items: flex-start; }
 	#lbx-root .lbx-st-ctl-sep { display: none; }
 	#lbx-root .lbx-tab { padding: 7px 2px; font-size: 11px; }
+}
+
+/* ================= 定时任务（周期调度 / 自动备份 / 清理） ================= */
+@keyframes lbxJbPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+#lbx-root .lbx-jb-list { display: flex; flex-direction: column; gap: 9px; margin-top: 12px; }
+#lbx-root .lbx-jb-warn { margin-top: 10px; padding: 9px 12px; border-radius: 12px; background: rgba(245, 158, 11, .12); border: 1px solid rgba(245, 158, 11, .35); color: #92400E; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+#lbx-root .lbx-jb-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 13px; border-radius: 15px; background: var(--lbx-card); border: 1.5px solid var(--lbx-border); transition: border-color .18s ease, box-shadow .18s ease; }
+#lbx-root .lbx-jb-item:hover { border-color: rgba(13, 148, 136, .4); }
+#lbx-root .lbx-jb-off { opacity: .74; }
+#lbx-root .lbx-jb-run { border-color: rgba(245, 158, 11, .5); }
+#lbx-root .lbx-jb-main { flex: 1 1 360px; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+#lbx-root .lbx-jb-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+#lbx-root .lbx-jb-name { font-size: 14px; font-weight: 800; color: var(--lbx-ink); overflow-wrap: anywhere; min-width: 0; }
+#lbx-root .lbx-jb-id { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; color: var(--lbx-muted); background: var(--lbx-subtle); border: 1px solid var(--lbx-border); border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
+#lbx-root .lbx-jb-next { margin-left: auto; font-size: 11.5px; font-weight: 700; color: var(--lbx-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#lbx-root .lbx-jb-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: .2px; white-space: nowrap; border: 1px solid transparent; }
+#lbx-root .lbx-jb-badge-on { background: rgba(13, 148, 136, .12); color: #0F766E; border-color: rgba(13, 148, 136, .3); }
+#lbx-root .lbx-jb-badge-off { background: var(--lbx-subtle); color: var(--lbx-muted); border-color: var(--lbx-border); }
+#lbx-root .lbx-jb-badge-run { background: rgba(245, 158, 11, .14); color: #B45309; border-color: rgba(245, 158, 11, .4); }
+#lbx-root .lbx-jb-pulse { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #D97706; animation: lbxJbPulse 1s ease-in-out infinite; }
+#lbx-root .lbx-jb-lines { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+#lbx-root .lbx-jb-line { display: flex; align-items: baseline; gap: 7px; font-size: 12px; line-height: 1.55; color: var(--lbx-ink); min-width: 0; }
+#lbx-root .lbx-jb-line > i { flex: 0 0 auto; font-style: normal; font-size: 10.5px; font-weight: 800; color: var(--lbx-muted); background: var(--lbx-subtle); border: 1px solid var(--lbx-border); border-radius: 5px; padding: 0 5px; letter-spacing: .3px; white-space: nowrap; }
+#lbx-root .lbx-jb-line > span { min-width: 0; overflow-wrap: anywhere; }
+#lbx-root .lbx-jb-line-last { flex-wrap: wrap; }
+#lbx-root .lbx-jb-res { font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 999px; }
+#lbx-root .lbx-jb-res-ok { background: rgba(16, 185, 129, .14); color: #047857; border: 1px solid rgba(16, 185, 129, .3); }
+#lbx-root .lbx-jb-res-err { background: var(--lbx-danger-bg); color: var(--lbx-danger); border: 1px solid rgba(220, 38, 38, .25); }
+#lbx-root .lbx-jb-time { font-size: 11.5px; color: var(--lbx-muted); font-variant-numeric: tabular-nums; }
+#lbx-root .lbx-jb-lastmsg { flex: 1 1 100%; font-size: 11.5px; color: var(--lbx-muted); line-height: 1.55; overflow-wrap: anywhere; padding-left: 2px; }
+#lbx-root .lbx-jb-muted { color: var(--lbx-muted); font-size: 12px; }
+#lbx-root .lbx-jb-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 0 0 auto; }
+
+#lbx-root .lbx-jb-tip { margin-top: 8px; font-size: 12px; line-height: 1.65; color: var(--lbx-muted); overflow-wrap: anywhere; }
+#lbx-root .lbx-jb-tip b { color: var(--lbx-ink); margin-right: 6px; font-weight: 800; }
+
+/* 新建 / 编辑任务弹窗 */
+#lbx-root .lbx-jb-srow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+#lbx-root .lbx-jb-iw { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--lbx-muted); white-space: nowrap; }
+#lbx-root .lbx-st-field .lbx-input.lbx-jb-num, #lbx-root .lbx-st-field select.lbx-jb-num { width: auto; min-width: 70px; max-width: 100%; }
+#lbx-root .lbx-st-field input.lbx-jb-num { width: 86px; text-align: center; font-variant-numeric: tabular-nums; }
+#lbx-root .lbx-jb-snote { font-size: 11px; line-height: 1.55; color: var(--lbx-muted); overflow-wrap: anywhere; }
+#lbx-root .lbx-jb-prow[hidden], #lbx-root .lbx-jb-iw[hidden], #lbx-root .lbx-jb-warn[hidden] { display: none !important; }
+#lbx-root .lbx-st-field textarea.lbx-jb-cmd { min-height: 68px; padding: 8px 10px; resize: vertical; font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; }
+#lbx-root .lbx-jb-logmeta { font-size: 11.5px; line-height: 1.55; color: var(--lbx-muted); margin-bottom: 8px; overflow-wrap: anywhere; }
+#lbx-root .lbx-jb-log { margin: 0; padding: 12px; max-height: 340px; overflow: auto; border-radius: 12px; background: var(--lbx-subtle); border: 1px solid var(--lbx-border); color: var(--lbx-ink); font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---- 定时任务深色 ---- */
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-item { background: rgba(15, 23, 42, .45); border-color: rgba(148, 163, 184, .18); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-item:hover { border-color: rgba(45, 212, 191, .5); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-run { border-color: rgba(251, 191, 36, .5); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-name { color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-id { background: rgba(148, 163, 184, .1); border-color: rgba(148, 163, 184, .18); color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-next, html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-muted, html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-time, html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-lastmsg { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-line { color: #E2E8F0; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-line > i { background: rgba(148, 163, 184, .1); border-color: rgba(148, 163, 184, .18); color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-badge-on { background: rgba(45, 212, 191, .12); color: #5eead4; border-color: rgba(45, 212, 191, .3); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-badge-off { background: rgba(148, 163, 184, .1); color: #94A3B8; border-color: rgba(148, 163, 184, .18); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-badge-run { background: rgba(245, 158, 11, .14); color: #fbbf24; border-color: rgba(245, 158, 11, .35); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-res-ok { background: rgba(16, 185, 129, .14); color: #6ee7b7; border-color: rgba(16, 185, 129, .3); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-res-err { background: rgba(220, 38, 38, .14); color: #fca5a5; border-color: rgba(220, 38, 38, .3); }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-warn { background: rgba(245, 158, 11, .1); border-color: rgba(245, 158, 11, .3); color: #fcd34d; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-tip { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-tip b { color: #F8FAFC; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-iw { color: #94A3B8; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-snote { color: #7c8ba1; }
+html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-log { background: rgba(2, 6, 23, .55); border-color: rgba(148, 163, 184, .18); color: #E2E8F0; }
+@media (max-width: 720px) {
+	#lbx-root .lbx-jb-item { padding: 10px 11px; }
+	#lbx-root .lbx-jb-acts { width: 100%; justify-content: flex-end; }
+	#lbx-root .lbx-jb-next { margin-left: 0; }
+	#lbx-root .lbx-jb-tip { font-size: 11.5px; }
+	#lbx-root .lbx-tab-list { gap: 2px; padding: 3px; }
+	#lbx-root .lbx-tab { padding: 6px 1px; }
+	#lbx-root .lbx-tab-list .lbx-tab[data-tab="runtime"] { white-space: normal; line-height: 1.15; }
+	#lbx-root .lbx-tab[data-tab="runtime"] .lbx-tb-w { display: block; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,0 +1,217 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+# LinuxBox 定时任务 CGI（uhttpd /cgi-bin/lbx-jobs），代理到 /usr/sbin/linuxbox：
+#   GET  /cgi-bin/lbx-jobs?action=list
+#        -> 任务列表（配置、调度/动作描述、下次运行、上次结果、子系统列表，JSON）
+#   GET  /cgi-bin/lbx-jobs?action=log&id=job_xxxxxx
+#        -> 任务运行日志（最近 8KB）
+#   POST /cgi-bin/lbx-jobs?action=add&name=..&sched=..&hour=..&minute=..&weekday=..&day=..
+#                              &every=..&unit=..&jobact=..&sub=..&arg=..&where=..&enabled=1
+#   POST /cgi-bin/lbx-jobs?action=set&id=job_xxxxxx[&同上字段（只传要修改的）]
+#   POST /cgi-bin/lbx-jobs?action=rm&id=job_xxxxxx
+#   POST /cgi-bin/lbx-jobs?action=run&id=job_xxxxxx
+# 安全：同源校验；id / 调度 / 动作 / 子系统 / 数字参数白名单；所有参数走 argv 数组，不经 shell。
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+
+LBX = "/usr/sbin/linuxbox"
+MAX_BODY = 1024 * 1024
+JOB_RE = re.compile(r"^job_[a-z0-9]{4,12}$")
+SCHED_RE = re.compile(r"^(daily|weekly|monthly|interval|boot)$")
+ACT_RE = re.compile(r"^(start|stop|restart|backup|clean-backups-keep|clean-backups-older|clean-caches|clean-sandbox-cache|clean-sandbox-logs|exec)$")
+SUB_RE = re.compile(r"^(\*|[A-Za-z0-9_-]{1,48})$")
+UNIT_RE = re.compile(r"^(minute|hour)$")
+WHERE_RE = re.compile(r"^(host|sub)$")
+NUM_RE = re.compile(r"^[0-9]{1,4}$")
+EN_RE = re.compile(r"^[01]$")
+
+# (query 参数名, linuxbox 参数名, 校验类型)
+FIELDS = (
+    ("name", "--name", "name"),
+    ("sched", "--sched", "sched"),
+    ("hour", "--hour", "num"),
+    ("minute", "--minute", "num"),
+    ("weekday", "--weekday", "num"),
+    ("day", "--day", "num"),
+    ("every", "--every", "num"),
+    ("unit", "--unit", "unit"),
+    ("jobact", "--action", "act"),
+    ("sub", "--sub", "sub"),
+    ("arg", "--arg", "arg"),
+    ("where", "--where", "where"),
+    ("enabled", "--enabled", "en"),
+)
+
+
+def split_qs(qs):
+    out = {}
+    for kv in qs.split("&"):
+        if not kv:
+            continue
+        k, _, v = kv.partition("=")
+        out[urllib.parse.unquote_plus(k)] = urllib.parse.unquote_plus(v)
+    return out
+
+
+def reply(status, obj):
+    body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    sys.stdout.write("Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n"
+                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+                     "Content-Length: %d\r\nConnection: close\r\n\r\n" % (status, len(body)))
+    sys.stdout.flush()
+    sys.stdout.buffer.write(body)
+    sys.stdout.buffer.flush()
+    sys.exit(0)
+
+
+def fail(status, msg):
+    reply(status, {"ok": False, "error": msg})
+
+
+def same_origin():
+    origin = os.environ.get("HTTP_ORIGIN", "")
+    host = os.environ.get("HTTP_HOST", "")
+    if not origin or origin == "null" or not host:
+        return True
+    o = urllib.parse.urlparse(origin)
+    return o.netloc.lower() == host.lower()
+
+
+def read_body():
+    try:
+        clen = int(os.environ.get("CONTENT_LENGTH") or 0)
+    except ValueError:
+        clen = 0
+    if clen > MAX_BODY:
+        fail("413 Payload Too Large", "请求体过大")
+    if clen <= 0:
+        return b""
+    try:
+        return sys.stdin.buffer.read(min(clen, MAX_BODY))
+    except Exception:
+        return b""
+
+
+def run_lbx(args, timeout=60):
+    try:
+        p = subprocess.run([LBX] + args, input=b"", stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 1, b"", json.dumps({"ok": False, "error": "命令执行超时"}, ensure_ascii=False).encode("utf-8")
+    except Exception as e:
+        return 1, b"", json.dumps({"ok": False, "error": "执行失败: %s" % e}, ensure_ascii=False).encode("utf-8")
+    return p.returncode, p.stdout, p.stderr
+
+
+def pass_json(rc, out, err):
+    txt = (out or b"").decode("utf-8", "replace").strip()
+    try:
+        obj = json.loads(txt)
+    except Exception:
+        msg = (err or b"").decode("utf-8", "replace").strip() or txt or "命令执行失败"
+        reply("200 OK", {"ok": False, "error": msg})
+    if rc != 0 and isinstance(obj, dict) and obj.get("ok") is not False:
+        obj["ok"] = False
+    reply("200 OK", obj)
+
+
+def check_job(qs):
+    jid = qs.get("id", "")
+    if not JOB_RE.match(jid):
+        fail("400 Bad Request", "非法任务 ID")
+    return jid
+
+
+def job_args(qs, partial):
+    args = []
+    for key, flag, kind in FIELDS:
+        if key not in qs:
+            if partial:
+                continue
+            # 非 partial（新建）只传出现的字段，后端补充默认值
+            continue
+        val = qs.get(key, "")
+        if kind == "name":
+            if len(val) > 200 or "\x00" in val:
+                fail("400 Bad Request", "任务名称不合法")
+        elif kind == "sched":
+            if not SCHED_RE.match(val):
+                fail("400 Bad Request", "调度方式不合法")
+        elif kind == "num":
+            if not NUM_RE.match(val):
+                fail("400 Bad Request", "数字参数不合法: %s" % key)
+        elif kind == "unit":
+            if not UNIT_RE.match(val):
+                fail("400 Bad Request", "间隔单位不合法")
+        elif kind == "act":
+            if not ACT_RE.match(val):
+                fail("400 Bad Request", "执行动作不合法")
+        elif kind == "sub":
+            if val != "" and not SUB_RE.match(val):
+                fail("400 Bad Request", "子系统参数不合法")
+        elif kind == "arg":
+            if len(val) > 600 or "\x00" in val:
+                fail("400 Bad Request", "参数过长或包含非法字符")
+        elif kind == "where":
+            if not WHERE_RE.match(val):
+                fail("400 Bad Request", "执行位置不合法")
+        elif kind == "en":
+            if not EN_RE.match(val):
+                fail("400 Bad Request", "enabled 必须为 0 或 1")
+        args += [flag, val]
+    return args
+
+
+def main():
+    if not same_origin():
+        reply("403 Forbidden", {"ok": False, "error": "cross-origin request denied"})
+    method = os.environ.get("REQUEST_METHOD", "GET").upper()
+    qs = split_qs(os.environ.get("QUERY_STRING", ""))
+    action = qs.get("action", "")
+
+    if action == "list":
+        if method != "GET":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        pass_json(*run_lbx(["job", "list"], timeout=30))
+
+    if action == "log":
+        if method != "GET":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        jid = check_job(qs)
+        pass_json(*run_lbx(["job", "log", jid], timeout=30))
+
+    if action == "add":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        read_body()
+        pass_json(*run_lbx(["job", "add"] + job_args(qs, False), timeout=60))
+
+    if action == "set":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        read_body()
+        jid = check_job(qs)
+        pass_json(*run_lbx(["job", "set", jid] + job_args(qs, True), timeout=60))
+
+    if action == "rm":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        read_body()
+        jid = check_job(qs)
+        pass_json(*run_lbx(["job", "rm", jid], timeout=60))
+
+    if action == "run":
+        if method != "POST":
+            reply("405 Method Not Allowed", {"ok": False, "error": "method not allowed"})
+        read_body()
+        jid = check_job(qs)
+        pass_json(*run_lbx(["job", "run", jid], timeout=300))
+
+    fail("400 Bad Request", "unknown action")
+
+
+if __name__ == "__main__":
+    main()

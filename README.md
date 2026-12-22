@@ -4,6 +4,22 @@
 
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
+## 定时任务（v0.8.0）
+
+页面顶部导航新增「定时任务」标签页（第五个导航，`#tab=jobs`），按计划自动完成子系统启停、备份、清理与自定义命令，x86 / ARM 通用：
+
+| 能力 | 说明 |
+|---|---|
+| 调度方式 | 每天 / 每周（周几）/ 每月（1–31 日，超过当月天数时取当月最后一天）/ 固定间隔（1–1440 分钟或 1–168 小时）/ 开机后（系统启动约 1 分钟后触发一次） |
+| 执行动作 | 启动 / 停止 / 重启子系统；备份子系统（与页面「立即备份」一致，成功后可按 N 份清理该子系统的旧备份，0 = 不清理）；清理旧备份（保留最近 N 份，或删除 N 天前的备份）；清理包管理器缓存（指定子系统或全部）；清理沙箱基础环境缓存；清理已结束沙箱的日志；执行自定义命令（宿主 OpenWrt 或指定子系统内，单行 ≤ 512 字节，以 root 身份经 `/bin/sh` 执行） |
+| 触发机制 | 存在启用任务时在 `/etc/crontabs/root` 末尾维护标记块 `# BEGIN LINUXBOX JOBS … # END LINUXBOX JOBS`（每分钟调用 `/usr/sbin/linuxbox job tick`），用户原有 crontab 行与顺序保持不变；没有启用任务时自动移除该块；`crond` 未运行时页面提示并尝试启动 |
+| 防重与容错 | 调度检查与每个任务均使用 `mkdir` 原子锁（记录 pid，陈旧锁自动清理）；设备关机或长时间未运行导致错过计划超过 1 小时的任务只重排、不补执行；开机任务用 `/proc/sys/kernel/random/boot_id` 识别同一次启动，仅执行一次 |
+| 运行结果 | 每个任务记录上次运行时间、成功 / 失败、耗时（秒）、结果消息与累计次数；页面显示「下次运行时间」，支持查看单任务运行日志（约 16KB 滚动截断）；执行中的任务显示「运行中」并禁止重复运行 / 删除 |
+| 页面 | 任务列表（新建任务 / 编辑 / 停用·启用 / 立即运行 / 日志 / 删除二次确认）；新建 / 编辑弹窗按「何时执行」「执行什么」动态显示字段并给出说明；子系统被删除时，指向它的任务自动停用（配置与日志保留），可改绑其他子系统后重新启用 |
+| 命令行 | `linuxbox job list`（JSON：任务、调度 / 动作描述、下次运行、上次结果、子系统列表与 cron 状态）、`linuxbox job add --name N --sched daily\|weekly\|monthly\|interval\|boot [--hour 0-23] [--minute 0-59] [--weekday 0-6] [--day 1-31] [--every N --unit minute\|hour] --action 动作 [--sub ID\|*] [--arg 参数] [--where host\|sub] [--enabled 0\|1]`、`linuxbox job set <id> [字段...]`（部分更新）、`linuxbox job rm <id>`、`linuxbox job run <id>`、`linuxbox job log <id>`、`linuxbox job tick`、`linuxbox job apply` |
+| CGI | `/cgi-bin/lbx-jobs`（`action=list` / `log` 用 GET，`action=add` / `set` / `rm` / `run` 用 POST；同源校验、id / 调度 / 动作 / 数字参数白名单、参数走 argv 不经 shell） |
+| 存储位置 | 配置在 `/etc/config/linuxbox` 的 `config job 'job_xxxxxx'` 段；运行状态 `<数据根>/jobs/state/<id>`；日志 `<数据根>/jobs/logs/<id>.log`；运行锁 `/tmp/run/linuxbox/job-<id>.lock` 与 `job-tick.lock` |
+
 ## 沙箱（v0.7.0）
 
 页面顶部导航新增「沙箱」标签页：在路由器上**一次性隔离运行**脚本或二进制，全部基于 LinuxBox 底层能力（独立 netns / veth / chroot / cgroup v2 / rootfs 下载与 SHA256 校验）：
@@ -64,7 +80,7 @@
 
 每个子系统可单独配置网络（DHCP / 静态 IP / 仅网关）与启动自启项（支持依赖、端口等待、常驻守护）；页面「网络模式」「启动自启项」两张卡片直接管理，命令行对应 `linuxbox network set …` 与 `linuxbox autostart add|del|run|log`。
 
-> 安装包：`dist/linuxbox-0.7.0.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
+> 安装包：`dist/linuxbox-0.8.0.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
 >
 > 开源地址：<https://github.com/HWYWL/LinuxBox> · 下载发布页：<https://github.com/HWYWL/LinuxBox/releases>
 
@@ -144,7 +160,7 @@
 ## 特性
 
 - **LuCI 页面**（`服务 → LinuxBox 子系统`）：实时仪表盘（CPU 折线、内存/磁盘/rootfs 占用环）、系统与版本卡片、安装进度与终端日志、顶部「打开终端」内嵌 xterm.js 的子系统 SSH 终端弹窗（自动登录交互式 shell，支持 Tab 补全 / 历史 / 作业控制 / Ctrl+C / 全屏程序，鼠标选区自动复制并提示「已复制」、右键菜单复制/粘贴/全选/清屏、Ctrl+Shift+C/V、底部快捷键条）、root 密码修改、启动/停止/重启。
-- **顶部导航切换「子系统 / 运行环境安装器 / 沙箱 / 存储」**：同一页面顶部切换栏切换四个界面（带滑动指示条、键盘 ←/→、`#tab=runtime` / `#tab=sandbox` / `#tab=storage` 记忆与深链）；「运行环境安装器」一键把 Python / Node.js / Go / Rust / Zig / Java / Deno / Bun / LuaJIT / PHP 安装到数据盘（原独立 runtime-env 应用已并入本仓库，随 LinuxBox 一并发布）；「沙箱」一次性隔离运行脚本/二进制；「存储」管理数据卷（bind mount）与容量清理
+- **顶部导航切换「子系统 / 运行环境安装器 / 沙箱 / 存储 / 定时任务」**：同一页面顶部切换栏切换五个界面（带滑动指示条、键盘 ←/→、`#tab=runtime` / `#tab=sandbox` / `#tab=storage` / `#tab=jobs` 记忆与深链）；「运行环境安装器」一键把 Python / Node.js / Go / Rust / Zig / Java / Deno / Bun / LuaJIT / PHP 安装到数据盘（原独立 runtime-env 应用已并入本仓库，随 LinuxBox 一并发布）；「沙箱」一次性隔离运行脚本/二进制；「存储」管理数据卷（bind mount）与容量清理；「定时任务」按每天 / 每周 / 每月 / 固定间隔 / 开机后周期调度子系统启停、备份（成功后保留最近 N 份）、清理旧备份与包管理器/沙箱缓存及日志、在宿主或子系统内执行自定义命令（系统 cron 每分钟检查，`/etc/crontabs/root` 标记块，原有行保留；详见「定时任务（v0.8.0）」）
 - **自动识别硬盘、下拉选择安装位置**：自动扫描内置存储（OpenWrt 系统盘）与已插入的硬盘/分区，页面下拉框直接选择装在哪块盘；未挂载的 ext4 / f2fs 分区会在安装时自动挂载并配置开机自动挂载，切换硬盘成功后自动清理原硬盘上的 LinuxBox 数据。
 - **选完即装**：选择系统与版本 → 确认 → 后台立即开始安装，页面实时显示百分比、步骤条与日志，可随时取消。
 - **可换系统、可重装**：换系统 / 换版本 / 同系统重装都走同一套自动流程（停止旧实例 → 清理挂载 → 重新下载解压 → 重建网络 → 安装 SSH → 启动）。
@@ -164,26 +180,26 @@
 
 ```sh
 # 安装 / 升级程序与 LuCI 页面（在 OpenWrt 上以 root 运行；全新设备不会自动装系统，随后打开页面选系统与硬盘）
-sh linuxbox-0.7.0.run
+sh linuxbox-0.8.0.run
 
 # 安装或切换到指定系统（命令行）
-sh linuxbox-0.7.0.run --os alpine --ver 3.22.8
-sh linuxbox-0.7.0.run --os ubuntu --ver 22.04.5 --reinstall
-sh linuxbox-0.7.0.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
-sh linuxbox-0.7.0.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
-sh linuxbox-0.7.0.run --os openeuler --ver 26.09     # openEuler 26.09 创新版（最新）
-sh linuxbox-0.7.0.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
-sh linuxbox-0.7.0.run --os anolis --ver 23.5         # Anolis OS 23.5
-sh linuxbox-0.7.0.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
-sh linuxbox-0.7.0.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
-sh linuxbox-0.7.0.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
+sh linuxbox-0.8.0.run --os alpine --ver 3.22.8
+sh linuxbox-0.8.0.run --os ubuntu --ver 22.04.5 --reinstall
+sh linuxbox-0.8.0.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
+sh linuxbox-0.8.0.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
+sh linuxbox-0.8.0.run --os openeuler --ver 26.09     # openEuler 26.09 创新版（最新）
+sh linuxbox-0.8.0.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
+sh linuxbox-0.8.0.run --os anolis --ver 23.5         # Anolis OS 23.5
+sh linuxbox-0.8.0.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
+sh linuxbox-0.8.0.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
+sh linuxbox-0.8.0.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
 
 # 查看自动识别到的硬盘（JSON，含容量/可用空间/是否已挂载/是否当前使用）
 linuxbox disks
 
 # 安装到指定硬盘（硬盘 ID 来自 linuxbox disks，也可以是页面下拉选择）
 linuxbox install alpine 3.22.8 '' 1 'dev:/dev/sdb'
-sh linuxbox-0.7.0.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
+sh linuxbox-0.8.0.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
 
 # 查看状态与 IP
 linuxbox status
@@ -224,7 +240,7 @@ linuxbox storage clean sandbox-cache              # 清理沙箱基础环境缓�
 linuxbox storage clean sandbox-logs               # 清理已结束沙箱的日志
 
 # 卸载并清理虚拟网络与数据目录
-sh linuxbox-0.7.0.run --uninstall
+sh linuxbox-0.8.0.run --uninstall
 # 或
 linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 ```
@@ -235,7 +251,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 ### 一个 `.run` 搞定 24 / 25 与 iStore 卡片
 
-`dist/linuxbox-0.7.0.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。`.run` 载荷内嵌标准软件包，安装时直接调用宿主包管理器安装（24.x 用 `opkg install` 安装 ipk，25.x 用 `apk add --allow-untrusted` 安装 apk）：
+`dist/linuxbox-0.8.0.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。`.run` 载荷内嵌标准软件包，安装时直接调用宿主包管理器安装（24.x 用 `opkg install` 安装 ipk，25.x 用 `apk add --allow-untrusted` 安装 apk）：
 
 - 软件包登记进系统包数据库（`opkg list-installed` / `apk info` 可见 `luci-app-linuxbox` 与 `app-meta-linuxbox`）；
 - iStore 应用清单与会图标随 `app-meta-linuxbox` 包安装，并自动把 `/tmp/run/istore-meta` 软链指向宿主 meta 目录、清 iStore 已安装缓存。
@@ -248,16 +264,16 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 | 文件 | 适用宿主 | 安装方式 |
 |---|---|---|
-| `luci-app-linuxbox_0.7.0-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.7.0-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
-| `luci-app-linuxbox_0.7.0-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.7.0-r1.apk` | 同上 | 元数据包 |
+| `luci-app-linuxbox_0.8.0-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.8.0-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
+| `luci-app-linuxbox_0.8.0-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.8.0-r1.apk` | 同上 | 元数据包 |
 
 `SHA256SUMS` 包含以上 4 个文件的校验值。
 
 **iStore 本地手动安装**：
 
-- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.7.0.run`（一个文件通吃 24/25，并带卡片）。上传后只安装程序与 LuCI 页面，**不会自动下载/安装任何 Linux 系统**（避免默认落到空间不足的硬盘）：打开 LinuxBox 页面选择系统、版本和安装硬盘后再点「开始安装」；已装系统的设备重复运行只升级程序与页面、保留原有 rootfs。如需命令行一键直装，用 `sh linuxbox-0.7.0.run --os alpine --ver 3.22.8 [--disk dev:/dev/sdb1]`。
+- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.8.0.run`（一个文件通吃 24/25，并带卡片）。上传后只安装程序与 LuCI 页面，**不会自动下载/安装任何 Linux 系统**（避免默认落到空间不足的硬盘）：打开 LinuxBox 页面选择系统、版本和安装硬盘后再点「开始安装」；已装系统的设备重复运行只升级程序与页面、保留原有 rootfs。如需命令行一键直装，用 `sh linuxbox-0.8.0.run --os alpine --ver 3.22.8 [--disk dev:/dev/sdb1]`。
 - **从商店方式（ipk/apk）**：按顺序上传主包 `luci-app-linuxbox_...ipk`（apk 宿主为 `...apk`）再上传元数据包 `app-meta-linuxbox_...ipk`（或 `.apk`）；与 `.run` 效果相同（`.run` 本身就是这两个包的打包封装），都支持 iStore 卡片上的「卸载」「升级」。
 
 > 说明：
@@ -509,12 +525,14 @@ src/
       disks.sh                       # 硬盘自动识别、文件系统识别、UUID 查找
       sandbox.sh                     # 沙箱：netns/chroot/cgroup v2 一次性隔离运行脚本或二进制
       storage.sh                     # 存储：数据卷（bind mount）与容量统计 / 清理
+      jobs.sh                        # 定时任务：周期调度、运行锁、状态与日志、crontab 标记块同步
       udhcpc.script                  # netns 内 DHCP 回调：配 IP/路由/DNS
       config.default                 # UCI 默认配置（data_dir、接口名、MAC、os/ver 等）
     usr/share/luci/menu.d/luci-app-linuxbox.json     # 菜单注册
     usr/share/rpcd/acl.d/luci-app-linuxbox.json      # ACL 授权
     www/luci-static/resources/view/linuxbox/main.js  # LuCI 页面
     www/linuxbox-storage-cgi                         # 存储 CGI（/cgi-bin/lbx-storage）
+    www/linuxbox-jobs-cgi                            # 定时任务 CGI（/cgi-bin/lbx-jobs）
     www/linuxbox-sandbox-cgi                         # 沙箱 CGI（/cgi-bin/lbx-sandbox）
     www/luci-static/resources/app-icons/linuxbox.svg # 图标
   istore/
@@ -565,6 +583,7 @@ dist/                                # 构建产物
 - Arch 镜像体积较大（下载约 179 MB，安装后约 850 MB），建议预留 1GB 以上空间。
 - 数据卷基于宿主 `bind mount`：源目录需宿主已可访问（NFS / CIFS 等网络文件系统请先在宿主挂载）；只读通过 `mount -o remount,ro,bind` 实现；若子系统内仍有进程占用已停用/删除的挂载点，卸载会退化为懒卸载（`umount -l`），进程退出后释放。
 - 容量统计用 `du` 按目录块大小估算（rootfs 跳过其下挂载点），硬链接与块取整会带来少量偏差；包管理器缓存按常见目录（`var/cache/apt/archives`、`var/lib/apt/lists`、`apk`、`dnf`/`libdnf5`、`yum`、`pacman`、`zypper`/`zypp`、`xbps`）统计。
+- 定时任务依赖系统 cron（`/etc/crontabs/root` 中的 LinuxBox 标记块，每分钟调用一次 `linuxbox job tick`）与设备本地时间：设备关机或 crond 未运行期间不会执行；错过计划超过 1 小时的任务会跳过并重排，不会集中补跑；备份动作与页面「立即备份」一致，仅对运行中的子系统生效；自定义命令为单行（≤ 512 字节）且以 root 身份执行，请确认命令来源可靠。
 
 ## License
 

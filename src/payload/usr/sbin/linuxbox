@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.7.0
+VERSION=0.8.0
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
@@ -20,6 +20,7 @@ DISKS_SH=/usr/libexec/linuxbox/disks.sh
 INSTALLER=/usr/libexec/linuxbox/install.sh
 SBX_SH=/usr/libexec/linuxbox/sandbox.sh
 STORAGE_SH=/usr/libexec/linuxbox/storage.sh
+JOBS_SH=/usr/libexec/linuxbox/jobs.sh
 
 log() { logger -t linuxbox "$*" 2>/dev/null || true; }
 info() { echo "$*"; }
@@ -30,6 +31,7 @@ err() { echo "错误: $*" >&2; }
 [ -f "$DISKS_SH" ] && . "$DISKS_SH"
 [ -f "$SBX_SH" ] && . "$SBX_SH"
 [ -f "$STORAGE_SH" ] && . "$STORAGE_SH"
+[ -f "$JOBS_SH" ] && . "$JOBS_SH"
 
 cfg() {
 	local v
@@ -234,6 +236,9 @@ lbx_parse_n() {
 "
 		# 空参数用哨兵占位，避免重构时被 IFS 分词吞掉
 		[ -n "$a" ] || a="$LBX_EMPTY_MARK"
+		# 参数内的换行符（如多行命令）编码为 RS(0x1e)，避免与参数间的换行分隔符混淆，重构时还原
+		case "$a" in *'
+'*) a=$(printf '%s' "$a" | tr '\n' '\036') ;; esac
 		out="$out$a"
 		shift
 	done
@@ -816,6 +821,7 @@ term_setup_cgi() {
 	[ -f /www/linuxbox-files-cgi ] && { chmod 755 /www/linuxbox-files-cgi 2>/dev/null || true; ln -sf ../linuxbox-files-cgi /www/cgi-bin/lbx-files 2>/dev/null || true; }
 	[ -f /www/linuxbox-sandbox-cgi ] && { chmod 755 /www/linuxbox-sandbox-cgi 2>/dev/null || true; ln -sf ../linuxbox-sandbox-cgi /www/cgi-bin/lbx-sandbox 2>/dev/null || true; }
 	[ -f /www/linuxbox-storage-cgi ] && { chmod 755 /www/linuxbox-storage-cgi 2>/dev/null || true; ln -sf ../linuxbox-storage-cgi /www/cgi-bin/lbx-storage 2>/dev/null || true; }
+	[ -f /www/linuxbox-jobs-cgi ] && { chmod 755 /www/linuxbox-jobs-cgi 2>/dev/null || true; ln -sf ../linuxbox-jobs-cgi /www/cgi-bin/lbx-jobs 2>/dev/null || true; }
 	[ -f /etc/config/uhttpd ] || return 0
 	command -v uci >/dev/null 2>&1 || return 0
 	cur=$(uci -q get uhttpd.main.cgi_prefix 2>/dev/null)
@@ -2054,6 +2060,10 @@ cmd_remove() {
 	if command -v lbx_vol_drop_sub >/dev/null 2>&1; then
 		lbx_vol_drop_sub "$SUB_ID" 2>/dev/null || true
 	fi
+	# 指向本子系统的定时任务自动停用（保留配置与历史，可改绑其它子系统后重新启用）
+	if command -v lbx_jobs_drop_sub >/dev/null 2>&1; then
+		lbx_jobs_drop_sub "$SUB_ID" 2>/dev/null || true
+	fi
 	if [ "$keep" = 1 ]; then
 		uci -q delete "linuxbox.$SUB_CFG" 2>/dev/null
 		rm -f "/var/run/netns/$NS" 2>/dev/null || true
@@ -2990,6 +3000,10 @@ cmd_uninstall() {
 
 	[ -x /etc/init.d/linuxbox ] && /etc/init.d/linuxbox disable >/dev/null 2>&1 || true
 	rm -f /etc/rc.d/S*linuxbox /etc/rc.d/K*linuxbox
+	# 移除 /etc/crontabs/root 中的 LinuxBox 定时任务标记块（保留用户其它 crontab 内容）
+	if command -v lbx_job_cron_remove >/dev/null 2>&1; then
+		lbx_job_cron_remove 2>/dev/null || true
+	fi
 
 	if [ "$keep" = 1 ]; then
 		info "已卸载 LinuxBox（保留数据目录 $DATA_DIR）"
@@ -3026,8 +3040,8 @@ cmd_uninstall() {
 		fi
 		rm -f /usr/lib/opkg/meta/linuxbox.json /lib/apk/meta/linuxbox.json \
 			/www/luci-static/resources/app-icons/linuxbox.png /tmp/cache/istore/installed.json \
-			/www/cgi-bin/lbx-term /www/cgi-bin/lbx-backup /www/cgi-bin/lbx-files /www/cgi-bin/lbx-sandbox /www/cgi-bin/lbx-storage \
-			/www/linuxbox-term-cgi /www/linuxbox-backup-cgi /www/linuxbox-files-cgi /www/linuxbox-sandbox-cgi /www/linuxbox-storage-cgi 2>/dev/null || true
+			/www/cgi-bin/lbx-term /www/cgi-bin/lbx-backup /www/cgi-bin/lbx-files /www/cgi-bin/lbx-sandbox /www/cgi-bin/lbx-storage /www/cgi-bin/lbx-jobs \
+			/www/linuxbox-term-cgi /www/linuxbox-backup-cgi /www/linuxbox-files-cgi /www/linuxbox-sandbox-cgi /www/linuxbox-storage-cgi /www/linuxbox-jobs-cgi 2>/dev/null || true
 		rm -rf "$STATE_DIR" /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null
 		rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true
 		[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
@@ -3039,7 +3053,7 @@ cmd_uninstall() {
 	rm -f /usr/share/luci/menu.d/luci-app-linuxbox.json
 	rm -f /usr/share/rpcd/acl.d/luci-app-linuxbox.json
 	rm -rf /www/luci-static/resources/view/linuxbox
-	rm -f /www/linuxbox-term-cgi /www/cgi-bin/lbx-term /www/linuxbox-backup-cgi /www/cgi-bin/lbx-backup /www/linuxbox-files-cgi /www/cgi-bin/lbx-files /www/linuxbox-sandbox-cgi /www/cgi-bin/lbx-sandbox /www/linuxbox-storage-cgi /www/cgi-bin/lbx-storage
+	rm -f /www/linuxbox-term-cgi /www/cgi-bin/lbx-term /www/linuxbox-backup-cgi /www/cgi-bin/lbx-backup /www/linuxbox-files-cgi /www/cgi-bin/lbx-files /www/linuxbox-sandbox-cgi /www/cgi-bin/lbx-sandbox /www/linuxbox-storage-cgi /www/cgi-bin/lbx-storage /www/linuxbox-jobs-cgi /www/cgi-bin/lbx-jobs
 	rm -f /www/luci-static/resources/app-icons/linuxbox.svg
 	rm -f /usr/lib/opkg/meta/linuxbox.json /lib/apk/meta/linuxbox.json \
 		/www/luci-static/resources/app-icons/linuxbox.png /tmp/cache/istore/installed.json 2>/dev/null || true
@@ -3111,6 +3125,16 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
   storage clean caches [子系统ID]      清理子系统包管理器缓存（apt/apk/dnf/pacman/zypper/xbps）
   storage clean sandbox-cache          清理沙箱基础环境缓存（Alpine minirootfs）
   storage clean sandbox-logs           清理已结束沙箱的日志
+  job list                      定时任务列表（配置、下次运行时间、上次结果，JSON）
+  job add/set <id> 参数          新建/修改定时任务
+                                  参数：--name 名称 --sched daily|weekly|monthly|interval|boot
+                                        [--hour 0-23] [--minute 0-59] [--weekday 0-6] [--day 1-31]
+                                        [--every N --unit minute|hour] --action 动作 [--sub 子系统ID|*] [--arg 参数]
+                                        [--where host|sub] [--enabled 0|1]
+                                  动作：start|stop|restart|backup|clean-backups-keep|clean-backups-older|
+                                        clean-caches|clean-sandbox-cache|clean-sandbox-logs|exec
+  job rm <id>                   删除定时任务；job run <id> 立即执行一次；job log <id> 查看运行日志
+  job tick                      调度检查（由系统 cron 每分钟调用，勿手动高频执行）
   uninstall [--keep-data]       卸载并清理网络、页面与文件
   version                       版本号
 EOF
@@ -3132,10 +3156,14 @@ case $- in *f*) ;; *) _LBX_NOGL=1; set -f ;; esac
 _IFS_SAVE="$IFS"
 IFS='
 '
+_LBX_RS=$(printf '\036')
 for _a in $_LBX_ARGS; do
+	# 还原参数内被编码的换行符（RS 不会出现在 IFS 中，不参与分词）
+	case "$_a" in *"$_LBX_RS"*) _a=$(printf '%s' "$_a" | tr '\036' '\n') ;; esac
 	[ "$_a" = "$LBX_EMPTY_MARK" ] && _a=""
 	set -- "$@" "$_a"
 done
+unset _LBX_RS
 IFS="$_IFS_SAVE"
 [ "$_LBX_NOGL" = 1 ] && set +f
 unset _LBX_ARGS _a
@@ -3176,6 +3204,7 @@ case "$1" in
 	sandbox-worker) shift; cmd_sandbox_worker "$@" ;;
 	volume) shift; cmd_volume "$@" ;;
 	storage) shift; cmd_storage "$@" ;;
+	job) shift; cmd_job "$@" ;;
 	uninstall) shift; cmd_uninstall "$@" ;;
 	list) shift; cmd_list "$@" ;;
 	add) shift; cmd_add "$@" ;;
