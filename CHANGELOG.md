@@ -12,7 +12,8 @@
   - **后端**：`src/payload/usr/libexec/linuxbox/jobs.sh`（`linuxbox job list|add|set|rm|run|log|tick|apply`，`set` 支持部分字段更新）；CGI `/cgi-bin/lbx-jobs`（`action=list|log` GET、`add|set|rm|run` POST；同源校验、id / 调度 / 动作 / 数字参数白名单、参数走 argv 不经 shell）；主脚本 `linuxbox` 接入 `job` 子命令、`term-setup-cgi` 自动建 `lbx-jobs` 软链、`remove` 时自动停用指向被删子系统的任务、`uninstall` 清理 crontab 标记块与全部文件；安装 / 卸载与构建脚本同步接入
   - **存储位置**：配置 `/etc/config/linuxbox` 的 `config job 'job_xxxxxx'` 段；运行状态 `<数据根>/jobs/state/<id>`；日志 `<数据根>/jobs/logs/<id>.log`；运行锁 `/tmp/run/linuxbox/job-<id>.lock` 与 `job-tick.lock`
 - **修复含换行符参数被拆分的问题**：主脚本按行重建参数时，参数内部的换行符会被当作参数分隔符（例如 `linuxbox exec -n <子系统>` 传多行命令会被截断为第一条）；现先把参数内换行编码为 RS(0x1e) 再在重建后还原，多行命令可完整传递，任务自定义命令仍强制单行
-- **前端**：顶部切换栏扩为五列（子系统 / 运行环境安装器 / 沙箱 / 存储 / 定时任务），窄屏下「运行环境安装器」分两行显示以适配 5 列等宽；定时任务页含 Hero 概览、任务列表卡与运行说明卡；浅色 / 深色主题与移动端（390px 无横向溢出）适配
+- **前端**：顶部切换栏扩为五列（子系统 / 运行环境 / 沙箱 / 存储 / 定时任务）；定时任务页含 Hero 概览、任务列表卡与运行说明卡；浅色 / 深色主题与移动端（390px 无横向溢出）适配
+- **文案调整**：顶部导航标签与页面标题由「运行环境安装器」改名为「运行环境」（5 列窄屏不再需要拆行显示），安装器后端脚本与配置不变
 - 版本 0.7.0 → 0.8.0
 
 ## v0.7.0 (2026-12-21)

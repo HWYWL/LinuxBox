@@ -202,7 +202,7 @@ return view.extend({
 
 		var root = E('div', { 'class': 're-page', id: 're-root' }, [
 			E('style', {}, this.css()),
-			E('div', { 'class': 're-h1' }, _('运行环境安装器')),
+			E('div', { 'class': 're-h1' }, _('运行环境')),
 			E('p', { 'class': 're-intro' },
 				_('把常用开发运行时安装到指定磁盘，自动完成镜像配置、缓存目录与 PATH 设置。点哪个运行时的「安装」就只下载哪个，不会在打开页面或安装应用时自动下载。')),
 
@@ -4109,7 +4109,7 @@ return view.extend({
 					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-lbx', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '子系统')
 				]),
 				E('button', { 'class': 'lbx-tab', type: 'button', role: 'tab', 'data-tab': 'runtime', 'aria-selected': 'false', 'aria-controls': 'lbx-tab-runtime' }, [
-					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-rt', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, [ '运行环境', E('span', { 'class': 'lbx-tb-w' }, '安装器') ])
+					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-rt', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '运行环境')
 				]),
 				E('button', { 'class': 'lbx-tab', type: 'button', role: 'tab', 'data-tab': 'sandbox', 'aria-selected': 'false', 'aria-controls': 'lbx-tab-sandbox' }, [
 					E('span', { 'class': 'lbx-tab-ico lbx-tab-ico-sb', 'aria-hidden': 'true' }), E('span', { 'class': 'lbx-tab-label' }, '沙箱')
@@ -8786,7 +8786,7 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-subchip-on { background: var
 	background: #F1F5F8; border: 1px solid rgba(15, 23, 42, .06); border-radius: 13px; padding: 4px; gap: 4px;
 	box-shadow: inset 0 1px 2px rgba(15, 23, 42, .06);
 }
-/* 五个切换方块等宽（子系统 / 运行环境安装器 / 沙箱 / 存储 / 定时任务）：短标签留白居中 */
+/* 五个切换方块等宽（子系统 / 运行环境 / 沙箱 / 存储 / 定时任务）：短标签留白居中 */
 #lbx-root .lbx-tab-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
 #lbx-root .lbx-tab-list .lbx-tab { justify-content: center; white-space: nowrap; gap: 0; }
 #lbx-root .lbx-tab-ico { display: none; }
@@ -10031,8 +10031,6 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-log { background: rgba(2,
 	#lbx-root .lbx-jb-tip { font-size: 11.5px; }
 	#lbx-root .lbx-tab-list { gap: 2px; padding: 3px; }
 	#lbx-root .lbx-tab { padding: 6px 1px; }
-	#lbx-root .lbx-tab-list .lbx-tab[data-tab="runtime"] { white-space: normal; line-height: 1.15; }
-	#lbx-root .lbx-tab[data-tab="runtime"] .lbx-tb-w { display: block; }
 }
 
 @media (prefers-reduced-motion: reduce) {
