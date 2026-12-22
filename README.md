@@ -20,7 +20,10 @@
 | CGI | `/cgi-bin/lbx-jobs`（`action=list` / `log` 用 GET，`action=add` / `set` / `rm` / `run` 用 POST；同源校验、id / 调度 / 动作 / 数字参数白名单、参数走 argv 不经 shell） |
 | 存储位置 | 配置在 `/etc/config/linuxbox` 的 `config job 'job_xxxxxx'` 段；运行状态 `<数据根>/jobs/state/<id>`；日志 `<数据根>/jobs/logs/<id>.log`；运行锁 `/tmp/run/linuxbox/job-<id>.lock` 与 `job-tick.lock` |
 
-## 沙箱（v0.7.0）
+> 以下为历史版本的特性说明，点击标题展开查看：
+
+<details>
+<summary>沙箱（v0.7.0）· 一次性隔离运行脚本 / 二进制（netns + chroot + cgroup v2）</summary>
 
 页面顶部导航新增「沙箱」标签页：在路由器上**一次性隔离运行**脚本或二进制，全部基于 LinuxBox 底层能力（独立 netns / veth / chroot / cgroup v2 / rootfs 下载与 SHA256 校验）：
 
@@ -36,7 +39,10 @@
 - **命令行**：`linuxbox sandbox run --net net --mem 256 --cpu 50 --timeout 30 --name demo --keep --url https://...`（默认从 stdin 读取内容）、`linuxbox sandbox list|status|stop|keep|rm`
 - **CGI**：`/cgi-bin/lbx-sandbox`（`action=run|list|status|log|stop|keep|rm`，同源校验，参数走 argv 不经 shell）
 
-## 存储（v0.7.0）
+</details>
+
+<details>
+<summary>存储（v0.7.0）· 数据卷（bind mount）与容量清理</summary>
 
 页面顶部导航新增「存储」标签页（第四个导航，`#tab=storage`），包含**数据卷**与**容量清理**两块，x86 / ARM 通用（基于内核 `mount --bind` 与常规文件统计，不依赖特定架构）：
 
@@ -65,7 +71,10 @@
 - **CGI**：`/cgi-bin/lbx-storage`（`action=overview`；`vol-add` / `vol-set` / `vol-rm`；`clean&target=backups-keep|backups-older|caches|sandbox-cache|sandbox-logs`；同源校验、id 白名单、参数走 argv 不经 shell）
 - 数据卷配置保存在 `/etc/config/linuxbox` 的 `config volume 'vol_xxxxxx'` 段（`name / src / dst / mode / subs / enabled`）；各子系统运行中已挂载项记录在 `/tmp/run/linuxbox/<子系统>/vol.mounts`，停止时按此卸载
 
-## 多子系统（v0.5.12）
+</details>
+
+<details>
+<summary>多子系统（v0.5.12）· 多个子系统独立网络与 rootfs</summary>
 
 可以同时运行多个 Linux 子系统，每个子系统都有独立的 netns / veth / IP / MAC / hostname / rootfs / 数据目录 / 配置与自启项，互不干扰。
 
@@ -83,6 +92,8 @@
 > 安装包：`dist/linuxbox-0.8.0.run`（自解压，安装后即可 SSH 登录，全程无需手工配置网络）
 >
 > 开源地址：<https://github.com/HWYWL/LinuxBox> · 下载发布页：<https://github.com/HWYWL/LinuxBox/releases>
+
+</details>
 
 ## 界面预览
 
