@@ -4,7 +4,32 @@
 
 它共享 OpenWrt 内核，但拥有独立的网络命名空间、端口空间和根文件系统，可以直接 `apt` / `apk` 安装主流 Linux 软件，不再受 OpenWrt 精简生态的限制。
 
-## 定时任务（v0.8.0）
+## 文件管理（v0.9.0）
+
+页面顶部导航在「定时任务」之后新增第 6 个标签页「文件管理」（`#tab=files`），移植 [Harbor File](https://github.com/destan19/luci-app-harbor-file) 的主机文件管理能力：直接浏览与管理 OpenWrt **宿主（路由器）全盘文件**（非子系统内部文件），x86 / ARM 通用。所有操作以 root 权限执行，系统目录默认只读保护。
+
+| 能力 | 说明 |
+|---|---|
+| 浏览与导航 | 左侧「快速访问」按主目录 / 下载 / 文档 / 图片 / 音乐 / 视频 / 配置 / 临时 / 挂载点 / 网页等分组列出实际存在的目录，并显示各磁盘 / 分区的已用、可用、总量与百分比；右侧路径栏可输入绝对路径直达（Enter），面包屑逐级点击，后退 / 前进 / 上一级 / 主目录按钮；列表视图（文件夹优先排序，显示大小、修改时间、权限与属主，附只读 / 系统 / 链接 / 压缩包 / 软件包徽章）与图标视图一键切换；隐藏文件（`.` 开头）可一键显示 / 隐藏（记忆为偏好）；目录超过 2000 项时截断并提示 |
+| 选择与操作 | 单击选中、复选、表头全选、Ctrl 多选、Shift 范围选择、`取消选择`；选中条提供编辑 / 复制 / 剪切 / 压缩 / 属性 / 删除；行尾 `⋯` 或右键弹出完整菜单（打开、编辑、十六进制查看、预览、下载、解压、安装软件包、粘贴到此处、复制、剪切、压缩、重命名、删除、属性）；键盘 `Enter` 打开、`F2` 重命名、`Delete` 删除；双击打开文件夹；拖拽文件到列表区域即可上传 |
+| 文本编辑 | 双击文本文件（或菜单「编辑」）打开编辑器：≤ 512KB 的 UTF-8 文本可直接修改，`Ctrl+S` 或「保存」原子写入（临时文件 + 替换，保留原权限）；只读文件 / 截断的超大文件禁止保存；二进制文件自动转为十六进制查看；可查看大小、权限与修改时间，亦可下载或转十六进制 |
+| 十六进制查看 | 任意文件分块查看（每块 16KB），每行显示偏移、十六进制字节与 ASCII；「上一块 / 下一块」翻页，「偏移」输入框跳转（支持 `0x` 前缀），可随时下载原文件 |
+| 预览与下载 | 图片（png / jpg / jpeg / gif / bmp / webp / svg / ico / avif）、PDF（内嵌 iframe）、视频（mp4 / webm / ogv / mov / m4v / mkv / avi）、音频（mp3 / flac / wav / m4a / aac / opus）在弹窗内直接预览；其他类型提示下载后查看；下载以 `attachment` 返回并带 RFC 5987 编码文件名（支持中文）；`raw` 支持 `range=bytes=a-b` 查询参数分块（uhttpd 不向 CGI 透传 `Range` 头，浏览器媒体进度条拖动时会退回 200 整文件传输） |
+| 上传 | 「上传」按钮选择文件（可多选）或拖拽上传；XHR 流式上传并实时显示文件名与进度；单文件最大 1GB；预留 5% 空间余量，空间不足直接拒绝；同名文件逐个弹窗确认「覆盖 / 跳过」；上传中的内部临时文件（`.lbx-fm-up-*.tmp`）不显示，异常中断后 5 分钟自动清理 |
+| 文件管理操作 | 新建文件夹、新建空白文本文件（创建后直接进入编辑器）、重命名（不移动位置）、复制 / 剪切 / 粘贴（同名冲突时弹窗确认覆盖同名文件，同名文件夹不覆盖）、属性弹窗（名称、完整路径、类型、大小、权限、属主 / 组、修改时间、链接目标、保护状态）并可直接修改八进制权限（3–4 位，如 644 / 755 / 0600）、永久删除（二次确认，文件夹连同内容递归删除） |
+| 压缩 / 解压 | 选中一项或多项压缩为 `.tar.gz`（同名自动补后缀，后台执行并展示日志）；解压 `.zip` / `.tar` / `.tar.gz` / `.tgz` / `.tar.bz2` / `.tar.xz` / `.gz` / `.bz2` / `.xz` 到当前目录的同名文件夹（单文件 gz / bz2 / xz 解压为同名文件）；拒绝 `../`、绝对路径与越界符号 / 硬链接（zip-slip 防护），失败自动清理半成品；目标已存在时返回 409 |
+| 软件包安装 | `.apk` 使用 `apk add --allow-untrusted`，`.ipk` 使用 `opkg install`（宿主缺少对应包管理器时提示），确认后作为后台任务安装并实时显示输出日志；仅接受 `.ipk` / `.apk` |
+| 后台任务 | 压缩、解压、软件包安装共用单任务槽（同时只允许一个后台任务，重复提交返回 409）；任务状态保存在 `/tmp/run/linuxbox/fm-task.json`，日志写入 `fm-task.log`，弹窗轮询显示状态、退出码与末尾 32KB 日志；完成后自动刷新文件列表 |
+| 安全保护 | ① 同源校验：`Origin` / `Referer` 与请求 `Host` 不同源返回 403；② 访问令牌：由 LuCI 会话内 `linuxbox fm token [有效期秒]` 签发（默认 12 小时，写入 `/tmp/run/linuxbox/fm-token.json`，权限 0600；不带有效期时复用仍有效的令牌，多标签页不会互相顶掉；指定有效期时重新签发），前端经 `Authorization: Bearer <令牌>` 传递（兼容 `X-Lbx-Fm-Token` 头；`raw` / `download` 也允许 `token` 查询参数），未授权返回 401；③ 系统目录默认只读（`/bin` `/sbin` `/usr/bin` `/usr/lib` `/lib` `/proc` `/sys` `/dev` `/overlay` `/rom` 等的写入 / 重命名 / 删除 / 移动 / 改权限 / 上传 / 解压 / 安装被拒绝），需在「设置」中显式开启「允许操作系统目录」；④ 即使开启，仍始终禁止删除 / 重命名 / 移动 / 改权限根目录与关键目录（`/bin` `/etc` `/usr` `/www` `/tmp` `/root` `/mnt` 等）；`/etc` 下的普通配置文件默认可在线编辑（与原 Harbor File 一致），`/etc/passwd`、`/etc/shadow`、SSH 主机密钥等关键文件任何情况下只读；禁止操作挂载点及包含挂载点的目录；⑤ 写入优先原子替换并保留权限 |
+| 设置 | 「设置」弹窗修改：默认主目录（已存在的绝对路径，不能为 `/`）、默认视图（列表 / 图标）、显示隐藏文件、允许操作系统目录；保存到 `/etc/config/linuxbox` 的 `linuxbox.main`（`fm_home` / `fm_view` / `fm_hidden` / `fm_allow_system`）；非法主目录会被拒绝 |
+| 命令行 | `linuxbox fm token [有效期秒]`（输出 `{"ok":true,"token":"…","exp":…,"ttl":…}`；不带有效期复用有效令牌，指定则重新签发）、`linuxbox fm verify-token <令牌>`、`linuxbox fm nav`、`linuxbox fm list <路径> [hidden]`、`linuxbox fm read <路径>`、`linuxbox fm prefs [--home 路径] [--view list\|grid] [--hidden 0\|1] [--allow-system 0\|1]` |
+| CGI | `/cgi-bin/lbx-fm`（`/www/cgi-bin/lbx-fm` → `/www/linuxbox-filemgr-cgi`，导入 `/usr/libexec/linuxbox/filemgr.py`）：GET `nav` / `list` / `read` / `hex` / `raw` / `download` / `prefs` / `task`；POST `save` / `upload` / `mkdir` / `touch` / `rename` / `delete` / `chmod` / `copy` / `move` / `compress` / `extract` / `pkg`；流式上传下载，不把大文件整体读入内存 |
+| 页面 | 顶部导航扩为六列等宽（子系统 / 运行环境 / 沙箱 / 存储 / 定时任务 / 文件管理），带滑动指示条、`#tab=files` 记忆与深链；文件管理页含 Hero 概览、左侧快速访问 / 磁盘栏、路径与工具栏、面包屑、保护提示条、上传进度条、选择操作条、文件列表 / 图标网格；弹窗含编辑器、十六进制、预览、属性、设置、后台任务；浅色 / 深色主题与 390px 移动端适配（无横向溢出） |
+
+> 以下为历史版本的特性说明，点击标题展开查看：
+
+<details>
+<summary>定时任务（v0.8.0）· 周期调度子系统启停 / 备份 / 清理 / 自定义命令</summary>
 
 页面顶部导航新增「定时任务」标签页（第五个导航，`#tab=jobs`），按计划自动完成子系统启停、备份、清理与自定义命令，x86 / ARM 通用：
 
@@ -20,7 +45,7 @@
 | CGI | `/cgi-bin/lbx-jobs`（`action=list` / `log` 用 GET，`action=add` / `set` / `rm` / `run` 用 POST；同源校验、id / 调度 / 动作 / 数字参数白名单、参数走 argv 不经 shell） |
 | 存储位置 | 配置在 `/etc/config/linuxbox` 的 `config job 'job_xxxxxx'` 段；运行状态 `<数据根>/jobs/state/<id>`；日志 `<数据根>/jobs/logs/<id>.log`；运行锁 `/tmp/run/linuxbox/job-<id>.lock` 与 `job-tick.lock` |
 
-> 以下为历史版本的特性说明，点击标题展开查看：
+</details>
 
 <details>
 <summary>沙箱（v0.7.0）· 一次性隔离运行脚本 / 二进制（netns + chroot + cgroup v2）</summary>
@@ -171,7 +196,7 @@
 ## 特性
 
 - **LuCI 页面**（`服务 → LinuxBox 子系统`）：实时仪表盘（CPU 折线、内存/磁盘/rootfs 占用环）、系统与版本卡片、安装进度与终端日志、顶部「打开终端」内嵌 xterm.js 的子系统 SSH 终端弹窗（自动登录交互式 shell，支持 Tab 补全 / 历史 / 作业控制 / Ctrl+C / 全屏程序，鼠标选区自动复制并提示「已复制」、右键菜单复制/粘贴/全选/清屏、Ctrl+Shift+C/V、底部快捷键条）、root 密码修改、启动/停止/重启。
-- **顶部导航切换「子系统 / 运行环境 / 沙箱 / 存储 / 定时任务」**：同一页面顶部切换栏切换五个界面（带滑动指示条、键盘 ←/→、`#tab=runtime` / `#tab=sandbox` / `#tab=storage` / `#tab=jobs` 记忆与深链）；「运行环境」一键把 Python / Node.js / Go / Rust / Zig / Java / Deno / Bun / LuaJIT / PHP 安装到数据盘（原独立 runtime-env 应用已并入本仓库，随 LinuxBox 一并发布）；「沙箱」一次性隔离运行脚本/二进制；「存储」管理数据卷（bind mount）与容量清理；「定时任务」按每天 / 每周 / 每月 / 固定间隔 / 开机后周期调度子系统启停、备份（成功后保留最近 N 份）、清理旧备份与包管理器/沙箱缓存及日志、在宿主或子系统内执行自定义命令（系统 cron 每分钟检查，`/etc/crontabs/root` 标记块，原有行保留；详见「定时任务（v0.8.0）」）
+- **顶部导航切换「子系统 / 运行环境 / 沙箱 / 存储 / 定时任务 / 文件管理」**：同一页面顶部切换栏切换六个界面（带滑动指示条、键盘 ←/→、`#tab=runtime` / `#tab=sandbox` / `#tab=storage` / `#tab=jobs` / `#tab=files` 记忆与深链）；「运行环境」一键把 Python / Node.js / Go / Rust / Zig / Java / Deno / Bun / LuaJIT / PHP 安装到数据盘（原独立 runtime-env 应用已并入本仓库，随 LinuxBox 一并发布）；「沙箱」一次性隔离运行脚本/二进制；「存储」管理数据卷（bind mount）与容量清理；「定时任务」按每天 / 每周 / 每月 / 固定间隔 / 开机后周期调度子系统启停、备份（成功后保留最近 N 份）、清理旧备份与包管理器/沙箱缓存及日志、在宿主或子系统内执行自定义命令（系统 cron 每分钟检查，`/etc/crontabs/root` 标记块，原有行保留；详见「定时任务（v0.8.0）」）；「文件管理」直接浏览与管理宿主 OpenWrt 全盘文件：列表 / 图标视图、在线编辑与十六进制查看、图片 / PDF / 音视频预览、上传下载、复制移动、属性与 chmod、压缩解压、`.ipk` / `.apk` 软件包安装，系统目录默认只读保护（移植 Harbor File；详见「文件管理（v0.9.0）」）
 - **自动识别硬盘、下拉选择安装位置**：自动扫描内置存储（OpenWrt 系统盘）与已插入的硬盘/分区，页面下拉框直接选择装在哪块盘；未挂载的 ext4 / f2fs 分区会在安装时自动挂载并配置开机自动挂载，切换硬盘成功后自动清理原硬盘上的 LinuxBox 数据。
 - **选完即装**：选择系统与版本 → 确认 → 后台立即开始安装，页面实时显示百分比、步骤条与日志，可随时取消。
 - **可换系统、可重装**：换系统 / 换版本 / 同系统重装都走同一套自动流程（停止旧实例 → 清理挂载 → 重新下载解压 → 重建网络 → 安装 SSH → 启动）。
@@ -191,26 +216,26 @@
 
 ```sh
 # 安装 / 升级程序与 LuCI 页面（在 OpenWrt 上以 root 运行；全新设备不会自动装系统，随后打开页面选系统与硬盘）
-sh linuxbox-0.8.0.run
+sh linuxbox-0.9.0.run
 
 # 安装或切换到指定系统（命令行）
-sh linuxbox-0.8.0.run --os alpine --ver 3.22.8
-sh linuxbox-0.8.0.run --os ubuntu --ver 22.04.5 --reinstall
-sh linuxbox-0.8.0.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
-sh linuxbox-0.8.0.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
-sh linuxbox-0.8.0.run --os openeuler --ver 26.09     # openEuler 26.09 创新版（最新）
-sh linuxbox-0.8.0.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
-sh linuxbox-0.8.0.run --os anolis --ver 23.5         # Anolis OS 23.5
-sh linuxbox-0.8.0.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
-sh linuxbox-0.8.0.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
-sh linuxbox-0.8.0.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
+sh linuxbox-0.9.0.run --os alpine --ver 3.22.8
+sh linuxbox-0.9.0.run --os ubuntu --ver 22.04.5 --reinstall
+sh linuxbox-0.9.0.run --os openeuler --ver 24.03     # openEuler 24.03 LTS SP4
+sh linuxbox-0.9.0.run --os openeuler --ver 22.03     # openEuler 22.03 LTS SP4（经典 LTS）
+sh linuxbox-0.9.0.run --os openeuler --ver 26.09     # openEuler 26.09 创新版（最新）
+sh linuxbox-0.9.0.run --os anolis --ver 8.10         # Anolis OS 8.10 LTS（兼容 RHEL 8）
+sh linuxbox-0.9.0.run --os anolis --ver 23.5         # Anolis OS 23.5
+sh linuxbox-0.9.0.run --os rocky --ver 9             # Rocky Linux 9 LTS（10 / 8 同理）
+sh linuxbox-0.9.0.run --os opensuse --ver 16.0       # openSUSE Leap 16.0 LTS（16.1 / tumbleweed 同理）
+sh linuxbox-0.9.0.run --os arch --ver rolling        # Arch Linux（滚动更新，无 LTS）
 
 # 查看自动识别到的硬盘（JSON，含容量/可用空间/是否已挂载/是否当前使用）
 linuxbox disks
 
 # 安装到指定硬盘（硬盘 ID 来自 linuxbox disks，也可以是页面下拉选择）
 linuxbox install alpine 3.22.8 '' 1 'dev:/dev/sdb'
-sh linuxbox-0.8.0.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
+sh linuxbox-0.9.0.run --os ubuntu --ver 24.04.5 --disk 'mnt:/mnt/sdb1'
 
 # 查看状态与 IP
 linuxbox status
@@ -236,6 +261,11 @@ linuxbox stop
 linuxbox start
 linuxbox restart
 
+# 文件管理（宿主文件：签发访问令牌、浏览、偏好设置）
+linuxbox fm token 43200                    # 签发 12 小时有效的 CGI 访问令牌（JSON）
+linuxbox fm nav                            # 快速访问 / 磁盘概览（JSON）
+linuxbox fm list /etc/config               # 列目录
+linuxbox fm prefs --view list --hidden 0   # 默认视图 / 是否显示隐藏文件 / 允许系统目录等
 # 数据卷（宿主目录 bind mount 进子系统；* 表示全部子系统）
 linuxbox volume add --name share --src /mnt/mmcblk0p6/share --dst /mnt/share/share --mode rw --subs '*'
 linuxbox volume list
@@ -251,7 +281,7 @@ linuxbox storage clean sandbox-cache              # 清理沙箱基础环境缓�
 linuxbox storage clean sandbox-logs               # 清理已结束沙箱的日志
 
 # 卸载并清理虚拟网络与数据目录
-sh linuxbox-0.8.0.run --uninstall
+sh linuxbox-0.9.0.run --uninstall
 # 或
 linuxbox uninstall            # 加 --keep-data 保留 /opt/linuxbox
 ```
@@ -262,7 +292,7 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 ### 一个 `.run` 搞定 24 / 25 与 iStore 卡片
 
-`dist/linuxbox-0.8.0.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。`.run` 载荷内嵌标准软件包，安装时直接调用宿主包管理器安装（24.x 用 `opkg install` 安装 ipk，25.x 用 `apk add --allow-untrusted` 安装 apk）：
+`dist/linuxbox-0.9.0.run` 是**通用自解压包**：同一份文件同时支持 OpenWrt 24.x（opkg）与 25.x（apk），安装器按 `/etc/apk/arch` 自动识别宿主包管理器，不需要分不同版本、不同架构的包。`.run` 载荷内嵌标准软件包，安装时直接调用宿主包管理器安装（24.x 用 `opkg install` 安装 ipk，25.x 用 `apk add --allow-untrusted` 安装 apk）：
 
 - 软件包登记进系统包数据库（`opkg list-installed` / `apk info` 可见 `luci-app-linuxbox` 与 `app-meta-linuxbox`）；
 - iStore 应用清单与会图标随 `app-meta-linuxbox` 包安装，并自动把 `/tmp/run/istore-meta` 软链指向宿主 meta 目录、清 iStore 已安装缓存。
@@ -275,16 +305,16 @@ LuCI 页面位于 **服务 → LinuxBox 子系统**（`/cgi-bin/luci/admin/servi
 
 | 文件 | 适用宿主 | 安装方式 |
 |---|---|---|
-| `luci-app-linuxbox_0.8.0-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.8.0-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
-| `luci-app-linuxbox_0.8.0-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
-| `app-meta-linuxbox_0.8.0-r1.apk` | 同上 | 元数据包 |
+| `luci-app-linuxbox_0.9.0-1_all.ipk` | OpenWrt 24.x / iStoreOS（opkg） | `opkg install` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.9.0-1_all.ipk` | 同上 | 元数据包（使 LinuxBox 出现在 iStore“已安装应用”列表） |
+| `luci-app-linuxbox_0.9.0-r1.apk` | OpenWrt 25.12+（apk-tools 3） / apk 版 iStoreOS | `apk add --allow-untrusted` 或 iStore 手动安装 |
+| `app-meta-linuxbox_0.9.0-r1.apk` | 同上 | 元数据包 |
 
 `SHA256SUMS` 包含以上 4 个文件的校验值。
 
 **iStore 本地手动安装**：
 
-- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.8.0.run`（一个文件通吃 24/25，并带卡片）。上传后只安装程序与 LuCI 页面，**不会自动下载/安装任何 Linux 系统**（避免默认落到空间不足的硬盘）：打开 LinuxBox 页面选择系统、版本和安装硬盘后再点「开始安装」；已装系统的设备重复运行只升级程序与页面、保留原有 rootfs。如需命令行一键直装，用 `sh linuxbox-0.8.0.run --os alpine --ver 3.22.8 [--disk dev:/dev/sdb1]`。
+- **最简单**：iStore → 手动安装 → 直接上传 `linuxbox-0.9.0.run`（一个文件通吃 24/25，并带卡片）。上传后只安装程序与 LuCI 页面，**不会自动下载/安装任何 Linux 系统**（避免默认落到空间不足的硬盘）：打开 LinuxBox 页面选择系统、版本和安装硬盘后再点「开始安装」；已装系统的设备重复运行只升级程序与页面、保留原有 rootfs。如需命令行一键直装，用 `sh linuxbox-0.9.0.run --os alpine --ver 3.22.8 [--disk dev:/dev/sdb1]`。
 - **从商店方式（ipk/apk）**：按顺序上传主包 `luci-app-linuxbox_...ipk`（apk 宿主为 `...apk`）再上传元数据包 `app-meta-linuxbox_...ipk`（或 `.apk`）；与 `.run` 效果相同（`.run` 本身就是这两个包的打包封装），都支持 iStore 卡片上的「卸载」「升级」。
 
 > 说明：
@@ -537,6 +567,7 @@ src/
       sandbox.sh                     # 沙箱：netns/chroot/cgroup v2 一次性隔离运行脚本或二进制
       storage.sh                     # 存储：数据卷（bind mount）与容量统计 / 清理
       jobs.sh                        # 定时任务：周期调度、运行锁、状态与日志、crontab 标记块同步
+      filemgr.py                     # 文件管理后端（CLI + CGI + 后台任务子进程）：浏览/读写/上传下载/压缩解压/软件包安装
       udhcpc.script                  # netns 内 DHCP 回调：配 IP/路由/DNS
       config.default                 # UCI 默认配置（data_dir、接口名、MAC、os/ver 等）
     usr/share/luci/menu.d/luci-app-linuxbox.json     # 菜单注册
@@ -544,6 +575,7 @@ src/
     www/luci-static/resources/view/linuxbox/main.js  # LuCI 页面
     www/linuxbox-storage-cgi                         # 存储 CGI（/cgi-bin/lbx-storage）
     www/linuxbox-jobs-cgi                            # 定时任务 CGI（/cgi-bin/lbx-jobs）
+    www/linuxbox-filemgr-cgi                         # 文件管理 CGI（/cgi-bin/lbx-fm，导入 filemgr.py）
     www/linuxbox-sandbox-cgi                         # 沙箱 CGI（/cgi-bin/lbx-sandbox）
     www/luci-static/resources/app-icons/linuxbox.svg # 图标
   istore/
@@ -576,6 +608,10 @@ dist/                                # 构建产物
 | `disk_fs` | 空 | 数据盘文件系统（如 `ext4`） |
 | `disk_uuid` | 空 | 数据盘 ext 分区 UUID（盘符变化时用于找回） |
 | `disk_managed` | `0` | 挂载点是否由 LinuxBox 自动创建并负责卸载（`/mnt/lbx-*` 为 `1`） |
+| `fm_home` | `/root` | 文件管理默认打开的主目录（必须是已存在的绝对路径，不能为 `/`；不存在时回退 `/`） |
+| `fm_view` | `list` | 文件管理默认视图：`list` 列表 / `grid` 图标 |
+| `fm_hidden` | `0` | 文件管理是否显示隐藏文件（`.` 开头） |
+| `fm_allow_system` | `0` | 是否允许对系统目录（`/bin` `/usr/bin` `/usr/lib` 等）执行写操作（高风险；关键目录与关键文件始终受保护） |
 
 修改后执行 `linuxbox restart` 生效。
 
@@ -595,6 +631,7 @@ dist/                                # 构建产物
 - 数据卷基于宿主 `bind mount`：源目录需宿主已可访问（NFS / CIFS 等网络文件系统请先在宿主挂载）；只读通过 `mount -o remount,ro,bind` 实现；若子系统内仍有进程占用已停用/删除的挂载点，卸载会退化为懒卸载（`umount -l`），进程退出后释放。
 - 容量统计用 `du` 按目录块大小估算（rootfs 跳过其下挂载点），硬链接与块取整会带来少量偏差；包管理器缓存按常见目录（`var/cache/apt/archives`、`var/lib/apt/lists`、`apk`、`dnf`/`libdnf5`、`yum`、`pacman`、`zypper`/`zypp`、`xbps`）统计。
 - 定时任务依赖系统 cron（`/etc/crontabs/root` 中的 LinuxBox 标记块，每分钟调用一次 `linuxbox job tick`）与设备本地时间：设备关机或 crond 未运行期间不会执行；错过计划超过 1 小时的任务会跳过并重排，不会集中补跑；备份动作与页面「立即备份」一致，仅对运行中的子系统生效；自定义命令为单行（≤ 512 字节）且以 root 身份执行，请确认命令来源可靠。
+- 文件管理面向宿主 OpenWrt 而非子系统内部（子系统文件请在终端内操作）；需要宿主存在 `python3`（与定时任务相同）。在线编辑仅支持 ≤ 512KB 的 UTF-8 文本，超出时只读展示前 512KB；上传单文件上限 1GB 且需预留 5% 磁盘空间；压缩 / 解压 / 安装软件包共用单个后台任务槽，同一时间只执行一个。uhttpd 不向 CGI 透传 `Range` 请求头：`raw` 的 `range=bytes=a-b` 查询参数与后端 206 / 416 逻辑已实现，但浏览器 `<video>` / `<audio>` 拖动进度条时会退回 200 整文件传输（中小媒体文件不受影响）。系统目录保护与「允许操作系统目录」为宿主 root 级操作，开启前请确认风险；`/etc/passwd`、`/etc/shadow`、SSH 主机密钥等关键文件即使开启也始终只读，关键目录始终禁止删除 / 重命名 / 移动 / 改权限；`/etc` 下的普通配置文件默认可在线编辑，请谨慎修改。
 
 ## License
 

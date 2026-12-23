@@ -1,0 +1,27 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+# LinuxBox 文件管理 CGI（uhttpd /cgi-bin/lbx-fm），实现位于 /usr/libexec/linuxbox/filemgr.py：
+#   鉴权：请求头 X-Lbx-Fm-Token（或查询参数 token），令牌由 `linuxbox fm token` 生成，默认 12 小时有效；
+#         同源校验（Origin 与 Host 不一致返回 403）。
+#   GET  /cgi-bin/lbx-fm?action=nav
+#        -> 快速访问、常用位置、磁盘列表（JSON）
+#   GET  /cgi-bin/lbx-fm?action=list&path=..[&hidden=0|1]
+#        -> 目录列表（JSON；最多 2000 项，超出 truncated=true）
+#   GET  /cgi-bin/lbx-fm?action=read&path=..        -> 文本文件内容（≤512KB，JSON）
+#   GET  /cgi-bin/lbx-fm?action=hex&path=..[&offset=..&length=..] -> 十六进制查看（每行 16 字节）
+#   GET  /cgi-bin/lbx-fm?action=raw&path=..         -> 图片/PDF/视频/音频 inline 预览（支持 Range）
+#   GET  /cgi-bin/lbx-fm?action=download&path=..    -> 下载任意文件（Content-Disposition）
+#   GET  /cgi-bin/lbx-fm?action=prefs               -> 偏好设置
+#   GET  /cgi-bin/lbx-fm?action=task&id=..          -> 后台任务状态 + 日志末尾 32KB
+#   POST /cgi-bin/lbx-fm?action=save&path=..        -> 保存文本文件（原始请求体 ≤512KB，原子写入）
+#   POST /cgi-bin/lbx-fm?action=upload&path=..&name=..[&overwrite=1] -> 上传文件（原始流，≤1GB）
+#   POST /cgi-bin/lbx-fm?action=mkdir|touch|rename|delete|copy|move|chmod|compress|extract|pkg|prefs
+#        -> JSON 请求体；写操作系统目录（/bin /usr 等）默认受保护（403），可在设置中开启
+import os
+import sys
+
+sys.path.insert(0, "/usr/libexec/linuxbox")
+import filemgr
+
+if __name__ == "__main__":
+    filemgr.cgi_main()

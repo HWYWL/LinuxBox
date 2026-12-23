@@ -23,6 +23,11 @@ config linuxbox 'main'
 	option disk_managed '0'
 	# 是否设置过自定义 root 密码
 	option custom_password '0'
+	# 文件管理（v0.9.0+）：默认主目录 / 视图（list|grid）/ 显示隐藏文件 / 允许操作系统目录
+	option fm_home '/root'
+	option fm_view 'list'
+	option fm_hidden '0'
+	option fm_allow_system '0'
 
 # 多子系统示例（v0.5.0+；linuxbox add <名称> 会自动创建）：
 # config subsystem 'sub_s1'

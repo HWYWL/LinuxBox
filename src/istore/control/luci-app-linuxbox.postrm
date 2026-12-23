@@ -6,7 +6,7 @@ if [ "$1" = "upgrade" ] || [ "$1" = "failed-upgrade" ]; then
 fi
 rm -f /etc/config/linuxbox /etc/config/linuxbox-opkg /etc/config/runtime_installer /etc/config/runtime_installer-opkg 2>/dev/null || true
 rm -rf /tmp/run/linuxbox /tmp/luci-indexcache* /tmp/luci-modulecache /tmp/cache/istore/installed.json 2>/dev/null || true
-rm -f /www/cgi-bin/lbx-term /www/cgi-bin/lbx-backup /www/cgi-bin/lbx-files /www/cgi-bin/lbx-sandbox /www/cgi-bin/lbx-storage /www/cgi-bin/lbx-jobs 2>/dev/null || true
+rm -f /www/cgi-bin/lbx-term /www/cgi-bin/lbx-backup /www/cgi-bin/lbx-files /www/cgi-bin/lbx-sandbox /www/cgi-bin/lbx-storage /www/cgi-bin/lbx-jobs /www/cgi-bin/lbx-fm 2>/dev/null || true
 rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true
 if [ -x /etc/init.d/rpcd ]; then
 	/etc/init.d/rpcd reload >/dev/null 2>&1 || true

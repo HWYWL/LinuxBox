@@ -2,7 +2,7 @@
 # LinuxBox - 在 OpenWrt 上运行一个带独立 IP 的完整 Linux 子系统
 # 用法: linuxbox <start|stop|restart|status|ip|shell|exec|passwd|install|install-stop|catalog|info|uninstall|version>
 
-VERSION=0.8.0
+VERSION=0.9.0
 # 通过 LuCI(rpcd) 调用时 umask 可能为 077，统一为 022（否则 start 产生的 resolv.conf 等为 600，apt 的 _apt 用户无法读取）
 umask 022
 STATE_DIR=/tmp/run/linuxbox
@@ -21,6 +21,7 @@ INSTALLER=/usr/libexec/linuxbox/install.sh
 SBX_SH=/usr/libexec/linuxbox/sandbox.sh
 STORAGE_SH=/usr/libexec/linuxbox/storage.sh
 JOBS_SH=/usr/libexec/linuxbox/jobs.sh
+FILEMGR_PY=/usr/libexec/linuxbox/filemgr.py
 
 log() { logger -t linuxbox "$*" 2>/dev/null || true; }
 info() { echo "$*"; }
@@ -822,6 +823,7 @@ term_setup_cgi() {
 	[ -f /www/linuxbox-sandbox-cgi ] && { chmod 755 /www/linuxbox-sandbox-cgi 2>/dev/null || true; ln -sf ../linuxbox-sandbox-cgi /www/cgi-bin/lbx-sandbox 2>/dev/null || true; }
 	[ -f /www/linuxbox-storage-cgi ] && { chmod 755 /www/linuxbox-storage-cgi 2>/dev/null || true; ln -sf ../linuxbox-storage-cgi /www/cgi-bin/lbx-storage 2>/dev/null || true; }
 	[ -f /www/linuxbox-jobs-cgi ] && { chmod 755 /www/linuxbox-jobs-cgi 2>/dev/null || true; ln -sf ../linuxbox-jobs-cgi /www/cgi-bin/lbx-jobs 2>/dev/null || true; }
+	[ -f /www/linuxbox-filemgr-cgi ] && { chmod 755 /www/linuxbox-filemgr-cgi 2>/dev/null || true; ln -sf ../linuxbox-filemgr-cgi /www/cgi-bin/lbx-fm 2>/dev/null || true; }
 	[ -f /etc/config/uhttpd ] || return 0
 	command -v uci >/dev/null 2>&1 || return 0
 	cur=$(uci -q get uhttpd.main.cgi_prefix 2>/dev/null)
@@ -895,6 +897,28 @@ term_py() {
 		[ -x "$_py" ] && { echo "$_py"; return 0; }
 	done
 	return 1
+}
+
+# 文件管理（主机 OpenWrt 文件浏览器，移植 Harbor File）：CLI 子命令由 filemgr.py 实现
+#   fm token [有效期秒]        生成访问令牌（默认 12 小时，60..604800；前端登录态调用）
+#   fm verify-token <令牌>     校验令牌是否有效
+#   fm nav | list <路径> | read <路径> | prefs [...]
+#                              输出 JSON（调试/巡检用；网页端走 CGI /cgi-bin/lbx-fm）
+cmd_fm() {
+	local py c
+	c="${1:-}"
+	[ -f "$FILEMGR_PY" ] || { err "文件管理组件缺失：$FILEMGR_PY"; exit 1; }
+	py=$(term_py) || { err "缺少 python3，无法使用文件管理"; exit 1; }
+	if [ "$c" = "token" ]; then
+		shift
+		if [ -n "${1:-}" ]; then
+			"$py" -B "$FILEMGR_PY" token "$1"
+		else
+			"$py" -B "$FILEMGR_PY" token
+		fi
+		return $?
+	fi
+	"$py" -B "$FILEMGR_PY" "$@"
 }
 
 term_srv_alive() {
@@ -3040,8 +3064,9 @@ cmd_uninstall() {
 		fi
 		rm -f /usr/lib/opkg/meta/linuxbox.json /lib/apk/meta/linuxbox.json \
 			/www/luci-static/resources/app-icons/linuxbox.png /tmp/cache/istore/installed.json \
-			/www/cgi-bin/lbx-term /www/cgi-bin/lbx-backup /www/cgi-bin/lbx-files /www/cgi-bin/lbx-sandbox /www/cgi-bin/lbx-storage /www/cgi-bin/lbx-jobs \
-			/www/linuxbox-term-cgi /www/linuxbox-backup-cgi /www/linuxbox-files-cgi /www/linuxbox-sandbox-cgi /www/linuxbox-storage-cgi /www/linuxbox-jobs-cgi 2>/dev/null || true
+			/www/cgi-bin/lbx-term /www/cgi-bin/lbx-backup /www/cgi-bin/lbx-files /www/cgi-bin/lbx-sandbox /www/cgi-bin/lbx-storage /www/cgi-bin/lbx-jobs /www/cgi-bin/lbx-fm \
+			/www/linuxbox-term-cgi /www/linuxbox-backup-cgi /www/linuxbox-files-cgi /www/linuxbox-sandbox-cgi /www/linuxbox-storage-cgi /www/linuxbox-jobs-cgi /www/linuxbox-filemgr-cgi 2>/dev/null || true
+		rm -f "$STATE_DIR/fm-token.json" "$STATE_DIR/fm-task.json" "$STATE_DIR/fm-task.log" 2>/dev/null || true
 		rm -rf "$STATE_DIR" /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null
 		rmdir /usr/libexec/linuxbox /www/luci-static/resources/view/linuxbox 2>/dev/null || true
 		[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
@@ -3053,7 +3078,7 @@ cmd_uninstall() {
 	rm -f /usr/share/luci/menu.d/luci-app-linuxbox.json
 	rm -f /usr/share/rpcd/acl.d/luci-app-linuxbox.json
 	rm -rf /www/luci-static/resources/view/linuxbox
-	rm -f /www/linuxbox-term-cgi /www/cgi-bin/lbx-term /www/linuxbox-backup-cgi /www/cgi-bin/lbx-backup /www/linuxbox-files-cgi /www/cgi-bin/lbx-files /www/linuxbox-sandbox-cgi /www/cgi-bin/lbx-sandbox /www/linuxbox-storage-cgi /www/cgi-bin/lbx-storage /www/linuxbox-jobs-cgi /www/cgi-bin/lbx-jobs
+	rm -f /www/linuxbox-term-cgi /www/cgi-bin/lbx-term /www/linuxbox-backup-cgi /www/cgi-bin/lbx-backup /www/linuxbox-files-cgi /www/cgi-bin/lbx-files /www/linuxbox-sandbox-cgi /www/cgi-bin/lbx-sandbox /www/linuxbox-storage-cgi /www/cgi-bin/lbx-storage /www/linuxbox-jobs-cgi /www/cgi-bin/lbx-jobs /www/linuxbox-filemgr-cgi /www/cgi-bin/lbx-fm
 	rm -f /www/luci-static/resources/app-icons/linuxbox.svg
 	rm -f /usr/lib/opkg/meta/linuxbox.json /lib/apk/meta/linuxbox.json \
 		/www/luci-static/resources/app-icons/linuxbox.png /tmp/cache/istore/installed.json 2>/dev/null || true
@@ -3135,6 +3160,8 @@ LinuxBox v$VERSION - OpenWrt 上的完整 Linux 子系统（独立 IP）
                                         clean-caches|clean-sandbox-cache|clean-sandbox-logs|exec
   job rm <id>                   删除定时任务；job run <id> 立即执行一次；job log <id> 查看运行日志
   job tick                      调度检查（由系统 cron 每分钟调用，勿手动高频执行）
+  fm token [有效期秒]           生成文件管理访问令牌（默认 12 小时；网页端登录后自动获取）
+  fm nav|list|read|prefs        输出主机文件管理数据（JSON，调试用；网页端见「文件管理」标签页）
   uninstall [--keep-data]       卸载并清理网络、页面与文件
   version                       版本号
 EOF
@@ -3205,6 +3232,7 @@ case "$1" in
 	volume) shift; cmd_volume "$@" ;;
 	storage) shift; cmd_storage "$@" ;;
 	job) shift; cmd_job "$@" ;;
+	fm) shift; cmd_fm "$@" ;;
 	uninstall) shift; cmd_uninstall "$@" ;;
 	list) shift; cmd_list "$@" ;;
 	add) shift; cmd_add "$@" ;;

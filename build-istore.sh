@@ -43,7 +43,7 @@ sync_payload() {
 		"$_dst/usr/libexec/linuxbox/udhcpc.script" \
 		"$_dst/usr/libexec/linuxbox/catalog.sh" \
 		"$_dst/usr/libexec/linuxbox/disks.sh" 2>/dev/null || true
-	chmod 755 "$_dst/www/linuxbox-term-cgi" "$_dst/www/linuxbox-backup-cgi" "$_dst/www/linuxbox-files-cgi" "$_dst/www/linuxbox-sandbox-cgi" "$_dst/www/linuxbox-storage-cgi" "$_dst/www/linuxbox-jobs-cgi" "$_dst/usr/libexec/linuxbox/lbx-term-py.py" 2>/dev/null || true
+	chmod 755 "$_dst/www/linuxbox-term-cgi" "$_dst/www/linuxbox-backup-cgi" "$_dst/www/linuxbox-files-cgi" "$_dst/www/linuxbox-sandbox-cgi" "$_dst/www/linuxbox-storage-cgi" "$_dst/www/linuxbox-jobs-cgi" "$_dst/www/linuxbox-filemgr-cgi" "$_dst/usr/libexec/linuxbox/lbx-term-py.py" "$_dst/usr/libexec/linuxbox/filemgr.py" 2>/dev/null || true
 	chmod 755 "$_dst/usr/libexec/runtime-installer/"*.sh 2>/dev/null || true
 	chmod 644 "$_dst/usr/libexec/runtime-installer/versions.conf" "$_dst/usr/libexec/runtime-installer/lib/"* "$_dst/usr/libexec/runtime-installer/assets/"* "$_dst/etc/config/runtime_installer" 2>/dev/null || true
 	chmod 644 "$_dst/usr/libexec/linuxbox/config.default" \
