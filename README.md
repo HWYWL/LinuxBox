@@ -24,7 +24,7 @@
 | 设置 | 「设置」弹窗修改：默认主目录（已存在的绝对路径，不能为 `/`）、默认视图（列表 / 图标）、显示隐藏文件、允许操作系统目录；保存到 `/etc/config/linuxbox` 的 `linuxbox.main`（`fm_home` / `fm_view` / `fm_hidden` / `fm_allow_system`）；非法主目录会被拒绝 |
 | 命令行 | `linuxbox fm token [有效期秒]`（输出 `{"ok":true,"token":"…","exp":…,"ttl":…}`；不带有效期复用有效令牌，指定则重新签发）、`linuxbox fm verify-token <令牌>`、`linuxbox fm nav`、`linuxbox fm list <路径> [hidden]`、`linuxbox fm read <路径>`、`linuxbox fm prefs [--home 路径] [--view list\|grid] [--hidden 0\|1] [--allow-system 0\|1]` |
 | CGI | `/cgi-bin/lbx-fm`（`/www/cgi-bin/lbx-fm` → `/www/linuxbox-filemgr-cgi`，导入 `/usr/libexec/linuxbox/filemgr.py`）：GET `nav` / `list` / `read` / `hex` / `raw` / `download` / `prefs` / `task`；POST `save` / `upload` / `mkdir` / `touch` / `rename` / `delete` / `chmod` / `copy` / `move` / `compress` / `extract` / `pkg`；流式上传下载，不把大文件整体读入内存 |
-| 页面 | 顶部导航扩为六列等宽（子系统 / 运行环境 / 沙箱 / 存储 / 定时任务 / 文件管理），带滑动指示条、`#tab=files` 记忆与深链；文件管理页含 Hero 概览、左侧快速访问 / 磁盘栏、路径与工具栏、面包屑、保护提示条、上传进度条、选择操作条、文件列表 / 图标网格；弹窗含编辑器、十六进制、预览、属性、设置、后台任务；浅色 / 深色主题与 390px 移动端适配（无横向溢出） |
+| 页面 | 顶部导航扩为六列等宽（子系统 / 运行环境 / 沙箱 / 存储 / 定时任务 / 文件管理），带滑动指示条、`#tab=files` 记忆与深链；文件管理页直接展示文件浏览卡片（无顶部 Hero 概览）、左侧快速访问 / 磁盘栏、路径与工具栏、面包屑、保护提示条、上传进度条、选择操作条、文件列表 / 图标网格；弹窗含编辑器、十六进制、预览、属性、设置、后台任务；浅色 / 深色主题与 390px 移动端适配（无横向溢出） |
 
 > 以下为历史版本的特性说明，点击标题展开查看：
 

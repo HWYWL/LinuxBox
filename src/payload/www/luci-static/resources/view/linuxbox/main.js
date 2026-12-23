@@ -1175,17 +1175,6 @@ function jbHeroSVG() {
 		'</svg>';
 }
 
-function hfmHeroSVG() {
-	return '<svg viewBox="0 0 48 48" width="44" height="44" role="img" aria-label="文件管理">' +
-		'<defs><linearGradient id="lbx-hfm-g" x1="0" y1="0" x2="1" y2="1">' +
-		'<stop offset="0" stop-color="#0D9488"/><stop offset="0.55" stop-color="#14B8A6"/><stop offset="1" stop-color="#22C55E"/>' +
-		'</linearGradient></defs>' +
-		'<rect x="2" y="2" width="44" height="44" rx="13" fill="url(#lbx-hfm-g)"/>' +
-		'<path d="M10 16.5c0-1.4 1.1-2.5 2.5-2.5h7.2c.8 0 1.5.35 2 .95l1.6 1.85h9.7c1.4 0 2.5 1.1 2.5 2.5v12.2c0 1.4-1.1 2.5-2.5 2.5h-20.5c-1.4 0-2.5-1.1-2.5-2.5z" fill="none" stroke="#ffffff" stroke-width="2.3" stroke-linejoin="round"/>' +
-		'<path d="M10 21.5h28" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" opacity="0.9"/>' +
-		'<path d="M17 28h12M17 32h8" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" opacity="0.9"/>' +
-		'</svg>';
-}
 
 function hfmIco(name) {
 	var p = {
@@ -3360,8 +3349,10 @@ return view.extend({
 		for (var d = 0; d < drives.length; d++) {
 			var dv = drives[d];
 			var pct = Math.max(0, Math.min(100, Number(dv.percent) || 0));
+			var dic = E('span', { 'class': 'lbx-hfm-di', 'aria-hidden': 'true' });
+			dic.innerHTML = hfmIco('mount');
 			var dtop = E('span', { 'class': 'lbx-hfm-disk-top' }, [
-				E('span', { 'class': 'lbx-hfm-disk-name' }, [ hfmIco('mount'), dv.name || dv.path ]),
+				E('span', { 'class': 'lbx-hfm-disk-name' }, [ dic, dv.name || dv.path ]),
 				E('span', { 'class': 'lbx-hfm-disk-pct' }, pct + '%')
 			]);
 			var dbar = E('div', { 'class': 'lbx-hfm-diskbar' }, [ E('i', { style: 'width:' + pct + '%' }) ]);
@@ -4444,18 +4435,6 @@ return view.extend({
 		this._hfmTaskId = null;
 		this._hfmTaskRefs = null;
 
-		var hero = E('div', { 'class': 'lbx-st-hero lbx-hfm-hero' }, [
-			E('span', { 'class': 'lbx-st-hero-ico lbx-hfm-hero-ico', 'aria-hidden': 'true' }),
-			E('div', { 'class': 'lbx-st-hero-txt' }, [
-				E('div', { 'class': 'lbx-st-hero-title' }, [ '文件管理 ', E('small', {}, 'FILE MANAGER') ]),
-				E('div', { 'class': 'lbx-st-hero-sub' }, '直接浏览与管理主机 OpenWrt 上的文件：列表 / 图标视图、文本编辑与十六进制查看、上传下载、图片 / PDF / 音视频预览、复制移动、压缩解压与 .ipk / .apk 软件包安装。系统目录默认只读保护；所有操作均在宿主以 root 权限执行，请谨慎操作。')
-			]),
-			E('div', { 'class': 'lbx-st-hero-chips' }, [
-				E('span', {}, '主机全盘'), E('span', {}, '在线编辑'), E('span', {}, '压缩解压'), E('span', {}, '软件包安装')
-			])
-		]);
-		try { hero.querySelector('.lbx-hfm-hero-ico').innerHTML = hfmHeroSVG(); } catch (e) { /* ignore */ }
-
 		el.hfmCount = E('span', { 'class': 'lbx-st-count lbx-hfm-where', id: 'lbx-hfm-count' }, '/');
 		el.hfmReload = E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-ghost', type: 'button', id: 'lbx-hfm-reload' }, '刷新');
 		el.hfmSettingsBtn = E('button', { 'class': 'lbx-btn lbx-btn-mini lbx-btn-ghost', type: 'button', id: 'lbx-hfm-settings' }, '设置');
@@ -4517,7 +4496,6 @@ return view.extend({
 			]),
 			el.hfmMain
 		]);
-		host.appendChild(hero);
 		host.appendChild(card);
 
 		/* 顶部按钮 */
@@ -11754,6 +11732,7 @@ html.lbx-page[data-lbx-theme="dark"] #lbx-root .lbx-jb-log { background: rgba(2,
 #lbx-root .lbx-hfm-disk-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; font-weight: 800; min-width: 0; }
 #lbx-root .lbx-hfm-disk-name { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #lbx-root .lbx-hfm-disk-name svg { flex: 0 0 auto; }
+#lbx-root .lbx-hfm-di { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; }
 #lbx-root .lbx-hfm-disk-pct { flex: 0 0 auto; font-size: 11px; font-weight: 800; color: var(--lbx-muted); font-variant-numeric: tabular-nums; }
 #lbx-root .lbx-hfm-diskbar { height: 5px; border-radius: 999px; background: var(--lbx-border); overflow: hidden; }
 #lbx-root .lbx-hfm-diskbar i { display: block; height: 100%; border-radius: 999px; background: var(--lbx-grad); }
