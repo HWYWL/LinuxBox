@@ -155,7 +155,7 @@
 | 维度 | 约束 |
 |---|---|
 | CPU / 内存 | `ZX279133` 2×Cortex-A53 @1.0 GHz（无 AES-CE）；512 MiB RAM / 413 MiB MemTotal、无 swap；`SR7011` 仅 256 MiB（compact 档） |
-| 持久化 | `/Plugin` 30 MiB JFFS2（4B8 初始可用约 22 MiB，硬守 ≥2.5 MiB）；无物理 USB 口部分机型；rootfs 只读；OTA 不保证保留 `/Plugin` |
+| 持久化 | `/Plugin` 30 MiB JFFS2（4B8 初始可用约 22 MiB，硬守 ≥2.5 MiB；星云 MAX 为 40 MiB）；无物理 USB 口的部分机型（如 256 MiB 内存的 SR6110 仅 5 MiB 可用闪存）；带 USB 机型可由 ZTEPlus USB 外置存储托管（见 8.6）；rootfs 只读；OTA 不保证保留 `/Plugin` |
 | 网络 | `iptables 1.4.13`（filter/nat/mangle，**无 nftables/ipset/TPROXY/TUN/TAP**）；`ip_forward=0` + FFE/NPU 硬件转发；出向 NAT 为 ZTE `FULLCONENAT` |
 | 内核隔离 | **仅 cgroup v1（memcg）**，无 cgroup v2；namespaces / overlayfs 未在文档中验证；无 RTC |
 | 用户态 | BusyBox 1.35（390+ applet，含 `xzcat/taskset/tc/flock`）；**无** uci/ubus/rpcd/LuCI、无 opkg/apk、无 python3 |
@@ -166,7 +166,7 @@
 
 | 现有标签 | 依赖 | 中兴原厂能否保留 | 重写建议 |
 |---|---|---|---|
-| 子系统（Ubuntu/Debian rootfs 沙箱） | chroot/netns/overlay、cgroup v2、数百 MB 存储 | **否**（22 MiB 存储 + 413 MiB 内存 + 只读 rootfs） | 放弃；最多在带 USB 的机型探索 Alpine minirootfs chroot（需真机内核验证） |
+| 子系统（Ubuntu/Debian rootfs 沙箱） | chroot/netns/overlay、cgroup v2、数百 MB 存储 | **否**（22 MiB 存储 + 413 MiB 内存 + 只读 rootfs）；**带 USB 机型存储不再否决**，见 8.6 | 无 USB 机型放弃；带 USB 机型可探索 Alpine minirootfs chroot（待真机内核验证） |
 | 运行环境 | opkg/apk/python3 安装器 | **否** | 放弃 |
 | 沙箱 | 隔离原语 + 存储 | **否 / 未知** | 放弃 |
 | 存储（数据卷 bind mount） | mount 命名空间 / fstab | **有限**（可 `mount --bind`，但 22 MiB 下价值低，且无 cgroup v2 限额） | 不做或仅做 USB 挂载/共享管理 |
@@ -194,3 +194,40 @@
 3. 是否接受「LinuxBox 以插件形态进入 ZTEPlus 市场（GitHub topic `zteplus-plugin`）」而非独立面板；
 4. 若坚持独立宿主（路径 ②），是否具备 4B8+ / 256M / Lite 三类真机用于验证与回滚测试。
 
+
+### 8.6 带 USB 机型的约束重估（「有些型号能插 USB」）
+
+> 依据：ZTEPlus v2.1+ USB 外置存储托管（Beta）文档（`docs/design/RPKG-V1.md`、`docs/PLUGIN-BETA.md`、`skills/zteplus-plugin-adapt/SKILL.md`、`docs/ROADMAP.md`）。结论均为纸面推演，未经中兴真机复测。
+
+**ZTEPlus 侧的 USB 能力（Beta）**：只读解析 `/proc/mounts` 发现可移动卷，绝不 `umount`、不改原厂挂载；绑定只在卷根建隔离 `.zteplus/` + 随机 `volume-id`，插件包与 `data/` 落在 `.zteplus/plugins/<id>/`。USB 目标下包体上限 128 MiB / 展开 256 MiB / 卷保留 ≥64 MiB；`manifest.requires.storage` 三档 `any` / `usb_preferred` / `usb_required`；注入 `RPKG_USB_DIR`、`RPKG_USB_DATA_DIR`；FAT32/exFAT/NTFS 或 `noexec` 卷由宿主把入口二进制按 SHA-256 暂存到 tmpfs `.exec-cache/` 执行；热拔出/安全弹出 → `waiting_usb` / `usb_detached`（不触发崩溃退避）；市场按 `zteplus-usb` / `zteplus-cat-storage` 标注「需 USB 存储」。已知带 USB 机型：星云 MAX（SR1010，USB 3.0，`/Plugin` 40 MiB）、问天 BE7200 系列；无 USB 的 256 MiB 机型：巡天 AX3000 Pro+（SR6110，5 MiB 可用闪存）。
+
+**USB 对三条路径的重估**
+
+| 路径 | USB 前瓶颈 | USB 后变化 | 结论是否改变 |
+|---|---|---|---|
+| ① 插件化（文件管理/定时任务） | 内存 16–96 MiB 档、同源 iframe CSP、宿主 Beta 契约；存储不紧（首包 <3 MB，22 MiB 装得下） | 数据目录、上传/解压临时区、归档与日志可落 `RPKG_USB_DATA_DIR`；manifest 标 `usb_preferred` 即「有 USB 落 USB、无 USB 回退 /Plugin」 | **不变，仍推荐** |
+| ② 独立宿主重写 | 4–6 个月工作量、与 ZTEPlus 正面重叠、宿主 3.73 MB 压缩包本已放得下 | 无变化（USB 解决的不是它的瓶颈） | **不变，仍不推荐** |
+| ③ 子系统 / 沙箱迁移 | 22 MiB 存储直接否决 | **存储不再否决**：Alpine minirootfs（压缩约 8 MB / 展开约 50 MB）可放 USB（256 MiB 展开上限、64 MiB 底线内） | **由「不可行」→「带 USB 机型的窄场景待验证」** |
+
+**USB 解不掉的限制**（决定 ③ 仍然只是可选探索，不是主线）
+
+| 限制 | 说明 |
+|---|---|
+| 内存 | 413 MiB MemTotal、无 swap，RAM 与宿主/插件共享；chroot 常驻 + python3 约 30–60 MiB，须用 cgroup v1 `memory.limit_in_bytes` 兜底。U 盘做 swap 不推荐（USB 2.0 随机 IO 差 + 写寿命） |
+| 内核能力 | `chroot` / `mount --bind` 有 root 即可；`netns` / `veth` / `overlayfs` / `TUN` 取决于原厂内核编译项，且**无 kmod 加载链路**，Alpine 自带模块与中兴内核不匹配，「网络命名空间隔离」大概率仍不可得 |
+| CPU | 2×A53 @1.0 GHz、无 AES-CE；prebuilt 可跑，编译须在 PC 交叉 |
+| 机型覆盖 | 无 USB 的 256 MiB 机型（SR6110 / SR7011）覆盖不到；若做 ③ 必须 `requires.storage: "usb_required"`，市场会标「需 USB 存储」，不能作为全系卖点 |
+| USB 托管仍是 Beta | 绑定/迁移/弹出/日志归档是宿主行为；插件须处理 `waiting_usb` / `usb_detached` / `SIGTERM`、`noexec`、自解压走 `${RPKG_RUNTIME_DIR}`，且冷启动 U 盘未接入时不能报 failed |
+
+**若推进 ③，真机先验清单（每项 1 条命令，成本极低）**
+
+1. `cat /proc/filesystems | grep -E 'overlay|fuse'`；`zcat /proc/config.gz | grep -E 'CONFIG_(USER_NS|NET_NS|OVERLAY_FS|TUN|VETH|SWAP)'`（无 `config.gz` 则查 `/proc/kallsyms` 符号）
+2. `unshare -m -p -n true`、`mount --bind /tmp /mnt`、`chroot /mnt/usb/<rootfs> /bin/sh` 三条逐一试跑
+3. `cat /sys/fs/cgroup/memory/memory.limit_in_bytes` 可写；`free -m` 实测余量
+4. U 盘顺序读速（区分 USB 2.0 机型与星云 MAX 的 USB 3.0）
+
+**修订后的建议**
+
+- **主线不变**：先做 ①「文件管理」RPKG 插件，不依赖 USB、全系可装；manifest 用 `requires.storage: "usb_preferred"`，`RPKG_USB_DATA_DIR` 判空后再用，无 USB 自动回退 `/Plugin`。
+- **可选第二曲线（仅带 USB 机型）**：插件内做「USB 工作区」——USB 上的 Alpine minirootfs + 目录挂载 + 文档/下载/备份，把 LinuxBox 的「子系统」标签以 USB 外设形态保留下来，且不占 22 MiB 闪存。**前置条件是真机内核清单全部通过**，未通过则不做。
+- ②（独立宿主重写）结论不变：不推荐。
