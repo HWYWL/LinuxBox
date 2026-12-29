@@ -1,0 +1,520 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// ---------- 测试辅助 ----------
+
+type apiResp struct {
+	status int
+	body   map[string]any
+	raw    []byte
+	header http.Header
+}
+
+func doReq(t *testing.T, method, url string, body any) apiResp {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, url, r)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	out := apiResp{status: resp.StatusCode, raw: raw, header: resp.Header}
+	_ = json.Unmarshal(raw, &out.body)
+	return out
+}
+
+func newTestServer(t *testing.T, mutate func(*Config)) (*httptest.Server, string, Config) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := Config{
+		PkgDir:     filepath.Join(dir, ".pkg"),
+		DataDir:    filepath.Join(dir, "data"),
+		StartPath:  dir,
+		ShowHidden: true,
+		MaxEditKB:  defaultMaxKB,
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	if err := os.MkdirAll(cfg.PkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewServer(cfg).Handler())
+	t.Cleanup(srv.Close)
+	return srv, dir, cfg
+}
+
+func mustOK(t *testing.T, r apiResp, what string) {
+	t.Helper()
+	if r.status != http.StatusOK {
+		t.Fatalf("%s: status=%d body=%s", what, r.status, string(r.raw))
+	}
+	if ok, _ := r.body["ok"].(bool); !ok {
+		t.Fatalf("%s: ok!=true body=%s", what, string(r.raw))
+	}
+}
+
+// ---------- 纯逻辑 ----------
+
+func TestCheckMutation(t *testing.T) {
+	cases := []struct {
+		op     string
+		path   string
+		extra  []string
+		ro     bool
+		denied bool
+	}{
+		{"delete", "/", nil, false, true},
+		{"delete", "/etc", nil, false, true},
+		{"delete", "/tmp", nil, false, true},
+		{"rename", "/usr", nil, false, true},
+		{"delete", "/status", nil, false, true},
+		{"delete", "/etc/passwd", nil, false, false},
+		{"write", "/etc/config/network", nil, false, false},
+		{"write", "/etc/init.d/foo", nil, false, false},
+		{"mkdir", "/tmp/newdir", nil, false, false},
+		{"write", "/proc/sys/net/ipv4/ip_forward", nil, false, true},
+		{"write", "/sys/class/net", nil, false, true},
+		{"write", "/dev/null", nil, false, true},
+		{"delete", "/Plugin/x", nil, false, true},
+		{"upload", "/Plugin/linuxbox-filemgr", nil, false, true},
+		{"write", "/opt/pkg/bin/x", []string{"/opt/pkg"}, false, true},
+		{"write", "/opt/pkg2/bin/x", []string{"/opt/pkg"}, false, false},
+		{"write", "/etc/x", nil, true, true},
+		{"write", "/etc/x", nil, false, false},
+		{"write", "", nil, false, true},
+		{"write", "relative/path", nil, false, true},
+	}
+	for _, c := range cases {
+		got := checkMutation(c.op, c.path, c.extra, c.ro)
+		if (got != "") != c.denied {
+			t.Errorf("checkMutation(%q,%q,extra=%v,ro=%v)=%q, want denied=%v", c.op, c.path, c.extra, c.ro, got, c.denied)
+		}
+	}
+}
+
+func TestSanitizeUploadName(t *testing.T) {
+	cases := map[string]string{
+		"a.txt":            "a.txt",
+		"../../etc/passwd": "passwd",
+		`C:\evil\x.txt`:    "x.txt",
+		"dir/":             "dir",
+		"..":               "",
+		".":                "",
+		"":                 "",
+		"  ":               "",
+		"a\x00b":           "",
+	}
+	for in, want := range cases {
+		if got := sanitizeUploadName(in); got != want {
+			t.Errorf("sanitizeUploadName(%q)=%q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestListDirSortFilterPage(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"b.txt", "A.txt", ".hidden", "z.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entries, total, err := listDir(dir, true, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 5 || len(entries) != 5 {
+		t.Fatalf("total=%d len=%d, want 5", total, len(entries))
+	}
+	// 目录在前，其余按名称不区分大小写升序
+	if !entries[0].IsDir || entries[0].Name != "sub" {
+		t.Fatalf("first entry = %+v, want dir sub", entries[0])
+	}
+	names := []string{entries[1].Name, entries[2].Name, entries[3].Name, entries[4].Name}
+	if strings.Join(names, ",") != ".hidden,A.txt,b.txt,z.txt" {
+		t.Fatalf("names = %v", names)
+	}
+
+	entries, total, _ = listDir(dir, false, 0, 0)
+	if total != 4 || len(entries) != 4 {
+		t.Fatalf("hidden off: total=%d len=%d, want 4", total, len(entries))
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name, ".") {
+			t.Fatalf("hidden entry leaked: %s", e.Name)
+		}
+	}
+
+	entries, total, _ = listDir(dir, true, 1, 2)
+	if total != 5 || len(entries) != 2 || entries[0].Name != ".hidden" || entries[1].Name != "A.txt" {
+		t.Fatalf("page: total=%d entries=%+v", total, entries)
+	}
+
+	entries, total, _ = listDir(dir, true, 99, 2)
+	if total != 5 || len(entries) != 0 {
+		t.Fatalf("offset beyond: total=%d len=%d", total, len(entries))
+	}
+}
+
+func TestConfigFromEnvAndMainJSON(t *testing.T) {
+	dir := t.TempDir()
+	cfgDir := filepath.Join(dir, "cfg")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mj := `{"start_path":` + `"` + strings.ReplaceAll(dir, `\`, `\\`) + `"` + `,"show_hidden":false,"max_edit_kb":64,"readonly":true}`
+	if err := os.WriteFile(filepath.Join(cfgDir, "main.json"), []byte(mj), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RPKG_ADMIN_PORT", "18001")
+	t.Setenv("LBX_LISTEN", "")
+	t.Setenv("LBX_START_PATH", "")
+	t.Setenv("LBX_MAX_EDIT_KB", "")
+	t.Setenv("RPKG_CONFIG_DIR", cfgDir)
+	t.Setenv("RPKG_PKG_DIR", filepath.Join(dir, "pkg"))
+	t.Setenv("RPKG_USB_DATA_DIR", filepath.Join(dir, "usbdata"))
+	t.Setenv("RPKG_VERSION", "0.1.0")
+
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != "127.0.0.1:18001" {
+		t.Errorf("Listen=%q", cfg.Listen)
+	}
+	if cfg.ShowHidden || !cfg.ReadOnly || cfg.MaxEditKB != 64 {
+		t.Errorf("config from main.json not applied: %+v", cfg)
+	}
+	if filepath.Clean(cfg.StartPath) != filepath.Clean(dir) {
+		t.Errorf("StartPath=%q want %q", cfg.StartPath, dir)
+	}
+	if cfg.USBDataDir == "" {
+		t.Errorf("USBDataDir should be read from env")
+	}
+}
+
+// ---------- HTTP 接口 ----------
+
+func TestAPIHealthMetaStatic(t *testing.T) {
+	srv, dir, _ := newTestServer(t, nil)
+
+	r := doReq(t, "GET", srv.URL+"/api/health", nil)
+	mustOK(t, r, "health")
+	if r.body["id"] != pluginID {
+		t.Fatalf("health id=%v", r.body["id"])
+	}
+
+	r = doReq(t, "GET", srv.URL+"/api/meta", nil)
+	mustOK(t, r, "meta")
+	if filepath.ToSlash(dir) != r.body["startPath"] {
+		t.Fatalf("meta startPath=%v want %v", r.body["startPath"], filepath.ToSlash(dir))
+	}
+	roots, _ := r.body["roots"].([]any)
+	if len(roots) == 0 {
+		t.Fatalf("meta roots empty")
+	}
+
+	r = doReq(t, "GET", srv.URL+"/", nil)
+	if r.status != 200 || !strings.Contains(string(r.raw), "LinuxBox 文件管理") {
+		t.Fatalf("index: status=%d body=%s", r.status, string(r.raw))
+	}
+	if ct := r.header.Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Fatalf("index content-type=%q", ct)
+	}
+	if strings.Contains(string(r.raw), "<script>") {
+		t.Fatalf("index.html 不允许内联脚本")
+	}
+
+	r = doReq(t, "GET", srv.URL+"/app.js", nil)
+	if r.status != 200 || !strings.Contains(string(r.raw), "linuxbox-filemgr") {
+		t.Fatalf("app.js: status=%d", r.status)
+	}
+	r = doReq(t, "GET", srv.URL+"/style.css", nil)
+	if r.status != 200 || !strings.Contains(r.header.Get("Content-Type"), "text/css") {
+		t.Fatalf("style.css: status=%d ct=%q", r.status, r.header.Get("Content-Type"))
+	}
+
+	r = doReq(t, "GET", srv.URL+"/api/does-not-exist", nil)
+	if r.status != 404 || r.body["error"] != "not_found" {
+		t.Fatalf("unknown api: status=%d body=%s", r.status, string(r.raw))
+	}
+}
+
+func TestAPICRUD(t *testing.T) {
+	srv, dir, _ := newTestServer(t, nil)
+	d := filepath.ToSlash(dir)
+
+	// list 起始目录
+	r := doReq(t, "GET", srv.URL+"/api/list?path="+d, nil)
+	mustOK(t, r, "list")
+	if r.body["path"] != d {
+		t.Fatalf("list path=%v want %v", r.body["path"], d)
+	}
+
+	// mkdir
+	sub := filepath.Join(dir, "子目录")
+	r = doReq(t, "POST", srv.URL+"/api/mkdir", map[string]any{"path": sub})
+	mustOK(t, r, "mkdir")
+	r = doReq(t, "POST", srv.URL+"/api/mkdir", map[string]any{"path": sub})
+	if r.status != 409 || r.body["error"] != "exists" {
+		t.Fatalf("mkdir dup: status=%d body=%s", r.status, string(r.raw))
+	}
+
+	// write → read
+	fileA := filepath.Join(sub, "a.txt")
+	content := "你好，LinuxBox\nline2\n"
+	r = doReq(t, "POST", srv.URL+"/api/write", map[string]any{"path": fileA, "content": content})
+	mustOK(t, r, "write")
+	if int(r.body["size"].(float64)) != len(content) {
+		t.Fatalf("write size=%v want %d", r.body["size"], len(content))
+	}
+	r = doReq(t, "GET", srv.URL+"/api/read?path="+filepath.ToSlash(fileA), nil)
+	mustOK(t, r, "read")
+	if r.body["content"] != content {
+		t.Fatalf("read content=%q", r.body["content"])
+	}
+	// write 不允许写到不存在父目录
+	r = doReq(t, "POST", srv.URL+"/api/write", map[string]any{"path": filepath.Join(dir, "nope", "x.txt"), "content": "x"})
+	if r.status != 404 || r.body["error"] != "parent_not_found" {
+		t.Fatalf("write missing parent: status=%d body=%s", r.status, string(r.raw))
+	}
+	// 文件列表里应包含 a.txt
+	r = doReq(t, "GET", srv.URL+"/api/list?path="+filepath.ToSlash(sub)+"&show_hidden=1", nil)
+	mustOK(t, r, "list sub")
+	entries := r.body["entries"].([]any)
+	found := false
+	for _, it := range entries {
+		m := it.(map[string]any)
+		if m["name"] == "a.txt" && m["kind"] == "file" && m["isDir"] == false {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("a.txt not in listing: %s", string(r.raw))
+	}
+
+	// rename
+	fileB := filepath.Join(sub, "b.txt")
+	r = doReq(t, "POST", srv.URL+"/api/rename", map[string]any{"from": fileA, "to": fileB})
+	mustOK(t, r, "rename")
+	if _, err := os.Stat(fileA); !os.IsNotExist(err) {
+		t.Fatalf("old path still exists")
+	}
+	// 目标已存在：不覆盖 → 409；覆盖 → 200
+	fileC := filepath.Join(sub, "c.txt")
+	doReq(t, "POST", srv.URL+"/api/write", map[string]any{"path": fileC, "content": "C"})
+	r = doReq(t, "POST", srv.URL+"/api/rename", map[string]any{"from": fileC, "to": fileB})
+	if r.status != 409 || r.body["error"] != "exists" {
+		t.Fatalf("rename exists: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "POST", srv.URL+"/api/rename", map[string]any{"from": fileC, "to": fileB, "overwrite": true})
+	mustOK(t, r, "rename overwrite")
+	got, _ := os.ReadFile(fileB)
+	if string(got) != "C" {
+		t.Fatalf("after overwrite content=%q", string(got))
+	}
+	// 目录不能移进自身内部
+	r = doReq(t, "POST", srv.URL+"/api/rename", map[string]any{"from": sub, "to": filepath.Join(sub, "inner", "x")})
+	if r.status != 400 || r.body["error"] != "invalid_target" {
+		t.Fatalf("rename into self: status=%d body=%s", r.status, string(r.raw))
+	}
+
+	// download
+	r = doReq(t, "GET", srv.URL+"/api/download?path="+filepath.ToSlash(fileB), nil)
+	if r.status != 200 || string(r.raw) != "C" {
+		t.Fatalf("download: status=%d body=%q", r.status, string(r.raw))
+	}
+	if cd := r.header.Get("Content-Disposition"); !strings.HasPrefix(cd, "attachment") {
+		t.Fatalf("download Content-Disposition=%q", cd)
+	}
+
+	// delete
+	r = doReq(t, "POST", srv.URL+"/api/delete", map[string]any{"paths": []string{filepath.ToSlash(fileB)}})
+	mustOK(t, r, "delete")
+	r = doReq(t, "POST", srv.URL+"/api/delete", map[string]any{"paths": []string{filepath.ToSlash(fileB)}})
+	if r.status != 207 {
+		t.Fatalf("delete missing: status=%d body=%s", r.status, string(r.raw))
+	}
+	res := r.body["results"].([]any)[0].(map[string]any)
+	if res["error"] != "not_found" {
+		t.Fatalf("delete missing result=%v", res)
+	}
+}
+
+func TestAPIUpload(t *testing.T) {
+	srv, dir, _ := newTestServer(t, nil)
+
+	upload := func(query string, files map[string]string) apiResp {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		for name, body := range files {
+			fw, err := mw.CreateFormFile("file", name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = fw.Write([]byte(body))
+		}
+		_ = mw.Close()
+		req, _ := http.NewRequest("POST", srv.URL+"/api/upload?"+query, &buf)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		out := apiResp{status: resp.StatusCode, raw: raw, header: resp.Header}
+		_ = json.Unmarshal(raw, &out.body)
+		return out
+	}
+
+	pathQ := "path=" + filepath.ToSlash(dir)
+	r := upload(pathQ, map[string]string{"u1.txt": "one", "../../evil.txt": "two"})
+	mustOK(t, r, "upload")
+	if len(r.body["uploaded"].([]any)) != 2 {
+		t.Fatalf("uploaded=%s", string(r.raw))
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "u1.txt")); err != nil || string(b) != "one" {
+		t.Fatalf("u1.txt not written: %v %q", err, string(b))
+	}
+	// 路径穿越文件名必须被清洗到目标目录内
+	if _, err := os.Stat(filepath.Join(dir, "evil.txt")); err != nil {
+		t.Fatalf("sanitized evil.txt missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "evil.txt")); err == nil {
+		t.Fatalf("upload escaped target directory")
+	}
+
+	// 同名不覆盖 → 207 exists
+	r = upload(pathQ, map[string]string{"u1.txt": "NEW"})
+	if r.status != 207 {
+		t.Fatalf("upload conflict: status=%d body=%s", r.status, string(r.raw))
+	}
+	failed := r.body["failed"].([]any)
+	if len(failed) != 1 || failed[0].(map[string]any)["error"] != "exists" {
+		t.Fatalf("conflict failed=%v", failed)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "u1.txt")); string(b) != "one" {
+		t.Fatalf("u1.txt should be unchanged, got %q", string(b))
+	}
+
+	// overwrite=1 → 200
+	r = upload(pathQ+"&overwrite=1", map[string]string{"u1.txt": "NEW"})
+	mustOK(t, r, "upload overwrite")
+	if b, _ := os.ReadFile(filepath.Join(dir, "u1.txt")); string(b) != "NEW" {
+		t.Fatalf("overwrite failed, got %q", string(b))
+	}
+}
+
+func TestAPIReadLimitsAndBinary(t *testing.T) {
+	srv, dir, _ := newTestServer(t, func(c *Config) { c.MaxEditKB = 1 }) // 1 KiB 上限
+
+	// 二进制
+	bin := filepath.Join(dir, "bin.dat")
+	if err := os.WriteFile(bin, []byte{0x01, 0x00, 0x02, 0xff}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := doReq(t, "GET", srv.URL+"/api/read?path="+filepath.ToSlash(bin), nil)
+	if r.status != 415 || r.body["error"] != "binary" {
+		t.Fatalf("binary read: status=%d body=%s", r.status, string(r.raw))
+	}
+
+	// 超过上限（2 KiB）
+	big := filepath.Join(dir, "big.txt")
+	if err := os.WriteFile(big, bytes.Repeat([]byte("a"), 2048), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = doReq(t, "GET", srv.URL+"/api/read?path="+filepath.ToSlash(big), nil)
+	if r.status != 413 || r.body["error"] != "too_large" {
+		t.Fatalf("big read: status=%d body=%s", r.status, string(r.raw))
+	}
+	// 写入超过上限
+	r = doReq(t, "POST", srv.URL+"/api/write", map[string]any{"path": filepath.Join(dir, "big2.txt"), "content": strings.Repeat("b", 3000)})
+	if r.status != 413 || r.body["error"] != "too_large" {
+		t.Fatalf("big write: status=%d body=%s", r.status, string(r.raw))
+	}
+	// 下载不受编辑上限限制
+	r = doReq(t, "GET", srv.URL+"/api/download?path="+filepath.ToSlash(big), nil)
+	if r.status != 200 || len(r.raw) != 2048 {
+		t.Fatalf("big download: status=%d len=%d", r.status, len(r.raw))
+	}
+
+	// 写入 base64
+	dst := filepath.Join(dir, "b64.txt")
+	r = doReq(t, "POST", srv.URL+"/api/write", map[string]any{"path": dst, "content": "aGVsbG8=", "encoding": "base64"})
+	mustOK(t, r, "write base64")
+	if b, _ := os.ReadFile(dst); string(b) != "hello" {
+		t.Fatalf("base64 write got %q", string(b))
+	}
+}
+
+func TestAPIProtectionAndReadonly(t *testing.T) {
+	srv, _, _ := newTestServer(t, nil)
+
+	// 受保护目录：即使通过接口提交也逐项拒绝（207 + forbidden）
+	r := doReq(t, "POST", srv.URL+"/api/delete", map[string]any{"paths": []string{"/etc", "/"}})
+	if r.status != 207 {
+		t.Fatalf("delete protected: status=%d body=%s", r.status, string(r.raw))
+	}
+	for _, it := range r.body["results"].([]any) {
+		m := it.(map[string]any)
+		if m["ok"] == true || m["error"] != "forbidden" {
+			t.Fatalf("protected delete should be forbidden: %v", m)
+		}
+	}
+	// 系统虚拟文件系统禁止写入
+	r = doReq(t, "POST", srv.URL+"/api/write", map[string]any{"path": "/proc/lbx-test", "content": "x"})
+	if r.status != 403 || r.body["error"] != "forbidden" {
+		t.Fatalf("write /proc: status=%d body=%s", r.status, string(r.raw))
+	}
+
+	// 只读模式：所有写操作 403
+	srv2, dir2, _ := newTestServer(t, func(c *Config) { c.ReadOnly = true })
+	r = doReq(t, "POST", srv2.URL+"/api/mkdir", map[string]any{"path": filepath.Join(dir2, "x")})
+	if r.status != 403 || r.body["error"] != "forbidden" {
+		t.Fatalf("readonly mkdir: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "POST", srv2.URL+"/api/write", map[string]any{"path": filepath.Join(dir2, "a.txt"), "content": "x"})
+	if r.status != 403 || r.body["error"] != "forbidden" {
+		t.Fatalf("readonly write: status=%d body=%s", r.status, string(r.raw))
+	}
+	// 只读模式仍可读
+	r = doReq(t, "GET", srv2.URL+"/api/list?path="+filepath.ToSlash(dir2), nil)
+	mustOK(t, r, "readonly list")
+	if r.body["readonly"] != true {
+		t.Fatalf("list readonly=%v", r.body["readonly"])
+	}
+}

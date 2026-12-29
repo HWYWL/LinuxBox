@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>LinuxBox 文件管理</title>
+  <link rel="stylesheet" href="/api/v1/rpkg-sdk/theme.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="/api/v1/rpkg-sdk/bridge.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="fm-wrap">
+    <header class="fm-head">
+      <div class="fm-title">
+        <span class="fm-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4.2l2 2.2h6.8A2.5 2.5 0 0 1 21 9.7v7.8A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-10z"/></svg>
+        </span>
+        <div class="fm-title-text">
+          <h1>文件管理</h1>
+          <p id="fm-sub" class="fm-sub">LinuxBox · RPKG 插件</p>
+        </div>
+        <span id="fm-mode" class="badge muted" hidden>只读模式</span>
+      </div>
+      <div id="fm-roots" class="fm-roots" aria-label="快捷目录"></div>
+    </header>
+
+    <section class="fm-card">
+      <div class="fm-bar">
+        <button id="fm-up" class="btn" type="button" title="上一级">↑ 上级</button>
+        <div class="fm-crumbwrap">
+          <nav id="fm-crumb" class="fm-crumb" aria-label="当前路径"></nav>
+          <div id="fm-selbar" class="fm-selbar" hidden>
+            <span id="fm-selinfo" class="fm-selinfo"></span>
+            <span class="fm-grow"></span>
+            <button id="fm-seldel" class="btn danger" type="button">删除所选</button>
+            <button id="fm-selclear" class="btn ghost" type="button">取消选择</button>
+          </div>
+        </div>
+        <div class="fm-actions">
+          <button id="fm-newdir" class="btn" type="button">新建文件夹</button>
+          <button id="fm-newfile" class="btn" type="button">新建文件</button>
+          <button id="fm-upload" class="btn primary" type="button">上传</button>
+          <input id="fm-file" type="file" multiple hidden>
+          <button id="fm-refresh" class="btn ghost" type="button" title="刷新">刷新</button>
+        </div>
+      </div>
+
+      <div id="fm-msg" class="hint fm-msg" hidden></div>
+
+      <div class="fm-tablewrap">
+        <table class="fm-table">
+          <thead>
+            <tr>
+              <th class="fm-col-chk"><input id="fm-chkall" type="checkbox" aria-label="全选"></th>
+              <th class="fm-col-name">名称</th>
+              <th class="fm-col-size">大小</th>
+              <th class="fm-col-mode">权限</th>
+              <th class="fm-col-time">修改时间</th>
+              <th class="fm-col-ops">操作</th>
+            </tr>
+          </thead>
+          <tbody id="fm-list"></tbody>
+        </table>
+        <div id="fm-empty" class="fm-empty" hidden>空目录</div>
+      </div>
+      <div class="fm-foot">
+        <span id="fm-stat"></span>
+        <span class="fm-grow"></span>
+        <span id="fm-disk"></span>
+      </div>
+    </section>
+  </main>
+
+  <!-- 文本编辑 / 查看弹窗 -->
+  <div id="fm-editor" class="fm-mask" hidden>
+    <div class="fm-dialog fm-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="fm-editor-title">
+      <div class="fm-dialog-head">
+        <div class="fm-dialog-titles">
+          <h2 id="fm-editor-title">编辑文件</h2>
+          <p id="fm-editor-path" class="fm-muted fm-ellipsis"></p>
+        </div>
+        <span id="fm-editor-badge" class="badge muted">未修改</span>
+        <button id="fm-editor-x" class="fm-x" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div id="fm-editor-body" class="fm-editor-body"></div>
+      <div class="fm-dialog-foot">
+        <span id="fm-editor-info" class="fm-muted fm-ellipsis"></span>
+        <span class="fm-grow"></span>
+        <a id="fm-editor-dl" class="btn" href="#" download>下载</a>
+        <button id="fm-editor-close" class="btn" type="button">关闭</button>
+        <button id="fm-editor-save" class="btn primary" type="button">保存</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

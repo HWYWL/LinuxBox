@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "sections": [
+    {
+      "id": "general",
+      "title": "文件管理设置",
+      "fields": [
+        {
+          "key": "start_path",
+          "label": "默认打开目录",
+          "type": "text",
+          "default": "/",
+          "placeholder": "/"
+        },
+        {
+          "key": "show_hidden",
+          "label": "显示隐藏文件（以 . 开头）",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "key": "max_edit_kb",
+          "label": "在线编辑大小上限（KiB，1–4096）",
+          "type": "integer",
+          "default": 512
+        },
+        {
+          "key": "readonly",
+          "label": "只读模式（禁止写入、上传、重命名与删除）",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    }
+  ]
+}

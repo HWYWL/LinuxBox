@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "id": "linuxbox-filemgr",
+  "name": "LinuxBox 文件管理",
+  "version": "0.1.0",
+  "revision": 1,
+  "min_host_version": "2.1.0",
+  "description": "LinuxBox 文件管理的 ZTEPlus RPKG 插件版：Go 零依赖静态二进制 + 内嵌前端，支持浏览、上传/下载、文本在线编辑、新建、重命名与删除，数据目录可自动落到已绑定的 USB 存储。",
+  "icon": "assets/icon.svg",
+  "author": "HWYWL",
+  "homepage": "https://github.com/HWYWL/LinuxBox",
+  "arch": "arm64",
+  "kind": "service",
+  "entry": "bin/linuxbox-filemgr",
+  "entry_mode": "xz_runtime",
+  "restart": "on_failure",
+  "memory_mb": 24,
+  "cpu_affinity": "auto",
+  "requires": {
+    "min_ram_mb": 0,
+    "storage": "usb_preferred"
+  },
+  "web_ui": {
+    "auto_port": true,
+    "path": "/",
+    "mount": "menu",
+    "title": "文件管理"
+  },
+  "healthcheck": {
+    "http_path": "/api/health",
+    "interval_s": 30,
+    "timeout_s": 3,
+    "retries": 3
+  },
+  "mcp": {
+    "expose_status": true
+  }
+}

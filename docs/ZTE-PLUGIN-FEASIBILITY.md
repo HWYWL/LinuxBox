@@ -231,3 +231,19 @@
 - **主线不变**：先做 ①「文件管理」RPKG 插件，不依赖 USB、全系可装；manifest 用 `requires.storage: "usb_preferred"`，`RPKG_USB_DATA_DIR` 判空后再用，无 USB 自动回退 `/Plugin`。
 - **可选第二曲线（仅带 USB 机型）**：插件内做「USB 工作区」——USB 上的 Alpine minirootfs + 目录挂载 + 文档/下载/备份，把 LinuxBox 的「子系统」标签以 USB 外设形态保留下来，且不占 22 MiB 闪存。**前置条件是真机内核清单全部通过**，未通过则不做。
 - ②（独立宿主重写）结论不变：不推荐。
+
+### 8.7 骨架落地记录（2026-12-29，路径 ①）
+
+已在 `zte` 分支新增 **`zte/linuxbox-filemgr/`**（`v0.1.0`）：Go 标准库零依赖后端 + `go:embed` 内嵌前端 + `build.py` 打 RPKG（`entry_mode: xz_runtime`、`web_ui.auto_port`、`requires.storage: usb_preferred`、`healthcheck: /api/health`、`ui-schema.json` 4 项配置）。
+
+| 项目 | 结果 |
+|---|---|
+| 包体 | `linuxbox-filemgr-arm64.rpkg` **1,976,320 B**（未压缩 tar；原始二进制 6.42 MB → xz dict=2 MiB 后 1.96 MB，30.5%） |
+| 依赖 | 纯 Go 标准库（`CGO_ENABLED=0`，linux/arm64 静态），无 python3 / uci / opkg；`/Plugin` 22 MiB 可用空间下占 1.9 MB |
+| 运行内存 | 空载 VmRSS ≈ **7.8 MB**（`memory_mb: 24`，落在插件内存池最小档内） |
+| 接口 | list / read / write（原子写入、保留权限位）/ download / mkdir / rename / delete（逐项结果 207）/ upload（多文件、同名 207 可确认覆盖、文件名穿越清洗）/ meta / health |
+| 保护 | `/proc` `/sys` `/dev` `/Plugin` `/status` 子树禁改；系统顶层目录禁删改；`RPKG_PKG_DIR` 保护；`readonly` 模式；`/etc` 普通文件可编辑 |
+| 验证 | `go test ./...` 通过；OpenWrt aarch64 测试机按 RPKG 环境变量独立运行 **55/55 PASS**（含 `tar -xf` 解包、`xz -t`、`main.json` 生效）；Playwright 经 `/api/v1/rpkg-ui/linuxbox-filemgr/` 反代前缀 + 宿主 `theme.css`/`bridge.js` **53/53 PASS**（亮/暗主题、上传、编辑、批量删除等） |
+| 未覆盖 | 真实中兴原厂固件 + ZTEPlus 宿主内安装/反代/热拔出联调；签名与 Release；搜索/压缩解压/图片预览；Lite(armv5) 变体 |
+
+说明见 `zte/linuxbox-filemgr/README.md`；下一步按 8.5 清单在带 USB 的中兴真机上装 ZTEPlus 宿主（≥ v2.2）后安装本包联调。
