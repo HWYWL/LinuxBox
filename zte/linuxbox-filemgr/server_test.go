@@ -5,13 +5,16 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -117,6 +120,13 @@ func TestCheckMutation(t *testing.T) {
 		{"write", "/etc/x", nil, false, false},
 		{"write", "", nil, false, true},
 		{"write", "relative/path", nil, false, true},
+		{"chmod", "/etc", nil, false, true},
+		{"chmod", "/tmp", nil, false, true},
+		{"chmod", "/", nil, false, true},
+		{"chmod", "/proc/1", nil, false, true},
+		{"chmod", "/etc/passwd", nil, false, false},
+		{"chmod", "/opt/pkg", []string{"/opt/pkg"}, false, true},
+		{"chmod", "/etc/passwd", nil, true, true},
 	}
 	for _, c := range cases {
 		got := checkMutation(c.op, c.path, c.extra, c.ro)
@@ -845,5 +855,339 @@ func TestAPIArchiveExtract(t *testing.T) {
 	r = doReq(t, "POST", srv2.URL+"/api/archive", map[string]any{"paths": []string{filepath.ToSlash(filepath.Join(dir2, "a.txt"))}, "dest": filepath.ToSlash(filepath.Join(dir2, "a.zip"))})
 	if r.status != 403 || r.body["error"] != "forbidden" {
 		t.Fatalf("readonly archive: status=%d body=%s", r.status, string(r.raw))
+	}
+}
+
+// ---------- chmod ----------
+
+func TestParseModeValue(t *testing.T) {
+	okCases := map[string]uint32{
+		`"644"`:  0o644,
+		`"0644"`: 0o644,
+		`"755"`:  0o755,
+		`"0755"`: 0o755,
+		`"4755"`: 0o4755,
+		`"1777"`: 0o1777,
+		`"600"`:  0o600,
+		`644`:    0o644,
+		`755`:    0o755,
+		`"0"`:    0,
+	}
+	for raw, want := range okCases {
+		got, ok := parseModeValue(json.RawMessage(raw))
+		if !ok || got != want {
+			t.Errorf("parseModeValue(%s)=(%o,%v), want %o", raw, got, ok, want)
+		}
+	}
+	for _, raw := range []string{``, `null`, `""`, `"999"`, `"78"`, `"abc"`, `"07777"`, `"12345"`, `"-1"`, `true`, `"0x1ff"`} {
+		if got, ok := parseModeValue(json.RawMessage(raw)); ok {
+			t.Errorf("parseModeValue(%s) should fail, got %o", raw, got)
+		}
+	}
+}
+
+func TestModeOctalAndFileModeRoundTrip(t *testing.T) {
+	for _, v := range []uint32{0o644, 0o755, 0o600, 0o4755, 0o2750, 0o1777} {
+		fm := unixToFileMode(v)
+		if got := modeOctal(fm); got != fmt.Sprintf("%04o", v) {
+			t.Errorf("round trip %04o -> %s", v, got)
+		}
+	}
+	if got := modeOctal(os.ModeDir | 0o755); got != "0755" {
+		t.Errorf("dir octal=%s", got)
+	}
+}
+
+func TestAPIChmod(t *testing.T) {
+	srv, dir, _ := newTestServer(t, nil)
+	d := filepath.ToSlash(dir)
+	target := filepath.Join(dir, "perm.txt")
+	if err := os.WriteFile(target, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 建一个子目录与符号链接（无权限时跳过符号链接断言）
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(dir, "link.txt")
+	_ = os.Symlink("perm.txt", linkPath)
+
+	// list 返回 modeNum
+	r := doReq(t, "GET", srv.URL+"/api/list?path="+d, nil)
+	mustOK(t, r, "list before chmod")
+	var permEntry map[string]any
+	for _, it := range r.body["entries"].([]any) {
+		m := it.(map[string]any)
+		if m["name"] == "perm.txt" {
+			permEntry = m
+		}
+	}
+	if permEntry == nil || permEntry["modeNum"] == nil || len(permEntry["modeNum"].(string)) != 4 {
+		t.Fatalf("list modeNum missing: %v", permEntry)
+	}
+
+	// 字符串八进制（Windows 仅支持只读位，权限位断言仅在非 Windows 执行）
+	r = doReq(t, "POST", srv.URL+"/api/chmod", map[string]any{"path": d + "/perm.txt", "mode": "600"})
+	mustOK(t, r, "chmod 600")
+	if runtime.GOOS != "windows" {
+		if r.body["octal"] != "0600" || r.body["mode"] != "-rw-------" {
+			t.Fatalf("chmod 600 resp body=%s", string(r.raw))
+		}
+		if fi, err := os.Stat(target); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("os.Stat perm=%v err=%v", fi.Mode().Perm(), err)
+		}
+	} else if oct, _ := r.body["octal"].(string); len(oct) != 4 {
+		t.Fatalf("chmod octal=%v", r.body["octal"])
+	}
+	// 数字形式 + 4 位带前导零
+	r = doReq(t, "POST", srv.URL+"/api/chmod", map[string]any{"path": d + "/perm.txt", "mode": 644})
+	mustOK(t, r, "chmod numeric 644")
+	if runtime.GOOS != "windows" && r.body["octal"] != "0644" {
+		t.Fatalf("chmod numeric octal=%v", r.body["octal"])
+	}
+	r = doReq(t, "POST", srv.URL+"/api/chmod", map[string]any{"path": d + "/perm.txt", "mode": "0755"})
+	mustOK(t, r, "chmod 0755")
+
+	// 目录改权限
+	r = doReq(t, "POST", srv.URL+"/api/chmod", map[string]any{"path": d + "/sub", "mode": "700"})
+	mustOK(t, r, "chmod dir")
+	if runtime.GOOS != "windows" && r.body["octal"] != "0700" {
+		t.Fatalf("chmod dir octal=%v", r.body["octal"])
+	}
+
+	// 错误分支
+	r = doReq(t, "POST", srv.URL+"/api/chmod", map[string]any{"path": d + "/perm.txt", "mode": "999"})
+	if r.status != 400 || r.body["error"] != "bad_mode" {
+		t.Fatalf("bad mode: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "POST", srv.URL+"/api/chmod", map[string]any{"path": "", "mode": "644"})
+	if r.status != 400 || r.body["error"] != "bad_path" {
+		t.Fatalf("empty path: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "POST", srv.URL+"/api/chmod", map[string]any{"path": d + "/missing.txt", "mode": "644"})
+	if r.status != 404 || r.body["error"] != "not_found" {
+		t.Fatalf("missing: status=%d body=%s", r.status, string(r.raw))
+	}
+	for _, p := range []string{"/etc", "/proc", "/tmp", "/"} {
+		r = doReq(t, "POST", srv.URL+"/api/chmod", map[string]any{"path": p, "mode": "777"})
+		if r.status != 403 || r.body["error"] != "forbidden" {
+			t.Fatalf("protected %s: status=%d body=%s", p, r.status, string(r.raw))
+		}
+	}
+	if fi, err := os.Lstat(linkPath); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		r = doReq(t, "POST", srv.URL+"/api/chmod", map[string]any{"path": d + "/link.txt", "mode": "777"})
+		if r.status != 400 || r.body["error"] != "unsupported" {
+			t.Fatalf("symlink chmod: status=%d body=%s", r.status, string(r.raw))
+		}
+	}
+
+	// 只读模式
+	srv2, dir2, _ := newTestServer(t, func(c *Config) { c.ReadOnly = true })
+	f2 := filepath.Join(dir2, "ro.txt")
+	_ = os.WriteFile(f2, []byte("x"), 0o644)
+	r = doReq(t, "POST", srv2.URL+"/api/chmod", map[string]any{"path": filepath.ToSlash(f2), "mode": "600"})
+	if r.status != 403 || r.body["error"] != "forbidden" {
+		t.Fatalf("readonly chmod: status=%d body=%s", r.status, string(r.raw))
+	}
+}
+
+// ---------- 图片预览 ----------
+
+func TestAPIPreview(t *testing.T) {
+	srv, dir, _ := newTestServer(t, nil)
+	d := filepath.ToSlash(dir)
+	pngData, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "img.png"), pngData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pic.svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("text"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	r := doReq(t, "GET", srv.URL+"/api/preview?path="+d+"/img.png", nil)
+	if r.status != 200 || !bytes.Equal(r.raw, pngData) {
+		t.Fatalf("preview png: status=%d len=%d", r.status, len(r.raw))
+	}
+	if ct := r.header.Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("png content-type=%q", ct)
+	}
+	if cd := r.header.Get("Content-Disposition"); !strings.HasPrefix(cd, "inline") {
+		t.Fatalf("png content-disposition=%q", cd)
+	}
+	if r.header.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(r.header.Get("Content-Security-Policy"), "default-src 'none'") {
+		t.Fatalf("png security headers=%v", r.header)
+	}
+	if r.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("png cache-control=%q", r.header.Get("Cache-Control"))
+	}
+
+	r = doReq(t, "GET", srv.URL+"/api/preview?path="+d+"/pic.svg", nil)
+	if r.status != 200 || r.header.Get("Content-Type") != "image/svg+xml" || !strings.Contains(string(r.raw), "<svg") {
+		t.Fatalf("preview svg: status=%d ct=%q", r.status, r.header.Get("Content-Type"))
+	}
+
+	// 大小写扩展名
+	if err := os.WriteFile(filepath.Join(dir, "UPPER.PNG"), pngData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = doReq(t, "GET", srv.URL+"/api/preview?path="+d+"/UPPER.PNG", nil)
+	if r.status != 200 || r.header.Get("Content-Type") != "image/png" {
+		t.Fatalf("preview UPPER.PNG: status=%d ct=%q", r.status, r.header.Get("Content-Type"))
+	}
+
+	// 错误分支
+	r = doReq(t, "GET", srv.URL+"/api/preview?path="+d+"/note.txt", nil)
+	if r.status != 415 || r.body["error"] != "unsupported" {
+		t.Fatalf("preview txt: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "GET", srv.URL+"/api/preview?path="+d, nil)
+	if r.status != 400 || r.body["error"] != "is_dir" {
+		t.Fatalf("preview dir: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "GET", srv.URL+"/api/preview?path="+d+"/missing.png", nil)
+	if r.status != 404 || r.body["error"] != "not_found" {
+		t.Fatalf("preview missing: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "GET", srv.URL+"/api/preview", nil)
+	if r.status != 400 || r.body["error"] != "bad_path" {
+		t.Fatalf("preview no path: status=%d body=%s", r.status, string(r.raw))
+	}
+
+	// 超过 64 MiB 上限 → 413（稀疏文件，不占磁盘）
+	big := filepath.Join(dir, "big.png")
+	f, err := os.Create(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(maxPreviewBytes + 1); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	r = doReq(t, "GET", srv.URL+"/api/preview?path="+d+"/big.png", nil)
+	if r.status != 413 || r.body["error"] != "too_large" {
+		t.Fatalf("preview big: status=%d body=%s", r.status, string(r.raw))
+	}
+	if int64(r.body["limit"].(float64)) != maxPreviewBytes {
+		t.Fatalf("preview big limit=%v", r.body["limit"])
+	}
+}
+
+// ---------- 7z / RAR 解压 ----------
+
+func copyFixture(t *testing.T, dir, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatalf("read fixture %s: %v", name, err)
+	}
+	dst := filepath.Join(dir, name)
+	if err := os.WriteFile(dst, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.ToSlash(dst)
+}
+
+func TestArchiveStemExtra(t *testing.T) {
+	cases := map[string]string{
+		"a.7z":     "a",
+		"a.rar":    "a",
+		"a.tar.gz": "a",
+		"a.zip":    "a",
+		"noext":    "noext.extracted",
+		"a.RAR":    "a",
+		"DIR/x.7Z": "DIR/x",
+	}
+	for base, want := range cases {
+		if got := archiveStem(base); got != want {
+			t.Errorf("archiveStem(%q)=%q, want %q", base, got, want)
+		}
+	}
+}
+
+func TestAPIExtract7zRar(t *testing.T) {
+	srv, dir, _ := newTestServer(t, nil)
+	d := filepath.ToSlash(dir)
+	readFile := func(rel string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		return string(b)
+	}
+
+	// 7z
+	p7 := copyFixture(t, dir, "sample.7z")
+	r := doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": p7})
+	mustOK(t, r, "extract 7z")
+	if r.body["format"] != "7z" || int(r.body["files"].(float64)) != 2 || r.body["dest"] != d+"/sample" {
+		t.Fatalf("extract 7z resp=%s", string(r.raw))
+	}
+	if readFile("sample/pack/a.txt") != "AAA" || readFile("sample/pack/sub/b.txt") != "BBB" {
+		t.Fatalf("7z content mismatch")
+	}
+	// 重复解压 → 409
+	r = doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": p7})
+	if r.status != 409 || r.body["error"] != "exists" {
+		t.Fatalf("extract 7z exists: status=%d body=%s", r.status, string(r.raw))
+	}
+
+	// RAR4 / RAR5
+	for _, tc := range []struct{ file, dest string }{{"rar4.rar", "rar4"}, {"rar5.rar", "rar5"}} {
+		p := copyFixture(t, dir, tc.file)
+		r = doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": p})
+		mustOK(t, r, "extract "+tc.file)
+		if r.body["format"] != "rar" || int(r.body["files"].(float64)) != 2 || r.body["dest"] != d+"/"+tc.dest {
+			t.Fatalf("extract %s resp=%s", tc.file, string(r.raw))
+		}
+		if readFile(tc.dest+"/pack/a.txt") != "AAA" || readFile(tc.dest+"/pack/sub/b.txt") != "BBB" {
+			t.Fatalf("%s content mismatch", tc.file)
+		}
+		if fi, err := os.Stat(filepath.Join(dir, tc.dest, "pack", "empty")); err != nil || !fi.IsDir() {
+			t.Fatalf("%s empty dir missing: %v", tc.file, err)
+		}
+	}
+
+	// 加密压缩包 → 415 encrypted
+	for _, name := range []string{"enc-data.7z", "enc-header.7z", "rar4-enc.rar", "rar5-enc.rar"} {
+		p := copyFixture(t, dir, name)
+		r = doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": p, "dest": d + "/out-" + strings.TrimSuffix(name, filepath.Ext(name))})
+		if r.status != 415 || r.body["error"] != "encrypted" {
+			t.Fatalf("encrypted %s: status=%d body=%s", name, r.status, string(r.raw))
+		}
+	}
+
+	// 损坏的 7z / RAR → 415 bad_archive
+	corrupt7z := filepath.Join(dir, "corrupt.7z")
+	if err := os.WriteFile(corrupt7z, append([]byte{0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C}, []byte("not a real 7z archive")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": filepath.ToSlash(corrupt7z)})
+	if r.status != 415 || r.body["error"] != "bad_archive" {
+		t.Fatalf("corrupt 7z: status=%d body=%s", r.status, string(r.raw))
+	}
+	corruptRar := filepath.Join(dir, "corrupt.rar")
+	if err := os.WriteFile(corruptRar, append([]byte("Rar!\x1a\x07\x00"), []byte("not a real rar archive")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": filepath.ToSlash(corruptRar)})
+	if r.status != 415 || r.body["error"] != "bad_archive" {
+		t.Fatalf("corrupt rar: status=%d body=%s", r.status, string(r.raw))
+	}
+
+	// 只读模式禁止解压
+	srv2, dir2, _ := newTestServer(t, func(c *Config) { c.ReadOnly = true })
+	p := copyFixture(t, dir2, "sample.7z")
+	r = doReq(t, "POST", srv2.URL+"/api/extract", map[string]any{"path": p})
+	if r.status != 403 || r.body["error"] != "forbidden" {
+		t.Fatalf("readonly extract 7z: status=%d body=%s", r.status, string(r.raw))
 	}
 }

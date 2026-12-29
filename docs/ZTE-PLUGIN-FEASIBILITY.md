@@ -259,3 +259,15 @@
 | 压缩 / 解压 | `POST /api/archive`、`POST /api/extract` | 压缩支持 zip / tar.gz，写临时文件后原子 rename、同名 409 可 `overwrite`、排除目标自身与临时文件、已压缩扩展名 Store 其余 Deflate/BestSpeed；解压按魔数识别 ZIP / tar.gz / tar，默认解到同名目录，拒绝绝对路径/盘符/`..` 穿越，跳过符号链接与设备文件，上限 5000 条目 / 单文件 256 MiB / 总量 512 MiB，失败回滚已写文件；UI 行内「解压」按钮与选择条「打包下载」「压缩」按钮 |
 
 验证：`go test ./...` 通过（新增搜索与压缩/解压/批量下载用例，含恶意 zip 穿越用例）；OpenWrt aarch64 测试机 E2E **82/82 PASS**；Playwright UI 冒烟 **77/77 PASS**（新增截图 `ui-preview/zte-fm-search.png`）。说明见 `zte/linuxbox-filemgr/README.md`。
+
+### 8.9 迭代记录：chmod / 图片预览 / 7z 与 RAR 解压（2026-12-29，v0.3.0）
+
+在 v0.2.0 基础上补齐三项高频能力。为支持 7z 与 RAR，后端首次引入第三方纯 Go 解码库（`github.com/bodgit/sevenzip v1.6.7`、`github.com/nwaples/rardecode/v2 v2.4.7`），`go.mod` 升至 `go 1.26.0`，仍保持 `CGO_ENABLED=0` 静态单文件。包体 **2,519,040 B**（原始二进制 8,192,160 B，xz 后 2,509,436 B，30.6%；比 v0.2.0 的 2.10 MB 增加约 0.42 MB），全量接口压测后 VmRSS ≈ **14.0 MB**（`memory_mb` 由 24 调至 32）。
+
+| 能力 | 接口 / UI | 实现要点 |
+|---|---|---|
+| 权限修改 | `POST /api/chmod {path, mode}`；行内「权限」按钮 + 弹窗 | `mode` 接受 3–4 位八进制字符串或整数（支持 setuid/setgid/sticky，`0–0o7777`），非法返回 400 `bad_mode`；弹窗 3×3 读/写/执行复选框与八进制输入双向联动，实时预览 `-rw-r--r--`，保存后回读实际权限并刷新；经 `checkMutation`：系统顶层受保护目录 403，符号链接 400 `unsupported`，只读模式 403；`/api/list` 条目新增 `modeNum`（4 位八进制） |
+| 图片预览 | `GET /api/preview?path=`；点击图片行或行内「预览」 | 扩展名白名单 png/jpg/jpeg/gif/webp/bmp/svg/ico/avif；响应 `Content-Disposition: inline`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox`、`Cache-Control: no-store`，`http.ServeContent` 支持 Range；上限 64 MiB（413），非图片 415，目录 400；弹窗 onload 显示 `宽×高` 并可下载，Esc/遮罩/按钮关闭；只读模式与下载仍可用 |
+| 7z / RAR 解压 | `POST /api/extract`（按魔数识别 `7z` `37 7A BC AF 27 1C`、`RAR` `Rar!\x1a\x07`） | 7z：`sevenzip.OpenReader`，目录条目保留，跳过符号链接与非常规条目；RAR：`rardecode.OpenReader`（`MaxDictionarySize(32 MiB)`）支持 RAR4 与 RAR5，保留空目录，跳过链接条目；沿用既有目标目录、409/`overwrite`、路径穿越过滤、条目/大小上限与失败回滚；加密包（7z 加密数据/加密头、RAR 加密头/加密文件）统一返回 415 `encrypted`，损坏包或 RAR 多卷不完整返回 415 `bad_archive` |
+
+验证：`go test ./...` 全部通过（新增 chmod 解析/往返/接口与保护、预览白名单/头/超大、7z 与 RAR4/RAR5/加密/损坏/只读用例，样本位于 `zte/linuxbox-filemgr/testdata/`，由 RARLab 官方 `rar` 6.24 与 py7zr 生成）；OpenWrt aarch64 测试机 E2E **104/104 PASS**；Playwright UI 冒烟 **102/102 PASS**（新增截图 `ui-preview/zte-fm-chmod.png`、`ui-preview/zte-fm-preview.png`）。限制：不支持密码解压与 7z 分卷，RAR 字典上限 32 MiB。说明见 `zte/linuxbox-filemgr/README.md`。

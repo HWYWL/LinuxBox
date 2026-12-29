@@ -9,14 +9,15 @@ import (
 
 // Entry 为目录列表中的一项。
 type Entry struct {
-	Name   string `json:"name"`
-	Path   string `json:"path"`
-	Kind   string `json:"kind"` // dir / file / symlink / other
-	IsDir  bool   `json:"isDir"`
-	Size   int64  `json:"size"`
-	Mode   string `json:"mode"` // 形如 -rw-r--r-- / drwxr-xr-x
-	MTime  int64  `json:"mtime"`
-	Target string `json:"target,omitempty"` // 符号链接目标
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Kind    string `json:"kind"` // dir / file / symlink / other
+	IsDir   bool   `json:"isDir"`
+	Size    int64  `json:"size"`
+	Mode    string `json:"mode"`    // 形如 -rw-r--r-- / drwxr-xr-x
+	ModeNum string `json:"modeNum"` // 4 位八进制权限，如 0644 / 4755
+	MTime   int64  `json:"mtime"`
+	Target  string `json:"target,omitempty"` // 符号链接目标
 }
 
 // DiskInfo 为 statfs 结果（字节）。非 Linux/Unix 平台返回零值。
@@ -71,13 +72,14 @@ func listDir(localDir string, showHidden bool, offset, limit int) ([]Entry, int,
 			continue // 竞态删除或权限问题，跳过该条
 		}
 		e := Entry{
-			Name:  name,
-			Path:  filepath.ToSlash(full),
-			Kind:  fileKind(fi.Mode()),
-			IsDir: fi.Mode().IsDir(),
-			Size:  fi.Size(),
-			Mode:  fi.Mode().String(),
-			MTime: fi.ModTime().Unix(),
+			Name:    name,
+			Path:    filepath.ToSlash(full),
+			Kind:    fileKind(fi.Mode()),
+			IsDir:   fi.Mode().IsDir(),
+			Size:    fi.Size(),
+			Mode:    fi.Mode().String(),
+			ModeNum: modeOctal(fi.Mode()),
+			MTime:   fi.ModTime().Unix(),
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
 			if t, err := os.Readlink(full); err == nil {

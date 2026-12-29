@@ -35,7 +35,8 @@ func isUnder(disp, prefix string) bool {
 }
 
 // checkMutation 判断对 disp（slash 归一化绝对路径）的写类操作是否被拒绝。
-// op 取值为 write / mkdir / upload / rename / delete；返回空串表示允许，否则为中文拒绝原因。
+// op 取值为 write / mkdir / upload / rename / delete / archive / extract / chmod；
+// 返回空串表示允许，否则为中文拒绝原因。
 func checkMutation(op, disp string, extraBlocked []string, readOnly bool) string {
 	if readOnly {
 		return "插件处于只读模式，已禁止写入"
@@ -56,7 +57,10 @@ func checkMutation(op, disp string, extraBlocked []string, readOnly bool) string
 			return "插件自身目录受保护，禁止修改"
 		}
 	}
-	if (op == "delete" || op == "rename") && protectedTop[disp] {
+	if (op == "delete" || op == "rename" || op == "chmod") && protectedTop[disp] {
+		if op == "chmod" {
+			return "系统目录受保护，禁止修改权限：" + disp
+		}
 		return "系统目录受保护，禁止删除或重命名：" + disp
 	}
 	return ""

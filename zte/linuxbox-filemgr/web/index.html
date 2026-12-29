@@ -105,5 +105,27 @@
       </div>
     </div>
   </div>
+
+  <!-- 图片预览弹窗 -->
+  <div id="fm-preview" class="fm-mask" hidden>
+    <div class="fm-dialog fm-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="fm-preview-title">
+      <div class="fm-dialog-head">
+        <div class="fm-dialog-titles">
+          <h2 id="fm-preview-title">图片预览</h2>
+          <p id="fm-preview-path" class="fm-muted fm-ellipsis"></p>
+        </div>
+        <button id="fm-preview-x" class="fm-x" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div class="fm-preview-body">
+        <img id="fm-preview-img" alt="">
+      </div>
+      <div class="fm-dialog-foot">
+        <span id="fm-preview-info" class="fm-muted fm-ellipsis"></span>
+        <span class="fm-grow"></span>
+        <a id="fm-preview-dl" class="btn" href="#" download>下载</a>
+        <button id="fm-preview-close" class="btn" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

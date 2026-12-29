@@ -18,6 +18,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bodgit/sevenzip"
+	"github.com/nwaples/rardecode/v2"
 )
 
 const (
@@ -487,7 +490,7 @@ func (s *Server) handleDownloadArchive(w http.ResponseWriter, r *http.Request) {
 
 func archiveStem(base string) string {
 	low := strings.ToLower(base)
-	for _, suf := range []string{".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tbz2", ".txz", ".zip", ".tar"} {
+	for _, suf := range []string{".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tbz2", ".txz", ".zip", ".tar", ".7z", ".rar"} {
 		if strings.HasSuffix(low, suf) && len(base) > len(suf) {
 			return base[:len(base)-len(suf)]
 		}
@@ -529,6 +532,12 @@ func detectArchiveKind(local string) (string, error) {
 		return "", archErr(http.StatusUnsupportedMediaType, "unsupported", "压缩包为空或过小")
 	}
 	head = head[:n]
+	if bytes.HasPrefix(head, []byte{0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C}) {
+		return "7z", nil
+	}
+	if bytes.HasPrefix(head, []byte("Rar!\x1a\x07")) {
+		return "rar", nil
+	}
 	if bytes.HasPrefix(head, []byte("PK\x03\x04")) || bytes.HasPrefix(head, []byte("PK\x05\x06")) ||
 		bytes.HasPrefix(head, []byte("PK\x07\x08")) {
 		return "zip", nil
@@ -539,7 +548,7 @@ func detectArchiveKind(local string) (string, error) {
 	if n >= 262 && string(head[257:262]) == "ustar" {
 		return "tar", nil
 	}
-	return "", archErr(http.StatusUnsupportedMediaType, "unsupported", "仅支持 ZIP / tar.gz / tar 压缩包")
+	return "", archErr(http.StatusUnsupportedMediaType, "unsupported", "仅支持 ZIP / tar.gz / tar / 7z / RAR 压缩包")
 }
 
 type extractState struct {
@@ -739,6 +748,145 @@ func (st *extractState) runTar(tr *tar.Reader) error {
 	}
 }
 
+// run7z 解压 7z 压缩包（纯 Go sevenzip 读取器；不支持密码与多卷残缺）。
+func (st *extractState) run7z(local string) error {
+	zr, err := sevenzip.OpenReader(local)
+	if err != nil {
+		if isSevenZipEncrypted(err) {
+			return archErr(http.StatusUnsupportedMediaType, "encrypted", "7z 已加密，暂不支持密码解压")
+		}
+		return archErr(http.StatusUnsupportedMediaType, "bad_archive", "无法读取 7z："+err.Error())
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if strings.Trim(f.Name, "/\\") == "" {
+			continue
+		}
+		name, ok := cleanArchiveEntryName(f.Name)
+		if !ok {
+			st.skip("非法条目已跳过：" + f.Name)
+			continue
+		}
+		mode := f.Mode()
+		if mode.IsDir() || strings.HasSuffix(f.Name, "/") {
+			if err := st.addDir(name); err != nil {
+				return err
+			}
+			continue
+		}
+		if mode&os.ModeSymlink != 0 {
+			st.skip("符号链接条目已跳过：" + name)
+			continue
+		}
+		if mode.Type() != 0 && !mode.IsRegular() {
+			st.skip("非常规文件条目已跳过：" + name)
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			if isSevenZipEncrypted(err) {
+				return archErr(http.StatusUnsupportedMediaType, "encrypted", "7z 含加密内容，暂不支持密码解压")
+			}
+			st.skip("无法读取条目：" + name)
+			continue
+		}
+		err = st.addFile(name, rc, mode.Perm(), f.Modified)
+		_ = rc.Close()
+		if err != nil {
+			if isSevenZipEncrypted(err) {
+				return archErr(http.StatusUnsupportedMediaType, "encrypted", "7z 含加密内容，暂不支持密码解压")
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func isSevenZipEncrypted(err error) bool {
+	if err == nil {
+		return false
+	}
+	var re *sevenzip.ReadError
+	if errors.As(err, &re) && re.Encrypted {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "password") || strings.Contains(msg, "encrypted")
+}
+
+// runRar 解压 RAR4 / RAR5 压缩包（纯 Go rardecode；字典上限 32 MiB，防内存放大）。
+func (st *extractState) runRar(local string) error {
+	rr, err := rardecode.OpenReader(local, rardecode.MaxDictionarySize(32<<20))
+	if err != nil {
+		if isRarEncrypted(err) {
+			return archErr(http.StatusUnsupportedMediaType, "encrypted", "RAR 已加密，暂不支持密码解压")
+		}
+		return archErr(http.StatusUnsupportedMediaType, "bad_archive", "无法读取 RAR："+err.Error())
+	}
+	defer rr.Close()
+	for {
+		h, err := rr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			if isRarEncrypted(err) {
+				return archErr(http.StatusUnsupportedMediaType, "encrypted", "RAR 已加密，暂不支持密码解压")
+			}
+			if errors.Is(err, rardecode.ErrMultiVolume) {
+				return archErr(http.StatusUnsupportedMediaType, "bad_archive", "RAR 分卷不完整，请确保所有分卷在同一目录")
+			}
+			return archErr(http.StatusUnsupportedMediaType, "bad_archive", "读取 RAR 失败："+err.Error())
+		}
+		if h.HeaderEncrypted || h.Encrypted {
+			return archErr(http.StatusUnsupportedMediaType, "encrypted", "RAR 已加密，暂不支持密码解压")
+		}
+		if strings.Trim(h.Name, "/\\") == "" {
+			continue
+		}
+		name, ok := cleanArchiveEntryName(h.Name)
+		if !ok {
+			st.skip("非法条目已跳过：" + h.Name)
+			continue
+		}
+		mode := h.Mode()
+		if h.IsDir || mode.IsDir() {
+			if err := st.addDir(name); err != nil {
+				return err
+			}
+			continue
+		}
+		if h.LinkType != rardecode.LinkTypeNone || mode&os.ModeSymlink != 0 {
+			st.skip("链接条目已跳过：" + name)
+			continue
+		}
+		if mode.Type() != 0 && !mode.IsRegular() {
+			st.skip("非常规文件条目已跳过：" + name)
+			continue
+		}
+		if err := st.addFile(name, rr, mode.Perm(), h.ModificationTime); err != nil {
+			if isRarEncrypted(err) {
+				return archErr(http.StatusUnsupportedMediaType, "encrypted", "RAR 已加密，暂不支持密码解压")
+			}
+			if errors.Is(err, rardecode.ErrMultiVolume) {
+				return archErr(http.StatusUnsupportedMediaType, "bad_archive", "RAR 分卷不完整，请确保所有分卷在同一目录")
+			}
+			return err
+		}
+	}
+}
+
+func isRarEncrypted(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, rardecode.ErrArchivedFileEncrypted) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "password") || strings.Contains(msg, "encrypted")
+}
+
 func (s *Server) handleExtract(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Path      string `json:"path"`
@@ -824,6 +972,10 @@ func (s *Server) handleExtract(w http.ResponseWriter, r *http.Request) {
 	switch kind {
 	case "zip":
 		err = st.runZip(srcLocal)
+	case "7z":
+		err = st.run7z(srcLocal)
+	case "rar":
+		err = st.runRar(srcLocal)
 	case "tar.gz":
 		f, oerr := os.Open(srcLocal)
 		if oerr != nil {

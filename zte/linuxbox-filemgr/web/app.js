@@ -32,6 +32,7 @@
   };
 
   var editor = null; // { path, name, dirty, textarea, saving }
+  var preview = null; // { path, name, size, mtime }
   var els = {};
   var loadSeq = 0;
   var msgTimer = 0;
@@ -148,6 +149,10 @@
     if (!sec) return '—';
     var d = new Date(sec * 1000);
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+
+  function isImage(name) {
+    return /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i.test(name || '');
   }
 
   function validateName(v) {
@@ -359,6 +364,9 @@
     if (!e.isDir && isExtractable(e.name)) {
       ops.appendChild(makeOpButton('解压', '解压到同名目录', '', function () { extractEntry(e); }, state.readonly));
     }
+    if (e.kind !== 'symlink') {
+      ops.appendChild(makeOpButton('权限', '修改权限（chmod）', '', function () { chmodEntry(e); }, state.readonly));
+    }
     ops.appendChild(makeOpButton('重命名', '重命名', '', function () { renameEntry(e); }, state.readonly));
     ops.appendChild(makeOpButton('删除', '删除', 'danger', function () { deleteItems([e.path]); }, state.readonly));
     tdOps.appendChild(ops);
@@ -497,6 +505,7 @@
 
   function activate(e) {
     if (e.isDir) { load(e.path); return; }
+    if (isImage(e.name)) { previewImage(e); return; }
     openPath(e.path, e.name, e.size);
   }
 
@@ -570,7 +579,7 @@
   // ---------- 打包下载 / 压缩 / 解压 ----------
 
   function isExtractable(name) {
-    return /\.(zip|tar\.gz|tgz|tar)$/i.test(name || '');
+    return /\.(zip|tar\.gz|tgz|tar|7z|rar)$/i.test(name || '');
   }
 
   function downloadBlob(blob, filename) {
@@ -854,6 +863,275 @@
     });
   }
 
+  // ---------- 图片预览 ----------
+
+  function previewImage(e) {
+    if (!isImage(e.name)) return;
+    preview = { path: e.path, name: e.name, size: e.size || 0, mtime: e.mtime || 0 };
+    els.previewTitle.textContent = preview.name;
+    els.previewPath.textContent = e.path;
+    els.previewPath.title = e.path;
+    els.previewDl.href = apiURL('download', { path: e.path });
+    els.previewDl.setAttribute('download', e.name);
+    els.previewInfo.textContent = fmtSize(preview.size) + ' · ' + fmtTime(preview.mtime);
+    var img = els.previewImg;
+    img.onload = function () {
+      if (!preview) return;
+      var dims = (img.naturalWidth && img.naturalHeight) ? (img.naturalWidth + '×' + img.naturalHeight + ' · ') : '';
+      els.previewInfo.textContent = fmtSize(preview.size) + ' · ' + dims + fmtTime(preview.mtime);
+      syncHeight();
+    };
+    img.onerror = function () {
+      if (!preview) return;
+      var nm = preview.name;
+      closePreview();
+      banner('图片预览失败：无法加载 ' + nm, 'err');
+    };
+    img.alt = e.name;
+    img.src = apiURL('preview', { path: e.path });
+    els.preview.hidden = false;
+    syncHeight();
+  }
+
+  function closePreview() {
+    if (!preview) return;
+    preview = null;
+    els.previewImg.onload = null;
+    els.previewImg.onerror = null;
+    els.previewImg.removeAttribute('src');
+    els.preview.hidden = true;
+    syncHeight();
+  }
+
+  // ---------- 修改权限（chmod） ----------
+
+  // unixModePreview 由 4 位八进制权限串生成类似 -rw-r--r-- 的可读串。
+  function unixModePreview(kindChar, oct) {
+    var v = parseInt(oct, 8);
+    if (isNaN(v)) return '';
+    var s = kindChar || '-';
+    var special = v & 0xE00; // setuid 0o4000 / setgid 0o2000 / sticky 0o1000
+    for (var g = 0; g < 3; g++) {
+      var b = (v >> (6 - g * 3)) & 7;
+      s += (b & 4) ? 'r' : '-';
+      s += (b & 2) ? 'w' : '-';
+      var x = !!(b & 1);
+      if (g === 0 && (special & 0x800)) s += x ? 's' : 'S';
+      else if (g === 1 && (special & 0x400)) s += x ? 's' : 'S';
+      else if (g === 2 && (special & 0x200)) s += x ? 't' : 'T';
+      else s += x ? 'x' : '-';
+    }
+    return s;
+  }
+
+  function chmodEntry(e) {
+    if (state.readonly) { banner('插件处于只读模式，无法修改权限', 'warn'); return; }
+    var rows = [
+      { label: '所有者', shift: 6 },
+      { label: '用户组', shift: 3 },
+      { label: '其他', shift: 0 }
+    ];
+    var cols = [
+      { bit: 4, label: '读' },
+      { bit: 2, label: '写' },
+      { bit: 1, label: '执行' }
+    ];
+    var curOct = String(e.modeNum || '0644').replace(/[^0-7]/g, '');
+    while (curOct.length < 4) curOct = '0' + curOct;
+    if (curOct.length > 4) curOct = curOct.slice(-4);
+    var kindChar = (e.mode && e.mode.charAt(0)) || (e.isDir ? 'd' : '-');
+
+    return new Promise(function (resolve) {
+      var mask = document.createElement('div');
+      mask.className = 'fm-mask';
+      var dlg = document.createElement('div');
+      dlg.className = 'fm-dialog fm-dlg fm-chmod-dlg';
+      dlg.setAttribute('role', 'dialog');
+      dlg.setAttribute('aria-modal', 'true');
+      dlg.setAttribute('aria-label', '修改权限');
+      var h = document.createElement('h2');
+      h.textContent = '修改权限 · ' + e.name;
+      dlg.appendChild(h);
+      var pth = document.createElement('p');
+      pth.className = 'fm-muted fm-ellipsis';
+      pth.textContent = e.path;
+      pth.title = e.path;
+      dlg.appendChild(pth);
+
+      var meta = document.createElement('div');
+      meta.className = 'fm-chmod-meta';
+      var lb0 = document.createElement('span');
+      lb0.className = 'fm-chmod-note';
+      lb0.textContent = '当前：';
+      var curMode = document.createElement('code');
+      curMode.className = 'fm-chmod-mode';
+      curMode.textContent = ((e.mode || '').trim() || unixModePreview(kindChar, curOct)) + '  ' + curOct;
+      var arrow = document.createElement('span');
+      arrow.className = 'fm-chmod-note';
+      arrow.textContent = '→ 新权限：';
+      var newMode = document.createElement('code');
+      newMode.className = 'fm-chmod-mode';
+      newMode.id = 'fm-chmod-preview';
+      meta.appendChild(lb0);
+      meta.appendChild(curMode);
+      meta.appendChild(arrow);
+      meta.appendChild(newMode);
+      dlg.appendChild(meta);
+
+      var grid = document.createElement('div');
+      grid.className = 'fm-chmod-grid';
+      var corner = document.createElement('span');
+      grid.appendChild(corner);
+      cols.forEach(function (c) {
+        var hd = document.createElement('span');
+        hd.className = 'fm-chmod-h';
+        hd.textContent = c.label;
+        grid.appendChild(hd);
+      });
+      var boxes = [];
+      rows.forEach(function (rw) {
+        var lb = document.createElement('span');
+        lb.className = 'fm-chmod-row';
+        lb.textContent = rw.label;
+        grid.appendChild(lb);
+        cols.forEach(function (c) {
+          var cell = document.createElement('label');
+          cell.className = 'fm-chmod-cell';
+          cell.title = rw.label + c.label;
+          var cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.setAttribute('aria-label', rw.label + c.label);
+          cb.dataset.bit = String(c.bit << rw.shift);
+          cell.appendChild(cb);
+          grid.appendChild(cell);
+          boxes.push(cb);
+        });
+      });
+      dlg.appendChild(grid);
+
+      var orow = document.createElement('div');
+      orow.className = 'fm-chmod-octal';
+      var ol = document.createElement('label');
+      ol.textContent = '八进制权限';
+      ol.setAttribute('for', 'fm-chmod-octal');
+      var oi = document.createElement('input');
+      oi.type = 'text';
+      oi.id = 'fm-chmod-octal';
+      oi.inputMode = 'numeric';
+      oi.maxLength = 4;
+      oi.autocomplete = 'off';
+      oi.setAttribute('aria-label', '八进制权限');
+      var osc = document.createElement('span');
+      osc.className = 'fm-chmod-note';
+      osc.textContent = '3–4 位八进制；首位可为特殊位（4 setuid / 2 setgid / 1 sticky）';
+      orow.appendChild(ol);
+      orow.appendChild(oi);
+      orow.appendChild(osc);
+      dlg.appendChild(orow);
+
+      var er = document.createElement('div');
+      er.className = 'fm-field-err';
+      er.hidden = true;
+      dlg.appendChild(er);
+
+      var foot = document.createElement('div');
+      foot.className = 'fm-dialog-foot';
+      var grow = document.createElement('span');
+      grow.className = 'fm-grow';
+      var cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'btn';
+      cancel.textContent = '取消';
+      var ok = document.createElement('button');
+      ok.type = 'button';
+      ok.className = 'btn primary';
+      ok.textContent = '保存';
+      foot.appendChild(grow);
+      foot.appendChild(cancel);
+      foot.appendChild(ok);
+      dlg.appendChild(foot);
+      mask.appendChild(dlg);
+      document.body.appendChild(mask);
+      syncHeight();
+
+      var octVal = parseInt(curOct, 8) || 0;
+      function pad4(v) {
+        var s = v.toString(8);
+        while (s.length < 4) s = '0' + s;
+        return s;
+      }
+      function syncFromVal() {
+        var sVal = pad4(octVal);
+        oi.value = sVal;
+        boxes.forEach(function (cb) { cb.checked = (octVal & Number(cb.dataset.bit)) !== 0; });
+        newMode.textContent = unixModePreview(kindChar, sVal);
+      }
+      function clearErr() { er.hidden = true; er.textContent = ''; }
+      function showErr(msg) { er.textContent = msg; er.hidden = false; syncHeight(); }
+
+      boxes.forEach(function (cb) {
+        cb.addEventListener('change', function () {
+          var bits = 0;
+          boxes.forEach(function (b) { if (b.checked) bits |= Number(b.dataset.bit); });
+          // 保留八进制输入中的特殊位（setuid / setgid / sticky）
+          octVal = (octVal & 0xE00) | bits;
+          clearErr();
+          syncFromVal();
+        });
+      });
+      oi.addEventListener('input', function () {
+        var v = oi.value.replace(/\s+/g, '');
+        if (/^[0-7]{3,4}$/.test(v)) {
+          octVal = parseInt(v, 8);
+          clearErr();
+          boxes.forEach(function (cb) { cb.checked = (octVal & Number(cb.dataset.bit)) !== 0; });
+          newMode.textContent = unixModePreview(kindChar, pad4(octVal));
+        } else if (v === '') {
+          newMode.textContent = unixModePreview(kindChar, '0000');
+        } else {
+          newMode.textContent = '—';
+        }
+      });
+      syncFromVal();
+
+      function done(val) {
+        document.removeEventListener('keydown', onKey, true);
+        mask.remove();
+        syncHeight();
+        resolve(val);
+      }
+      function submit() {
+        var v = oi.value.trim();
+        if (!/^[0-7]{3,4}$/.test(v)) {
+          showErr('权限必须是 3–4 位八进制数字（如 644、0755）');
+          oi.focus();
+          return;
+        }
+        octVal = parseInt(v, 8);
+        ok.disabled = true;
+        postJSON('chmod', null, { path: e.path, mode: pad4(octVal) }).then(function (res) {
+          done(true);
+          banner('已修改权限 ' + e.name + ' → ' + (res.octal || pad4(octVal)), 'ok');
+          toast('已修改权限', 'ok');
+          reloadView();
+        }).catch(function (err) {
+          ok.disabled = false;
+          showErr('修改权限失败：' + err.message);
+        });
+      }
+      function onKey(ev) {
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); done(false); }
+      }
+      cancel.addEventListener('click', function () { done(false); });
+      ok.addEventListener('click', submit);
+      oi.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); submit(); }
+      });
+      document.addEventListener('keydown', onKey, true);
+      setTimeout(function () { try { oi.focus(); oi.select(); } catch (_) { /* ignore */ } }, 0);
+    });
+  }
+
   // ---------- 通用弹窗 ----------
 
   function askInput(opts) {
@@ -1018,6 +1296,12 @@
       syncHeight();
     });
 
+    els.previewX.addEventListener('click', closePreview);
+    els.previewClose.addEventListener('click', closePreview);
+    els.preview.addEventListener('mousedown', function (ev) {
+      if (ev.target === els.preview) closePreview();
+    });
+
     els.editorX.addEventListener('click', function () { closeEditor(false); });
     els.editorClose.addEventListener('click', function () { closeEditor(false); });
     els.editorSave.addEventListener('click', saveEditor);
@@ -1026,6 +1310,10 @@
     });
     document.addEventListener('keydown', function (ev) {
       if (document.querySelector('.fm-dlg')) return;
+      if (!els.preview.hidden) {
+        if (ev.key === 'Escape') { ev.preventDefault(); closePreview(); }
+        return;
+      }
       if (els.editor.hidden || !editor) return;
       if ((ev.ctrlKey || ev.metaKey) && (ev.key === 's' || ev.key === 'S')) {
         ev.preventDefault();
@@ -1049,7 +1337,10 @@
       editor: $('fm-editor'), editorTitle: $('fm-editor-title'), editorPath: $('fm-editor-path'),
       editorBadge: $('fm-editor-badge'), editorX: $('fm-editor-x'), editorBody: $('fm-editor-body'),
       editorInfo: $('fm-editor-info'), editorDl: $('fm-editor-dl'), editorClose: $('fm-editor-close'),
-      editorSave: $('fm-editor-save')
+      editorSave: $('fm-editor-save'),
+      preview: $('fm-preview'), previewTitle: $('fm-preview-title'), previewPath: $('fm-preview-path'),
+      previewImg: $('fm-preview-img'), previewInfo: $('fm-preview-info'), previewDl: $('fm-preview-dl'),
+      previewX: $('fm-preview-x'), previewClose: $('fm-preview-close')
     };
     bindEvents();
     api('meta').then(function (meta) {
