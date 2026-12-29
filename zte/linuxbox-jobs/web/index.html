@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>LinuxBox 定时任务</title>
+  <link rel="stylesheet" href="/api/v1/rpkg-sdk/theme.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="/api/v1/rpkg-sdk/bridge.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="jb-wrap">
+    <header class="jb-head">
+      <div class="jb-title">
+        <span class="jb-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="12" cy="15" r="3.2"/><path d="M12 13.4V15l1.1.8"/></svg>
+        </span>
+        <div class="jb-title-text">
+          <h1>定时任务</h1>
+          <p id="jb-sub" class="jb-sub">LinuxBox · RPKG 插件</p>
+        </div>
+        <span id="jb-sched" class="badge muted" hidden>调度状态</span>
+      </div>
+      <div class="jb-head-right">
+        <span id="jb-now" class="jb-clock"></span>
+      </div>
+    </header>
+
+    <section class="jb-card">
+      <div class="jb-bar">
+        <span id="jb-sum" class="jb-sum"></span>
+        <span class="jb-grow"></span>
+        <button id="jb-refresh" class="btn ghost" type="button" title="刷新">刷新</button>
+        <button id="jb-new" class="btn primary" type="button">新建任务</button>
+      </div>
+
+      <div id="jb-msg" class="hint jb-msg" hidden></div>
+
+      <div class="jb-tablewrap">
+        <table class="jb-table">
+          <thead>
+            <tr>
+              <th class="jb-col-name">任务</th>
+              <th class="jb-col-sched">调度</th>
+              <th class="jb-col-next">下次运行</th>
+              <th class="jb-col-last">上次运行</th>
+              <th class="jb-col-ops">操作</th>
+            </tr>
+          </thead>
+          <tbody id="jb-list"></tbody>
+        </table>
+        <div id="jb-empty" class="jb-empty" hidden>还没有定时任务，点击右上角「新建任务」开始</div>
+      </div>
+
+      <div class="jb-foot">
+        <span id="jb-stat"></span>
+        <span class="jb-grow"></span>
+        <span id="jb-nextinfo"></span>
+      </div>
+    </section>
+  </main>
+
+  <!-- 新建 / 编辑任务 -->
+  <div id="jb-dialog" class="jb-mask" hidden>
+    <div class="jb-dialog jb-form-dialog" role="dialog" aria-modal="true" aria-labelledby="jb-dialog-title">
+      <div class="jb-dialog-head">
+        <div class="jb-dialog-titles">
+          <h2 id="jb-dialog-title">新建任务</h2>
+          <p id="jb-dialog-sub" class="jb-muted">按计划自动执行命令、备份或清理</p>
+        </div>
+        <button id="jb-x" class="jb-x" type="button" aria-label="关闭">✕</button>
+      </div>
+
+      <div class="jb-form">
+        <div class="jb-field">
+          <label class="jb-label" for="jb-name">任务名称</label>
+          <input id="jb-name" type="text" maxlength="64" placeholder="例如：每日备份配置" autocomplete="off">
+        </div>
+        <label class="jb-check"><input id="jb-enabled" type="checkbox" checked> 启用任务</label>
+
+        <div class="jb-field">
+          <label class="jb-label" for="jb-stype">调度方式</label>
+          <select id="jb-stype">
+            <option value="interval">固定间隔</option>
+            <option value="daily">每天</option>
+            <option value="weekly">每周</option>
+            <option value="monthly">每月</option>
+            <option value="boot">插件启动后</option>
+            <option value="cron">自定义 Cron</option>
+          </select>
+        </div>
+
+        <div class="jb-sched" data-sched="interval">
+          <div class="jb-field jb-inline">
+            <label class="jb-label" for="jb-int-min">每</label>
+            <input id="jb-int-min" type="number" min="1" max="10080" step="1" value="60">
+            <span class="jb-unit">分钟执行一次（1–10080）</span>
+          </div>
+        </div>
+        <div class="jb-sched" data-sched="daily" hidden>
+          <div class="jb-field">
+            <label class="jb-label" for="jb-daily-time">每天执行时间</label>
+            <input id="jb-daily-time" type="time" value="03:00">
+          </div>
+        </div>
+        <div class="jb-sched" data-sched="weekly" hidden>
+          <div class="jb-field">
+            <span class="jb-label">每周几（可多选）</span>
+            <div id="jb-weekdays" class="jb-days">
+              <label><input type="checkbox" data-wd="1"> 周一</label>
+              <label><input type="checkbox" data-wd="2"> 周二</label>
+              <label><input type="checkbox" data-wd="3"> 周三</label>
+              <label><input type="checkbox" data-wd="4"> 周四</label>
+              <label><input type="checkbox" data-wd="5"> 周五</label>
+              <label><input type="checkbox" data-wd="6"> 周六</label>
+              <label><input type="checkbox" data-wd="0"> 周日</label>
+            </div>
+          </div>
+          <div class="jb-field">
+            <label class="jb-label" for="jb-weekly-time">执行时间</label>
+            <input id="jb-weekly-time" type="time" value="03:00">
+          </div>
+        </div>
+        <div class="jb-sched" data-sched="monthly" hidden>
+          <div class="jb-field jb-inline">
+            <label class="jb-label" for="jb-monthly-day">每月</label>
+            <input id="jb-monthly-day" type="number" min="1" max="31" step="1" value="1">
+            <span class="jb-unit">日（超出当月天数按月末）</span>
+          </div>
+          <div class="jb-field">
+            <label class="jb-label" for="jb-monthly-time">执行时间</label>
+            <input id="jb-monthly-time" type="time" value="03:00">
+          </div>
+        </div>
+        <div class="jb-sched" data-sched="boot" hidden>
+          <div class="jb-field jb-inline">
+            <label class="jb-label" for="jb-boot-delay">启动后延迟</label>
+            <input id="jb-boot-delay" type="number" min="0" max="3600" step="1" value="30">
+            <span class="jb-unit">秒（0–3600；每次插件启动后触发一次）</span>
+          </div>
+        </div>
+        <div class="jb-sched" data-sched="cron" hidden>
+          <div class="jb-field">
+            <label class="jb-label" for="jb-cron">Cron 表达式（分 时 日 月 周）</label>
+            <input id="jb-cron" type="text" placeholder="0 4 * * *" autocomplete="off">
+            <p class="jb-hint">示例：<code>0 4 * * *</code> 每天 04:00；<code>*/10 * * * *</code> 每 10 分钟；<code>30 2 * * 0</code> 每周日 02:30</p>
+          </div>
+        </div>
+
+        <div class="jb-field">
+          <label class="jb-label" for="jb-atype">执行动作</label>
+          <select id="jb-atype">
+            <option value="cmd">执行命令</option>
+            <option value="backup">备份目录（tar.gz）</option>
+            <option value="cleanup">清理过期文件</option>
+          </select>
+        </div>
+
+        <div class="jb-act" data-act="cmd">
+          <div class="jb-field">
+            <label class="jb-label" for="jb-cmd">命令（由 /bin/sh -c 执行）</label>
+            <textarea id="jb-cmd" rows="3" spellcheck="false" placeholder="例如：sync && echo done"></textarea>
+          </div>
+          <div class="jb-field jb-inline">
+            <label class="jb-label" for="jb-timeout">超时</label>
+            <input id="jb-timeout" type="number" min="5" max="600" step="1">
+            <span class="jb-unit">秒（默认 <span id="jb-timeout-def">60</span>）</span>
+          </div>
+        </div>
+
+        <div class="jb-act" data-act="backup" hidden>
+          <div class="jb-field">
+            <label class="jb-label" for="jb-src">备份源（文件或目录，绝对路径）</label>
+            <input id="jb-src" type="text" placeholder="/etc/config" autocomplete="off">
+          </div>
+          <div class="jb-field">
+            <label class="jb-label" for="jb-dest">备份目标目录（留空使用默认）</label>
+            <input id="jb-dest" type="text" autocomplete="off">
+          </div>
+          <div class="jb-row2">
+            <div class="jb-field">
+              <label class="jb-label" for="jb-prefix">文件名前缀</label>
+              <input id="jb-prefix" type="text" maxlength="32" placeholder="backup" autocomplete="off">
+            </div>
+            <div class="jb-field">
+              <label class="jb-label" for="jb-keep">保留份数（0 = 不清理）</label>
+              <input id="jb-keep" type="number" min="0" max="100" step="1" value="0">
+            </div>
+          </div>
+        </div>
+
+        <div class="jb-act" data-act="cleanup" hidden>
+          <div class="jb-field">
+            <label class="jb-label" for="jb-dir">清理目录（绝对路径）</label>
+            <input id="jb-dir" type="text" placeholder="/tmp" autocomplete="off">
+          </div>
+          <div class="jb-row2">
+            <div class="jb-field">
+              <label class="jb-label" for="jb-pattern">文件名通配符</label>
+              <input id="jb-pattern" type="text" placeholder="*" autocomplete="off">
+            </div>
+            <div class="jb-field">
+              <label class="jb-label" for="jb-older">早于多少天（1–3650）</label>
+              <input id="jb-older" type="number" min="1" max="3650" step="1" value="7">
+            </div>
+          </div>
+          <label class="jb-check"><input id="jb-recursive" type="checkbox"> 递归子目录</label>
+          <label class="jb-check"><input id="jb-dryrun" type="checkbox"> 仅演练（只列出将删除的文件，不实际删除）</label>
+        </div>
+
+        <div id="jb-err" class="jb-field-err" hidden></div>
+      </div>
+
+      <div class="jb-dialog-foot">
+        <span class="jb-grow"></span>
+        <button id="jb-cancel" class="btn" type="button">取消</button>
+        <button id="jb-save" class="btn primary" type="button">保存任务</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 运行记录 -->
+  <div id="jb-logs" class="jb-mask" hidden>
+    <div class="jb-dialog jb-logs-dialog" role="dialog" aria-modal="true" aria-labelledby="jb-logs-title">
+      <div class="jb-dialog-head">
+        <div class="jb-dialog-titles">
+          <h2 id="jb-logs-title">运行记录</h2>
+          <p id="jb-logs-sub" class="jb-muted"></p>
+        </div>
+        <button id="jb-logs-x" class="jb-x" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div id="jb-logs-body" class="jb-logs-body"></div>
+      <div class="jb-dialog-foot">
+        <span id="jb-logs-info" class="jb-muted"></span>
+        <span class="jb-grow"></span>
+        <button id="jb-logs-refresh" class="btn" type="button">刷新</button>
+        <button id="jb-logs-close" class="btn" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

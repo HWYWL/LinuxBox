@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "sections": [
+    {
+      "id": "general",
+      "title": "定时任务设置",
+      "fields": [
+        {
+          "key": "enabled",
+          "label": "启用自动调度（关闭后仅允许手动「立即运行」）",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "key": "default_timeout_s",
+          "label": "命令默认超时（秒，5–600）",
+          "type": "integer",
+          "default": 60
+        },
+        {
+          "key": "backup_dir",
+          "label": "默认备份目录（留空 = USB 数据目录/backups，否则插件数据目录/backups）",
+          "type": "text",
+          "default": "",
+          "placeholder": "/mnt/usb/backups"
+        }
+      ]
+    }
+  ]
+}

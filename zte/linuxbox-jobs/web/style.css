@@ -1,0 +1,216 @@
+/* LinuxBox 定时任务 RPKG 插件界面样式（复用 ZTEPlus SDK theme.css 的 CSS 变量，带独立运行回退值） */
+:root {
+  --jb-panel: var(--panel, #ffffff);
+  --jb-inset: var(--inset, #f0f1f4);
+  --jb-field: var(--field, #f5f6f9);
+  --jb-border: var(--border, #e5e7eb);
+  --jb-line: var(--line, #eceef2);
+  --jb-text: var(--text, #191b21);
+  --jb-soft: var(--soft, #41444f);
+  --jb-muted: var(--muted, #6b7280);
+  --jb-primary: var(--primary, #1663ed);
+  --jb-primary-text: var(--primary-text, #2252c4);
+  --jb-primary-soft: var(--primary-soft, #eaf1ff);
+  --jb-red: var(--red, #b93232);
+  --jb-red-soft: var(--red-soft, #fdeeee);
+  --jb-green: var(--green, #13704d);
+  --jb-green-soft: var(--green-soft, #e8f6ee);
+  --jb-amber: var(--amber, #8a4f00);
+  --jb-amber-soft: var(--amber-soft, #fdf3e3);
+  --jb-btn-border: var(--btn-border, #dcdde2);
+  --jb-radius: var(--radius, 16px);
+  --jb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+[hidden] { display: none !important; }
+
+.jb-wrap {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+
+/* ---------- 顶部 ---------- */
+.jb-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.jb-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.jb-logo {
+  width: 36px; height: 36px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 10px;
+  background: var(--jb-primary-soft);
+  color: var(--jb-primary);
+}
+.jb-title-text { min-width: 0; }
+.jb-head h1 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -.01em; line-height: 1.25; }
+.jb-sub { margin: 1px 0 0; font-size: 12px; color: var(--jb-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 56vw; }
+.jb-head-right { display: flex; align-items: center; gap: 8px; }
+.jb-clock { font-size: 12px; color: var(--jb-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jb-sched-on { background: var(--jb-green-soft); color: var(--jb-green); border-color: transparent; }
+
+/* ---------- 主卡片 ---------- */
+.jb-card {
+  background: var(--jb-panel);
+  border: 1px solid var(--jb-border);
+  border-radius: var(--jb-radius);
+  box-shadow: var(--shadow-card, 0 2px 4px rgba(15, 36, 64, .04), 0 7px 16px -12px rgba(16, 33, 69, .1));
+  overflow: hidden;
+}
+.jb-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--jb-line);
+}
+.jb-bar .btn { padding: 6px 11px; font-size: 12.5px; white-space: nowrap; }
+.jb-sum { font-size: 12.5px; color: var(--jb-soft); }
+.jb-grow { flex: 1 1 auto; }
+.jb-msg { margin: 10px 12px 0; font-size: 12.5px; }
+.jb-msg.green { background: var(--jb-green-soft); color: var(--jb-green); border-color: transparent; }
+.jb-msg.red { background: var(--jb-red-soft); color: var(--jb-red); border-color: transparent; }
+
+/* ---------- 任务表格 ---------- */
+.jb-tablewrap { overflow-x: auto; }
+.jb-table { width: 100%; border-collapse: collapse; table-layout: fixed; min-width: 760px; font-size: 13px; }
+.jb-table th, .jb-table td { text-align: left; vertical-align: middle; padding: 8px 8px; border-bottom: 1px solid var(--jb-line); }
+.jb-table th { color: var(--jb-muted); font-size: 12px; font-weight: 550; white-space: nowrap; padding: 9px 8px; }
+.jb-table th:first-child, .jb-table td:first-child { padding-left: 12px; }
+.jb-table th:last-child, .jb-table td:last-child { padding-right: 12px; }
+.jb-col-name { width: 28%; }
+.jb-col-sched { width: 16%; }
+.jb-col-next { width: 15%; }
+.jb-col-last { width: 18%; }
+.jb-col-ops { width: 190px; }
+.jb-table tbody tr { transition: background .1s ease; }
+.jb-table tbody tr:hover { background: var(--jb-inset); }
+.jb-table tbody tr:last-child td { border-bottom: 0; }
+.jb-table tbody tr.off .jb-jobname { color: var(--jb-muted); }
+
+.jb-jobname { display: flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; color: var(--jb-text); min-width: 0; }
+.jb-jobname span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jb-jobact { margin-top: 2px; font-size: 11.5px; color: var(--jb-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jb-schedtext, .jb-time { font-size: 12.5px; color: var(--jb-soft); }
+.jb-rel { display: block; margin-top: 2px; font-size: 11.5px; color: var(--jb-muted); }
+.jb-rel.soon { color: var(--jb-amber); }
+.jb-running { display: inline-flex; align-items: center; gap: 5px; color: var(--jb-primary-text); font-size: 12.5px; font-weight: 550; }
+.jb-spin {
+  width: 11px; height: 11px; border-radius: 50%;
+  border: 2px solid var(--jb-primary-soft); border-top-color: var(--jb-primary);
+  animation: jb-rot .8s linear infinite;
+}
+@keyframes jb-rot { to { transform: rotate(360deg); } }
+.jb-last { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; font-size: 12px; color: var(--jb-soft); }
+.jb-last .jb-last-rel { color: var(--jb-muted); font-size: 11.5px; }
+.jb-last .jb-last-msg { flex: 1 1 100%; color: var(--jb-muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jb-badge-ok { background: var(--jb-green-soft); color: var(--jb-green); border-color: transparent; }
+.jb-badge-fail { background: var(--jb-red-soft); color: var(--jb-red); border-color: transparent; }
+.jb-badge-off { background: var(--jb-inset); color: var(--jb-muted); border-color: transparent; }
+.jb-ops { display: flex; align-items: center; gap: 1px; flex-wrap: nowrap; }
+.jb-op {
+  border: 0; background: transparent; color: var(--jb-primary-text);
+  font: inherit; font-size: 12.5px; padding: 3px 6px; border-radius: 7px;
+  cursor: pointer; text-decoration: none; white-space: nowrap; line-height: 1.4;
+}
+.jb-op:hover { background: var(--jb-inset); }
+.jb-op.danger { color: var(--jb-red); }
+.jb-op:disabled { opacity: .4; cursor: not-allowed; }
+.jb-op:disabled:hover { background: transparent; }
+.jb-empty { text-align: center; padding: 38px 16px; color: var(--jb-muted); font-size: 13px; }
+
+.jb-foot {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--jb-line);
+  color: var(--jb-muted); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 弹窗 ---------- */
+.jb-mask {
+  position: fixed; inset: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+  background: rgba(15, 20, 30, .44);
+}
+.jb-dialog {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 32px);
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 16px;
+  background: var(--jb-panel); color: var(--jb-text);
+  border: 1px solid var(--jb-border);
+  border-radius: 14px;
+  box-shadow: 0 20px 60px -20px rgba(0, 0, 0, .45);
+  overflow: hidden;
+}
+.jb-dialog h2 { margin: 0; font-size: 15px; font-weight: 640; line-height: 1.35; overflow-wrap: anywhere; }
+.jb-dialog-head { display: flex; align-items: flex-start; gap: 8px; }
+.jb-dialog-titles { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.jb-dialog-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.jb-dialog-foot .btn { padding: 6px 12px; font-size: 12.5px; }
+.jb-muted { margin: 0; color: var(--jb-muted); font-size: 12px; }
+.jb-x {
+  border: 0; background: transparent; color: var(--jb-muted);
+  font-size: 14px; line-height: 1; padding: 4px 6px; border-radius: 8px; cursor: pointer; flex: none;
+}
+.jb-x:hover { background: var(--jb-inset); color: var(--jb-text); }
+.jb-dialog-text { margin: 0; font-size: 13px; color: var(--jb-soft); overflow-wrap: anywhere; line-height: 1.55; }
+
+/* ---------- 表单 ---------- */
+.jb-form-dialog { width: min(600px, 100%); }
+.jb-form { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 9px; padding-right: 2px; }
+.jb-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.jb-field.jb-inline { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px; }
+.jb-field.jb-inline .jb-label { white-space: nowrap; }
+.jb-field.jb-inline input[type="number"] { width: 92px; }
+.jb-label { font-size: 12.5px; color: var(--jb-soft); }
+.jb-unit { font-size: 12px; color: var(--jb-muted); }
+.jb-hint { margin: 2px 0 0; font-size: 11.5px; color: var(--jb-muted); line-height: 1.55; }
+.jb-hint code { font-family: var(--jb-mono); font-size: 11px; background: var(--jb-inset); padding: 1px 4px; border-radius: 5px; }
+.jb-row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.jb-form input[type="text"], .jb-form input[type="number"], .jb-form input[type="time"], .jb-form select, .jb-form textarea {
+  width: 100%; padding: 7px 10px; border-radius: 10px;
+  border: 1px solid var(--jb-btn-border); background: var(--jb-field); color: var(--jb-text);
+  font: inherit; font-size: 13px; line-height: 1.4;
+}
+.jb-form textarea { resize: vertical; min-height: 64px; font-family: var(--jb-mono); font-size: 12.5px; line-height: 1.5; }
+.jb-form input:focus, .jb-form select:focus, .jb-form textarea:focus { outline: 2px solid var(--jb-primary-soft); border-color: var(--jb-primary); }
+.jb-check { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; align-self: flex-start; gap: 6px; margin: 0; font-size: 12.5px; color: var(--jb-soft); cursor: pointer; padding: 1px 0; }
+.jb-check input { width: 14px; height: 14px; accent-color: var(--jb-primary); cursor: pointer; margin: 0; }
+.jb-days { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--jb-line); background: var(--jb-field); }
+.jb-days label { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; margin: 0; font-size: 12.5px; color: var(--jb-soft); cursor: pointer; white-space: nowrap; }
+.jb-days input { width: 14px; height: 14px; margin: 0; accent-color: var(--jb-primary); cursor: pointer; }
+.jb-field-err { color: var(--jb-red); font-size: 12px; line-height: 1.5; }
+
+/* ---------- 运行记录 ---------- */
+.jb-logs-dialog { width: min(760px, 100%); height: min(80vh, 680px); }
+.jb-logs-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+.jb-run {
+  border: 1px solid var(--jb-line); border-radius: 12px;
+  padding: 9px 11px; background: var(--jb-field);
+  display: flex; flex-direction: column; gap: 5px;
+}
+.jb-run-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; color: var(--jb-muted); }
+.jb-run-time { font-variant-numeric: tabular-nums; color: var(--jb-soft); }
+.jb-run-msg { font-size: 12.5px; color: var(--jb-text); overflow-wrap: anywhere; }
+.jb-run-out {
+  margin: 0; padding: 8px 10px; border-radius: 9px;
+  background: var(--jb-inset); color: var(--jb-soft);
+  font-family: var(--jb-mono); font-size: 11.5px; line-height: 1.55;
+  white-space: pre-wrap; word-break: break-all; max-height: 220px; overflow: auto;
+}
+.jb-logs-empty { padding: 30px 10px; text-align: center; color: var(--jb-muted); font-size: 13px; }
+
+@media (max-width: 760px) {
+  .jb-table { min-width: 640px; }
+  .jb-col-next { width: 110px; }
+  .jb-col-ops { width: 168px; }
+  .jb-head h1 { font-size: 16px; }
+  .jb-row2 { grid-template-columns: 1fr; }
+}

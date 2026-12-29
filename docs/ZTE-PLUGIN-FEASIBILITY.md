@@ -271,3 +271,20 @@
 | 7z / RAR 解压 | `POST /api/extract`（按魔数识别 `7z` `37 7A BC AF 27 1C`、`RAR` `Rar!\x1a\x07`） | 7z：`sevenzip.OpenReader`，目录条目保留，跳过符号链接与非常规条目；RAR：`rardecode.OpenReader`（`MaxDictionarySize(32 MiB)`）支持 RAR4 与 RAR5，保留空目录，跳过链接条目；沿用既有目标目录、409/`overwrite`、路径穿越过滤、条目/大小上限与失败回滚；加密包（7z 加密数据/加密头、RAR 加密头/加密文件）统一返回 415 `encrypted`，损坏包或 RAR 多卷不完整返回 415 `bad_archive` |
 
 验证：`go test ./...` 全部通过（新增 chmod 解析/往返/接口与保护、预览白名单/头/超大、7z 与 RAR4/RAR5/加密/损坏/只读用例，样本位于 `zte/linuxbox-filemgr/testdata/`，由 RARLab 官方 `rar` 6.24 与 py7zr 生成）；OpenWrt aarch64 测试机 E2E **104/104 PASS**；Playwright UI 冒烟 **102/102 PASS**（新增截图 `ui-preview/zte-fm-chmod.png`、`ui-preview/zte-fm-preview.png`）。限制：不支持密码解压与 7z 分卷，RAR 字典上限 32 MiB。说明见 `zte/linuxbox-filemgr/README.md`。
+
+### 8.10 第二条插件线：定时任务 linuxbox-jobs v0.1.0（2026-12-29）
+
+按 §8.3 矩阵，定时任务是原六大标签中除文件管理外唯一可直接移植的模块。已在 `zte` 分支新增 **`zte/linuxbox-jobs/`**（`v0.1.0`）：Go 标准库零第三方依赖 + 进程内调度器（不依赖 cron/uci/python3）+ `go:embed` 前端，RPKG 契约与 `linuxbox-filemgr` 一致（`entry_mode: xz_runtime`、`web_ui.auto_port`、`requires.storage: usb_preferred`、`healthcheck: /api/health`、`memory_mb: 16`）。
+
+| 项目 | 结果 |
+|---|---|
+| 包体 / 内存 | `linuxbox-jobs-arm64.rpkg` **2,048,000 B**（原始二进制 6,684,832 B，xz 后 2,038,264 B，30.5%）；全量接口压测后 VmRSS ≈ **10.3 MB**（`memory_mb: 16`） |
+| 依赖 | 纯 Go 标准库（`CGO_ENABLED=0`，linux/arm64 静态），无 cron / uci / opkg / python3；`go.mod` 要求 `go 1.24` |
+| 调度 | `interval`（1–10080 分钟，对齐分钟）/ `daily` / `weekly`（多选星期）/ `monthly`（多日，超出当月天数按月末）/ `boot`（启动后延迟，每次进程启动只触发一次）/ `cron`（5 段标准表达式，支持 `* , - /`、英文月周缩写、日与周同时限定时取「或」）；到点先推进 `nextRunAt` 再执行，停机错过不补跑 |
+| 动作 | `cmd`（`/bin/sh -c`，5–600 秒超时，独立进程组整组 SIGKILL，合并输出截断 8 KiB，注入 `LBX_JOB_*` 环境变量）；`backup`（源文件/目录 → `tar.gz`，默认 `USB_DATA_DIR/backups`，`keep` 只清同前缀旧备份，自包含目标目录自动跳过，上限 20000 条目 / 512 MiB）；`cleanup`（通配符 + `olderDays`，可递归 / 演练，拒绝 `/` `/etc` `/usr` `/bin` `/sbin` `/lib*` `/proc` `/sys` `/dev` `/overlay` `/rom` `/boot` `/www` `/Plugin` `/status` 及其子树，插件自身数据/USB/备份目录例外） |
+| 接口 | `GET /api/health`、`GET /api/meta`、`GET/POST /api/jobs`、`PUT/DELETE /api/jobs/{id}`、`POST /api/jobs/{id}/run`（202；运行中 409 `running`）、`GET /api/runs?job=&limit=` |
+| 持久化 | `${RPKG_DATA_DIR}/jobs.json`（定义 + 最近运行状态 + `nextRunAt`）、`runs.json`（最近 100 条，输出截断 2048 字符），临时文件 + 原子 rename；损坏的 `jobs.json` 回退为空并另存 `.corrupt` |
+| 配置 | `ui-schema.json`：`enabled`（关闭=仅手动运行）、`default_timeout_s`（5–600，默认 60）、`backup_dir`（留空=自动按 USB 数据目录/数据目录推导） |
+| 未覆盖 | 真实中兴原厂固件 + ZTEPlus 宿主内安装/反代/自启联调；签名与 Release；任务导入导出与预设模板；命令降权白名单；`armv5` Lite 变体 |
+
+验证：`go test ./...` 全部通过（12 组单测/接口测试，Linux 专属用例在 Windows 上自动跳过）；OpenWrt aarch64 测试机 E2E **96/96 PASS**（含 5 秒超时整组终止、boot 任务由调度器自动触发一次、409 并发冲突、重启恢复、`main.json` 生效、损坏文件回退、优雅退出）；Playwright UI 冒烟 **81/81 PASS**（新增截图 `ui-preview/zte-jobs-list.png`、`zte-jobs-logs.png`、`zte-jobs-form.png`、`zte-jobs-dark.png`、`zte-jobs-dark-form.png`）。说明见 `zte/linuxbox-jobs/README.md`；下一条插件线建议为终端 `linuxbox-terminal`（需先验证宿主反代 WebSocket 与 `/dev/ptmx`）。

@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "id": "linuxbox-jobs",
+  "name": "LinuxBox 定时任务",
+  "version": "0.1.0",
+  "revision": 1,
+  "min_host_version": "2.1.0",
+  "description": "LinuxBox 定时任务的 ZTEPlus RPKG 插件版：Go 静态二进制 + 内嵌前端，支持固定间隔/每天/每周/每月/开机后/自定义 Cron 调度，执行命令、打包备份目录（自动保留份数）、清理过期文件，记录运行历史与输出，数据可落到已绑定的 USB 存储。",
+  "icon": "assets/icon.svg",
+  "author": "HWYWL",
+  "homepage": "https://github.com/HWYWL/LinuxBox",
+  "arch": "arm64",
+  "kind": "service",
+  "entry": "bin/linuxbox-jobs",
+  "entry_mode": "xz_runtime",
+  "restart": "on_failure",
+  "memory_mb": 16,
+  "cpu_affinity": "auto",
+  "requires": {
+    "min_ram_mb": 0,
+    "storage": "usb_preferred"
+  },
+  "web_ui": {
+    "auto_port": true,
+    "path": "/",
+    "mount": "menu",
+    "title": "定时任务"
+  },
+  "healthcheck": {
+    "http_path": "/api/health",
+    "interval_s": 30,
+    "timeout_s": 3,
+    "retries": 3
+  },
+  "mcp": {
+    "expose_status": true
+  }
+}
