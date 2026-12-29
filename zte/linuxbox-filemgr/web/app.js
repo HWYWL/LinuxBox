@@ -27,7 +27,8 @@
     readonly: false,
     showHidden: true,
     maxEditKB: 512,
-    loading: false
+    loading: false,
+    search: null // { root, q, scanned, truncated, timedOut }
   };
 
   var editor = null; // { path, name, dirty, textarea, saving }
@@ -234,16 +235,39 @@
   }
 
   function renderStatus() {
-    var shown = state.entries.length;
-    var s = state.total > shown ? ('显示前 ' + shown + ' 项 · 共 ' + state.total + ' 项') : ('共 ' + state.total + ' 项');
-    if (state.sel.size) s += ' · 已选 ' + state.sel.size + ' 项';
-    els.stat.textContent = s;
+    var s;
+    if (state.search) {
+      s = '搜索「' + state.search.q + '」：' + state.total + ' 项 · 扫描 ' + state.search.scanned + ' 项';
+      if (state.search.truncated) s += state.search.timedOut ? ' · 已截断（超时）' : ' · 结果已截断';
+      if (state.sel.size) s += ' · 已选 ' + state.sel.size + ' 项';
+      els.stat.textContent = s;
+    } else {
+      var shown = state.entries.length;
+      s = state.total > shown ? ('显示前 ' + shown + ' 项 · 共 ' + state.total + ' 项') : ('共 ' + state.total + ' 项');
+      if (state.sel.size) s += ' · 已选 ' + state.sel.size + ' 项';
+      els.stat.textContent = s;
+    }
     if (state.disk && state.disk.total) {
       els.disk.textContent = '可用 ' + fmtSize(state.disk.free) + ' / 共 ' + fmtSize(state.disk.total);
     } else {
       els.disk.textContent = '';
     }
     els.mode.hidden = !state.readonly;
+  }
+
+  function renderSearchBar() {
+    if (!state.search) {
+      els.searchbar.hidden = true;
+      return;
+    }
+    els.searchbar.hidden = false;
+    var t = '在 ' + state.search.root + ' 下搜索「' + state.search.q + '」：找到 ' + state.total + ' 项';
+    if (state.search.truncated) {
+      t += '（已截断' + (state.search.timedOut ? '，超时' : '') + '，共扫描 ' + state.search.scanned + ' 项）';
+    } else {
+      t += '，扫描 ' + state.search.scanned + ' 项';
+    }
+    els.searchinfo.textContent = t;
   }
 
   function makeOpButton(label, title, cls, onClick, disabled) {
@@ -293,6 +317,13 @@
       tg.title = e.target;
       wrap.appendChild(tg);
     }
+    if (state.search && e.rel) {
+      var rl = document.createElement('span');
+      rl.className = 'fm-rel';
+      rl.textContent = e.rel;
+      rl.title = e.rel;
+      wrap.appendChild(rl);
+    }
     tdName.appendChild(wrap);
     tr.appendChild(tdName);
 
@@ -325,6 +356,9 @@
       a.addEventListener('click', function (ev) { ev.stopPropagation(); });
       ops.appendChild(a);
     }
+    if (!e.isDir && isExtractable(e.name)) {
+      ops.appendChild(makeOpButton('解压', '解压到同名目录', '', function () { extractEntry(e); }, state.readonly));
+    }
     ops.appendChild(makeOpButton('重命名', '重命名', '', function () { renameEntry(e); }, state.readonly));
     ops.appendChild(makeOpButton('删除', '删除', 'danger', function () { deleteItems([e.path]); }, state.readonly));
     tdOps.appendChild(ops);
@@ -337,7 +371,7 @@
     tb.textContent = '';
     if (!state.entries.length) {
       els.empty.hidden = false;
-      els.empty.textContent = state.loading ? '加载中…' : '空目录';
+      els.empty.textContent = state.loading ? '加载中…' : (state.search ? '没有匹配的文件或目录' : '空目录');
       els.chkall.checked = false;
       els.chkall.indeterminate = false;
       return;
@@ -351,6 +385,7 @@
 
   function renderAll() {
     renderCrumb();
+    renderSearchBar();
     renderList();
     renderStatus();
     markRoots();
@@ -383,6 +418,9 @@
     var seq = ++loadSeq;
     state.loading = true;
     state.sel = new Set();
+    state.search = null;
+    if (els.searchbar) els.searchbar.hidden = true;
+    if (els.q) els.q.value = '';
     api('list', { path: path, limit: 1000 }).then(function (data) {
       if (seq !== loadSeq) return;
       state.path = data.path;
@@ -408,7 +446,52 @@
     });
   }
 
-  function refresh() { load(state.path); }
+  function reloadView() {
+    if (state.search) runSearch(state.search.q, true);
+    else load(state.path);
+  }
+
+  function runSearch(q, keepSelection) {
+    q = (q || '').trim();
+    if (!q) {
+      if (state.search) clearSearch();
+      return;
+    }
+    var seq = ++loadSeq;
+    state.loading = true;
+    if (!keepSelection) state.sel = new Set();
+    els.searchbar.hidden = false;
+    els.searchinfo.textContent = '正在搜索「' + q + '」…';
+    api('search', { path: state.path, q: q, limit: 300 }).then(function (data) {
+      if (seq !== loadSeq) return;
+      state.search = {
+        root: data.root,
+        q: data.q,
+        scanned: data.scanned || 0,
+        truncated: !!data.truncated,
+        timedOut: !!data.timedOut
+      };
+      state.entries = data.entries || [];
+      state.total = data.total || 0;
+      state.loading = false;
+      els.msg.hidden = true;
+      renderAll();
+    }).catch(function (err) {
+      if (seq !== loadSeq) return;
+      state.loading = false;
+      if (!state.search) els.searchbar.hidden = true;
+      banner('搜索失败：' + err.message, 'err');
+    });
+  }
+
+  function clearSearch() {
+    state.search = null;
+    els.searchbar.hidden = true;
+    els.q.value = '';
+    load(state.path);
+  }
+
+  function refresh() { reloadView(); }
 
   // ---------- 文件操作 ----------
 
@@ -422,7 +505,7 @@
       if (name === null) return;
       postJSON('mkdir', null, { path: joinPath(state.path, name) }).then(function () {
         banner('已创建文件夹 ' + name, 'ok');
-        load(state.path);
+        reloadView();
       }).catch(function (err) { banner('新建文件夹失败：' + err.message, 'err'); });
     });
   }
@@ -433,7 +516,7 @@
       var full = joinPath(state.path, name);
       postJSON('write', null, { path: full, content: '' }).then(function () {
         banner('已创建文件 ' + name, 'ok');
-        load(state.path);
+        reloadView();
         openPath(full, name, 0);
       }).catch(function (err) { banner('新建文件失败：' + err.message, 'err'); });
     });
@@ -445,7 +528,7 @@
       var to = joinPath(parentOf(e.path), name);
       postJSON('rename', null, { from: e.path, to: to }).then(function () {
         banner('已重命名为 ' + name, 'ok');
-        load(state.path);
+        reloadView();
       }).catch(function (err) { banner('重命名失败：' + err.message, 'err'); });
     });
   }
@@ -464,7 +547,7 @@
       postJSON('delete', null, { paths: paths }).then(function (res) {
         banner('已删除 ' + res.results.length + ' 项', 'ok');
         toast('已删除', 'ok');
-        load(state.path);
+        reloadView();
       }).catch(function (err) {
         var res = err.data && err.data.results;
         if (!res) { banner('删除失败：' + err.message, 'err'); return; }
@@ -475,13 +558,121 @@
           return baseName(f.path) + '（' + (f.message || f.error) + '）';
         }).join('、');
         banner('已删除 ' + okN + ' 项；失败 ' + fails.length + ' 项：' + detail + (fails.length > 3 ? ' 等' : ''), 'warn');
-        if (okN) load(state.path);
+        if (okN) reloadView();
       });
     });
   }
 
   function deleteSelected() {
     deleteItems(Array.from(state.sel));
+  }
+
+  // ---------- 打包下载 / 压缩 / 解压 ----------
+
+  function isExtractable(name) {
+    return /\.(zip|tar\.gz|tgz|tar)$/i.test(name || '');
+  }
+
+  function downloadBlob(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () {
+      if (a.parentNode) a.parentNode.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 1500);
+  }
+
+  function bulkDownload(paths) {
+    if (!paths.length) return;
+    var fname = paths.length === 1 ? (baseName(paths[0]) + '.zip') : 'files.zip';
+    banner('正在打包 ' + paths.length + ' 项…', 'info');
+    fetch(apiURL('download-archive'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: paths, format: 'zip' })
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.json().catch(function () { return null; }).then(function (d) {
+          throw new Error((d && (d.message || d.error)) || ('HTTP ' + res.status));
+        });
+      }
+      var cd = res.headers.get('Content-Disposition') || '';
+      var m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+      if (m) { try { fname = decodeURIComponent(m[1]); } catch (_) { /* ignore */ } }
+      return res.blob().then(function (blob) {
+        downloadBlob(blob, fname);
+        banner('已开始下载 ' + fname + '（' + fmtSize(blob.size) + '，' + paths.length + ' 项）', 'ok');
+        toast('已打包下载', 'ok');
+      });
+    }).catch(function (err) {
+      banner('打包下载失败：' + err.message, 'err');
+    });
+  }
+
+  function defaultArchiveName(paths) {
+    if (paths.length === 1) {
+      var b = baseName(paths[0]);
+      if (b) return b + '.zip';
+    }
+    return 'archive.zip';
+  }
+
+  function packSelected() {
+    var paths = Array.from(state.sel);
+    if (!paths.length) return;
+    askInput({
+      title: '压缩所选为 ZIP',
+      label: '压缩包名称（保存到当前目录）',
+      value: defaultArchiveName(paths),
+      okText: '压缩',
+      validate: validateName
+    }).then(function (name) {
+      if (name === null) return;
+      if (!/\.zip$/i.test(name)) name += '.zip';
+      var dest = joinPath(state.path, name);
+      banner('正在压缩 ' + paths.length + ' 项…', 'info');
+      postJSON('archive', null, { paths: paths, dest: dest, format: 'zip' }).then(function (res) {
+        banner('已压缩 ' + res.entries + ' 项（' + res.files + ' 个文件）→ ' + baseName(res.path) + '（' + fmtSize(res.size) + '）', 'ok');
+        toast('压缩完成', 'ok');
+        state.sel = new Set();
+        reloadView();
+      }).catch(function (err) {
+        banner('压缩失败：' + err.message, 'err');
+      });
+    });
+  }
+
+  function extractEntry(e) {
+    function run(overwrite) {
+      banner('正在解压 ' + e.name + '…', 'info');
+      return postJSON('extract', null, { path: e.path, overwrite: !!overwrite }).then(function (res) {
+        var target = baseName(res.dest) || res.dest;
+        var msg = '已解压 ' + res.files + ' 个文件到 ' + target + (res.skipped ? '（跳过 ' + res.skipped + ' 项）' : '');
+        banner(msg, res.skipped ? 'warn' : 'ok');
+        toast('解压完成', 'ok');
+        reloadView();
+      });
+    }
+    run(false).catch(function (err) {
+      if (err.code === 'exists') {
+        confirmDlg({
+          title: '目标目录已存在',
+          text: (err.message || '目标目录已存在') + '。是否合并覆盖已有文件？',
+          okText: '覆盖解压',
+          danger: true
+        }).then(function (yes) {
+          if (!yes) return;
+          run(true).catch(function (err2) { banner('解压失败：' + err2.message, 'err'); });
+        });
+        return;
+      }
+      banner('解压失败：' + err.message, 'err');
+    });
   }
 
   // ---------- 上传 ----------
@@ -513,7 +704,7 @@
     banner(parts.join('；'), bad.length ? 'warn' : 'ok');
     if (up.length) {
       toast('已上传 ' + up.length + ' 个文件', 'ok');
-      load(state.path);
+      reloadView();
     } else {
       syncHeight();
     }
@@ -653,7 +844,7 @@
       els.editorInfo.textContent = '已保存 · ' + fmtSize(res.size) + ' · ' + fmtTime(res.mtime) + ' · ' + (res.mode || '');
       banner('已保存 ' + editor.name, 'ok');
       toast('已保存 ' + editor.name, 'ok');
-      load(state.path);
+      reloadView();
     }).catch(function (err) {
       if (!editor) return;
       editor.saving = false;
@@ -811,6 +1002,14 @@
       syncHeight();
     });
     els.seldel.addEventListener('click', deleteSelected);
+    els.selzip.addEventListener('click', function () { bulkDownload(Array.from(state.sel)); });
+    els.selpack.addEventListener('click', packSelected);
+    els.searchbtn.addEventListener('click', function () { runSearch(els.q.value); });
+    els.q.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); runSearch(els.q.value); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); els.q.value = ''; if (state.search) clearSearch(); }
+    });
+    els.searchclear.addEventListener('click', clearSearch);
     els.selclear.addEventListener('click', function () {
       state.sel = new Set();
       renderList();
@@ -842,7 +1041,9 @@
     els = {
       sub: $('fm-sub'), mode: $('fm-mode'), roots: $('fm-roots'),
       up: $('fm-up'), crumb: $('fm-crumb'), selbar: $('fm-selbar'), selinfo: $('fm-selinfo'),
-      seldel: $('fm-seldel'), selclear: $('fm-selclear'),
+      seldel: $('fm-seldel'), selclear: $('fm-selclear'), selzip: $('fm-selzip'), selpack: $('fm-selpack'),
+      q: $('fm-q'), searchbtn: $('fm-searchbtn'), searchbar: $('fm-searchbar'),
+      searchinfo: $('fm-searchinfo'), searchclear: $('fm-searchclear'),
       newdir: $('fm-newdir'), newfile: $('fm-newfile'), upload: $('fm-upload'), file: $('fm-file'), refresh: $('fm-refresh'),
       msg: $('fm-msg'), chkall: $('fm-chkall'), list: $('fm-list'), empty: $('fm-empty'), stat: $('fm-stat'), disk: $('fm-disk'),
       editor: $('fm-editor'), editorTitle: $('fm-editor-title'), editorPath: $('fm-editor-path'),

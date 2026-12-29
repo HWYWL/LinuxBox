@@ -247,3 +247,15 @@
 | 未覆盖 | 真实中兴原厂固件 + ZTEPlus 宿主内安装/反代/热拔出联调；签名与 Release；搜索/压缩解压/图片预览；Lite(armv5) 变体 |
 
 说明见 `zte/linuxbox-filemgr/README.md`；下一步按 8.5 清单在带 USB 的中兴真机上装 ZTEPlus 宿主（≥ v2.2）后安装本包联调。
+
+### 8.8 迭代记录：搜索 / 批量下载 / 压缩解压（2026-12-29，v0.2.0）
+
+在 `zte/linuxbox-filemgr/` 骨架基础上补齐三项能力，仍为纯 Go 标准库零依赖（无新增第三方模块），包体 **2,099,200 B**（原始二进制 6,815,904 B，xz 后 2,089,484 B，30.7%），带全部接口压测后 VmRSS ≈ **11.5 MB**。
+
+| 能力 | 接口 | 实现要点 |
+|---|---|---|
+| 递归搜索 | `GET /api/search?path=&q=&show_hidden=&limit=` | 不区分大小写子串，含 `* ? [` 转通配符；不跟随符号链接、跳过 `/proc` `/sys` `/dev`；上限 50000 次扫描 / 8 s / 默认 200 条（最大 1000），返回 `scanned/truncated/timedOut/rel`；UI 新增搜索框、搜索信息条与「返回目录」，结果行显示相对路径并支持选中/删除/下载 |
+| 批量下载 | `POST /api/download-archive` | 多选流式 ZIP（`format` 可 `tar.gz`），不落盘；单文件 `名称.zip`、多项 `files.zip`；符号链接与虚拟文件系统跳过/拒绝 |
+| 压缩 / 解压 | `POST /api/archive`、`POST /api/extract` | 压缩支持 zip / tar.gz，写临时文件后原子 rename、同名 409 可 `overwrite`、排除目标自身与临时文件、已压缩扩展名 Store 其余 Deflate/BestSpeed；解压按魔数识别 ZIP / tar.gz / tar，默认解到同名目录，拒绝绝对路径/盘符/`..` 穿越，跳过符号链接与设备文件，上限 5000 条目 / 单文件 256 MiB / 总量 512 MiB，失败回滚已写文件；UI 行内「解压」按钮与选择条「打包下载」「压缩」按钮 |
+
+验证：`go test ./...` 通过（新增搜索与压缩/解压/批量下载用例，含恶意 zip 穿越用例）；OpenWrt aarch64 测试机 E2E **82/82 PASS**；Playwright UI 冒烟 **77/77 PASS**（新增截图 `ui-preview/zte-fm-search.png`）。说明见 `zte/linuxbox-filemgr/README.md`。

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -516,5 +519,331 @@ func TestAPIProtectionAndReadonly(t *testing.T) {
 	mustOK(t, r, "readonly list")
 	if r.body["readonly"] != true {
 		t.Fatalf("list readonly=%v", r.body["readonly"])
+	}
+}
+
+// ---------- 搜索 ----------
+
+func TestAPISearch(t *testing.T) {
+	srv, dir, _ := newTestServer(t, nil)
+	mustMk := func(rel string) {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(rel, body string) {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustMk("docs/deep")
+	write("docs/deep/needle.txt", "N")
+	write("docs/Readme.MD", "R")
+	write("a_needle.log", "L")
+	write(".hidden_needle", "H")
+
+	d := filepath.ToSlash(dir)
+	r := doReq(t, "GET", srv.URL+"/api/search?path="+d+"&q=needle", nil)
+	mustOK(t, r, "search")
+	if int(r.body["total"].(float64)) != 3 {
+		t.Fatalf("search needle total=%v body=%s", r.body["total"], string(r.raw))
+	}
+	rels := []string{}
+	for _, it := range r.body["entries"].([]any) {
+		m := it.(map[string]any)
+		rels = append(rels, m["rel"].(string))
+	}
+	joined := strings.Join(rels, ",")
+	if !strings.Contains(joined, "docs/deep/needle.txt") || !strings.Contains(joined, ".hidden_needle") {
+		t.Fatalf("search rels=%v", rels)
+	}
+	if r.body["truncated"] != false || r.body["timedOut"] != false || int(r.body["scanned"].(float64)) < 4 {
+		t.Fatalf("search meta=%v", r.body)
+	}
+
+	// 大小写不敏感 + 通配符
+	r = doReq(t, "GET", srv.URL+"/api/search?path="+d+"&q=NEEDLE", nil)
+	if int(r.body["total"].(float64)) != 3 {
+		t.Fatalf("case-insensitive total=%v", r.body["total"])
+	}
+	r = doReq(t, "GET", srv.URL+"/api/search?path="+d+"&q=*.md", nil)
+	if int(r.body["total"].(float64)) != 1 {
+		t.Fatalf("wildcard total=%v body=%s", r.body["total"], string(r.raw))
+	}
+	if e := r.body["entries"].([]any)[0].(map[string]any); e["name"] != "Readme.MD" || e["rel"] != "docs/Readme.MD" {
+		t.Fatalf("wildcard entry=%v", e)
+	}
+
+	// 隐藏过滤
+	r = doReq(t, "GET", srv.URL+"/api/search?path="+d+"&q=needle&show_hidden=0", nil)
+	if int(r.body["total"].(float64)) != 2 {
+		t.Fatalf("show_hidden=0 total=%v", r.body["total"])
+	}
+
+	// 结果截断
+	r = doReq(t, "GET", srv.URL+"/api/search?path="+d+"&q=needle&limit=1", nil)
+	if len(r.body["entries"].([]any)) != 1 || r.body["truncated"] != true {
+		t.Fatalf("limit=1 entries=%v truncated=%v", r.body["entries"], r.body["truncated"])
+	}
+
+	// 错误分支
+	r = doReq(t, "GET", srv.URL+"/api/search?path="+d, nil)
+	if r.status != 400 || r.body["error"] != "bad_request" {
+		t.Fatalf("empty q: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "GET", srv.URL+"/api/search?path="+d+"&q="+strings.Repeat("x", 200), nil)
+	if r.status != 400 {
+		t.Fatalf("long q: status=%d", r.status)
+	}
+	r = doReq(t, "GET", srv.URL+"/api/search?path="+d+"/nope&q=a", nil)
+	if r.status != 404 || r.body["error"] != "not_found" {
+		t.Fatalf("missing root: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "GET", srv.URL+"/api/search?path="+d+"/a_needle.log&q=a", nil)
+	if r.status != 400 || r.body["error"] != "not_dir" {
+		t.Fatalf("file root: status=%d body=%s", r.status, string(r.raw))
+	}
+}
+
+// ---------- 压缩 / 批量下载 / 解压 ----------
+
+func zipNames(t *testing.T, raw []byte) map[string][]byte {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	out := map[string][]byte{}
+	for _, f := range zr.File {
+		if strings.HasSuffix(f.Name, "/") {
+			out[f.Name] = nil
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("open zip entry %s: %v", f.Name, err)
+		}
+		b, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		out[f.Name] = b
+	}
+	return out
+}
+
+func TestAPIArchiveExtract(t *testing.T) {
+	srv, dir, _ := newTestServer(t, nil)
+	d := filepath.ToSlash(dir)
+
+	if err := os.MkdirAll(filepath.Join(dir, "work", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "work", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "work", "one.txt"), []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binData := []byte{0x00, 0x01, 0x02, 0xff, 0xfe}
+	if err := os.WriteFile(filepath.Join(dir, "work", "sub", "two.bin"), binData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rootfile.txt"), []byte("root"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	work := d + "/work"
+
+	// 压缩目录为 zip
+	outZip := d + "/out.zip"
+	r := doReq(t, "POST", srv.URL+"/api/archive", map[string]any{"paths": []string{work}, "dest": outZip})
+	mustOK(t, r, "archive zip")
+	if r.body["path"] != outZip || r.body["format"] != "zip" || int(r.body["files"].(float64)) != 2 {
+		t.Fatalf("archive resp=%s", string(r.raw))
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "out.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zm := zipNames(t, raw)
+	for _, want := range []string{"work/", "work/one.txt", "work/sub/", "work/sub/two.bin", "work/empty/"} {
+		if _, ok := zm[want]; !ok {
+			t.Fatalf("zip missing %q, have %v", want, zm)
+		}
+	}
+	if string(zm["work/one.txt"]) != "one" || !bytes.Equal(zm["work/sub/two.bin"], binData) {
+		t.Fatalf("zip content mismatch")
+	}
+
+	// 目标已存在 → 409；overwrite 覆盖
+	r = doReq(t, "POST", srv.URL+"/api/archive", map[string]any{"paths": []string{work}, "dest": outZip})
+	if r.status != 409 || r.body["error"] != "exists" {
+		t.Fatalf("archive exists: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "POST", srv.URL+"/api/archive", map[string]any{"paths": []string{work}, "dest": outZip, "overwrite": true})
+	mustOK(t, r, "archive overwrite")
+
+	// 压缩到被选目录内部：压缩包自身不能被打进去
+	selfZip := work + "/self.zip"
+	r = doReq(t, "POST", srv.URL+"/api/archive", map[string]any{"paths": []string{work}, "dest": selfZip})
+	mustOK(t, r, "archive into self dir")
+	selfRaw, _ := os.ReadFile(filepath.Join(dir, "work", "self.zip"))
+	for n := range zipNames(t, selfRaw) {
+		if strings.Contains(n, "self.zip") || strings.Contains(n, ".lbx-arc-") {
+			t.Fatalf("archive included itself or temp: %s", n)
+		}
+	}
+	_ = os.Remove(filepath.Join(dir, "work", "self.zip"))
+
+	// tar.gz 多选打包
+	tgz := d + "/multi.tar.gz"
+	r = doReq(t, "POST", srv.URL+"/api/archive", map[string]any{"paths": []string{work, d + "/rootfile.txt"}, "dest": tgz, "format": "tar.gz"})
+	mustOK(t, r, "archive tar.gz")
+	if r.body["format"] != "tar.gz" || int(r.body["files"].(float64)) != 3 {
+		t.Fatalf("tar.gz resp=%s", string(r.raw))
+	}
+	tf, _ := os.Open(filepath.Join(dir, "multi.tar.gz"))
+	gz, err := gzip.NewReader(tf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	tarNames := map[string]bool{}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		tarNames[h.Name] = true
+	}
+	_ = gz.Close()
+	_ = tf.Close()
+	if !tarNames["rootfile.txt"] || !tarNames["work/one.txt"] || !tarNames["work/sub/two.bin"] {
+		t.Fatalf("tar names=%v", tarNames)
+	}
+
+	// 非法格式 / 保护路径 / 不存在路径
+	r = doReq(t, "POST", srv.URL+"/api/archive", map[string]any{"paths": []string{work}, "dest": d + "/x.rar", "format": "rar"})
+	if r.status != 400 || r.body["error"] != "bad_format" {
+		t.Fatalf("bad format: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "POST", srv.URL+"/api/archive", map[string]any{"paths": []string{work}, "dest": "/proc/lbx.zip"})
+	if r.status != 403 || r.body["error"] != "forbidden" {
+		t.Fatalf("protected dest: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "POST", srv.URL+"/api/archive", map[string]any{"paths": []string{d + "/missing"}, "dest": d + "/m.zip"})
+	if r.status != 404 || r.body["error"] != "not_found" {
+		t.Fatalf("missing source: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "POST", srv.URL+"/api/archive", map[string]any{"paths": []string{"/proc"}, "dest": d + "/p.zip"})
+	if r.status != 403 || r.body["error"] != "forbidden" {
+		t.Fatalf("virtual source: status=%d body=%s", r.status, string(r.raw))
+	}
+
+	// 打包下载（zip 流）
+	r = doReq(t, "POST", srv.URL+"/api/download-archive", map[string]any{"paths": []string{work}})
+	if r.status != 200 {
+		t.Fatalf("download-archive status=%d body=%s", r.status, string(r.raw))
+	}
+	if cd := r.header.Get("Content-Disposition"); !strings.Contains(cd, "attachment") || !strings.Contains(cd, "work.zip") {
+		t.Fatalf("download-archive Content-Disposition=%q", cd)
+	}
+	dl := zipNames(t, r.raw)
+	if string(dl["work/one.txt"]) != "one" || !bytes.Equal(dl["work/sub/two.bin"], binData) {
+		t.Fatalf("download-archive content mismatch: %v", dl)
+	}
+	r = doReq(t, "POST", srv.URL+"/api/download-archive", map[string]any{"paths": []string{d + "/rootfile.txt"}})
+	if r.status != 200 || !strings.Contains(r.header.Get("Content-Disposition"), "rootfile.txt.zip") {
+		t.Fatalf("download single: status=%d cd=%q", r.status, r.header.Get("Content-Disposition"))
+	}
+	r = doReq(t, "POST", srv.URL+"/api/download-archive", map[string]any{"paths": []string{"/proc"}})
+	if r.status != 403 || r.body["error"] != "forbidden" {
+		t.Fatalf("download virtual: status=%d body=%s", r.status, string(r.raw))
+	}
+
+	// 解压 zip 到默认目录 out
+	r = doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": outZip})
+	mustOK(t, r, "extract zip")
+	if r.body["dest"] != d+"/out" || int(r.body["files"].(float64)) != 2 || int(r.body["skipped"].(float64)) != 0 {
+		t.Fatalf("extract resp=%s", string(r.raw))
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "out", "work", "one.txt")); err != nil || string(b) != "one" {
+		t.Fatalf("extracted one.txt: %v %q", err, string(b))
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "out", "work", "sub", "two.bin")); err != nil || !bytes.Equal(b, binData) {
+		t.Fatalf("extracted two.bin: %v", err)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "out", "work", "empty")); err != nil || !fi.IsDir() {
+		t.Fatalf("extracted empty dir missing: %v", err)
+	}
+	// 再次解压：目标已存在且非空 → 409；overwrite 合并
+	r = doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": outZip})
+	if r.status != 409 || r.body["error"] != "exists" {
+		t.Fatalf("extract exists: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": outZip, "overwrite": true})
+	mustOK(t, r, "extract overwrite")
+
+	// 解压 tar.gz 到默认目录 multi
+	r = doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": tgz})
+	mustOK(t, r, "extract tar.gz")
+	if r.body["format"] != "tar.gz" || r.body["dest"] != d+"/multi" {
+		t.Fatalf("extract tar.gz resp=%s", string(r.raw))
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "multi", "rootfile.txt")); err != nil || string(b) != "root" {
+		t.Fatalf("extracted rootfile: %v %q", err, string(b))
+	}
+
+	// 恶意 zip：路径穿越条目被跳过，其余正常解出
+	var zbuf bytes.Buffer
+	zw := zip.NewWriter(&zbuf)
+	for name, body := range map[string]string{"../evil.txt": "EVIL", "/abs.txt": "ABS", "safe/ok.txt": "OK"} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(body))
+	}
+	_ = zw.Close()
+	evilZip := filepath.Join(dir, "evil.zip")
+	if err := os.WriteFile(evilZip, zbuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": filepath.ToSlash(evilZip)})
+	mustOK(t, r, "extract malicious zip")
+	if int(r.body["skipped"].(float64)) != 2 || int(r.body["files"].(float64)) != 1 {
+		t.Fatalf("malicious zip resp=%s", string(r.raw))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "evil.txt")); err == nil {
+		t.Fatalf("zip-slip escaped: evil.txt created")
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "evil.txt")); err == nil {
+		t.Fatalf("zip-slip escaped to parent")
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "evil", "safe", "ok.txt")); err != nil || string(b) != "OK" {
+		t.Fatalf("safe entry missing: %v", err)
+	}
+
+	// 非压缩包 → 415；只读模式 → 403；保护目标 → 403
+	bad := filepath.Join(dir, "notzip.zip")
+	_ = os.WriteFile(bad, []byte("plain text, not an archive"), 0o644)
+	r = doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": filepath.ToSlash(bad)})
+	if r.status != 415 || r.body["error"] != "unsupported" {
+		t.Fatalf("bad archive: status=%d body=%s", r.status, string(r.raw))
+	}
+	r = doReq(t, "POST", srv.URL+"/api/extract", map[string]any{"path": outZip, "dest": "/proc/lbx-out"})
+	if r.status != 403 || r.body["error"] != "forbidden" {
+		t.Fatalf("protected extract dest: status=%d body=%s", r.status, string(r.raw))
+	}
+
+	srv2, dir2, _ := newTestServer(t, func(c *Config) { c.ReadOnly = true })
+	r = doReq(t, "POST", srv2.URL+"/api/archive", map[string]any{"paths": []string{filepath.ToSlash(filepath.Join(dir2, "a.txt"))}, "dest": filepath.ToSlash(filepath.Join(dir2, "a.zip"))})
+	if r.status != 403 || r.body["error"] != "forbidden" {
+		t.Fatalf("readonly archive: status=%d body=%s", r.status, string(r.raw))
 	}
 }

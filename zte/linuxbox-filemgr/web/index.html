@@ -33,17 +33,29 @@
           <div id="fm-selbar" class="fm-selbar" hidden>
             <span id="fm-selinfo" class="fm-selinfo"></span>
             <span class="fm-grow"></span>
+            <button id="fm-selzip" class="btn" type="button" title="将所选内容打包为 ZIP 并下载">打包下载</button>
+            <button id="fm-selpack" class="btn" type="button" title="将所选内容压缩为 ZIP 保存到当前目录">压缩</button>
             <button id="fm-seldel" class="btn danger" type="button">删除所选</button>
             <button id="fm-selclear" class="btn ghost" type="button">取消选择</button>
           </div>
         </div>
         <div class="fm-actions">
+          <span class="fm-search">
+            <input id="fm-q" type="search" placeholder="搜索此目录…" aria-label="搜索文件名" autocomplete="off">
+            <button id="fm-searchbtn" class="btn" type="button" title="在当前目录下递归搜索文件名（支持 * ? 通配符）">搜索</button>
+          </span>
           <button id="fm-newdir" class="btn" type="button">新建文件夹</button>
           <button id="fm-newfile" class="btn" type="button">新建文件</button>
           <button id="fm-upload" class="btn primary" type="button">上传</button>
           <input id="fm-file" type="file" multiple hidden>
           <button id="fm-refresh" class="btn ghost" type="button" title="刷新">刷新</button>
         </div>
+      </div>
+
+      <div id="fm-searchbar" class="fm-searchbar" hidden>
+        <span id="fm-searchinfo"></span>
+        <span class="fm-grow"></span>
+        <button id="fm-searchclear" class="btn ghost" type="button">返回目录</button>
       </div>
 
       <div id="fm-msg" class="hint fm-msg" hidden></div>
