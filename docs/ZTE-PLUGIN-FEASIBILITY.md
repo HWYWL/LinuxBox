@@ -135,3 +135,62 @@
 2. 若走 B：优先做本地导入 + 官方插件兼容（MVP），还是先做在线市场？
 3. 目标宿主是否以 ARM64 OpenWrt 为主（官方插件只有 arm64）？
 4. 是否接受「随包附带一个小型 Go 反代/验签辅助二进制」（否则全 Python 实现，WS/SSE 与验签更复杂）？
+
+## 八、重写评估：ARM-only、按 ZTEPlus 插件生态重写 LinuxBox（2026-12-29 追加）
+
+> 前提：不做 x86，只面向中兴原厂固件（ARM64 为主，少量 ARMv5*Lite*）。「重写」指放弃 LuCI/Python 技术栈，用 Go 静态二进制 + 内嵌前端，按 RPKG 插件生态重构。
+
+### 8.1 结论
+
+| 重写口径 | 可行性 | 说明 |
+|---|---|---|
+| **① LinuxBox 功能做成 ZTEPlus 的 RPKG 插件**（文件管理 / 定时任务 / 终端等） | **可行，推荐** | 安装、验签、启停守护、反向代理、`ui-schema` 配置表单、`host_api`、开机自启全部由 ZTEPlus 宿主提供；LinuxBox 只需用 Go 重写后端并复用前端交互，工作量 2–4 周/插件 |
+| **② 独立重写一个完整的 ZTEPlus 级宿主 + 面板**（自带插件市场与 RPKG 宿主契约） | **技术可行，但成本高、差异化弱** | ZTEPlus 宿主本体约 **19.05 万行 Go（417 个文件）** + 2.76 万行前端，压缩后 `zteplus.xz` 仅 3.73 MB；做到同等兼容需 4–6 个月，且与 ZTEPlus 正面重叠 |
+| **③ 连「子系统 / 沙箱 / 运行环境 / 存储」一起搬到中兴原厂固件** | **不可行** | 512 MiB 内存（MemTotal 413 MiB、无 swap）、`/Plugin` 30 MiB JFFS2（可用约 22 MiB，硬底线 2.5 MiB）、rootfs 只读、无 cgroup v2、无 overlay/netns 保障、无 apk/opkg/python3；装不下也跑不动 Ubuntu/Debian rootfs |
+
+**一句话**：硬件和固件环境本身够跑「重写后的 LinuxBox」（ZTEPlus 已在 12 款机型上证明），但重写的正确姿势是 **①做成 ZTEPlus 的插件**，而不是 ②另起一个宿主，更不是 ③把子系统容器搬过去。
+
+### 8.2 中兴原厂约束基线（来自 ZTEPlus v2.4.0 文档，未在本机真机复测）
+
+| 维度 | 约束 |
+|---|---|
+| CPU / 内存 | `ZX279133` 2×Cortex-A53 @1.0 GHz（无 AES-CE）；512 MiB RAM / 413 MiB MemTotal、无 swap；`SR7011` 仅 256 MiB（compact 档） |
+| 持久化 | `/Plugin` 30 MiB JFFS2（4B8 初始可用约 22 MiB，硬守 ≥2.5 MiB）；无物理 USB 口部分机型；rootfs 只读；OTA 不保证保留 `/Plugin` |
+| 网络 | `iptables 1.4.13`（filter/nat/mangle，**无 nftables/ipset/TPROXY/TUN/TAP**）；`ip_forward=0` + FFE/NPU 硬件转发；出向 NAT 为 ZTE `FULLCONENAT` |
+| 内核隔离 | **仅 cgroup v1（memcg）**，无 cgroup v2；namespaces / overlayfs 未在文档中验证；无 RTC |
+| 用户态 | BusyBox 1.35（390+ applet，含 `xzcat/taskset/tc/flock`）；**无** uci/ubus/rpcd/LuCI、无 opkg/apk、无 python3 |
+| 宿主形态 | 纯 Go 标准库零第三方依赖，`GOMEMLIMIT` 24–64 MiB；`xz (dict=4M, CRC32)` 落盘、运行期解压到 tmpfs（或 compact 档 Direct-ELF）；前端 Preact 内嵌、gzip ≤250 KiB；控制台 `:9099` |
+| 安装机制 | 不刷机：冷备 `config.bin` → 临时 Telnet → 固化 Ed25519 SSH → 插件区落盘；开机自启走 `PluginInfo`（4B8+）、`QDCfg`（SR7011）、`owdpts` 文本挂钩（Lite）三套布局 |
+
+### 8.3 LinuxBox 六大标签在中兴固件的存活矩阵
+
+| 现有标签 | 依赖 | 中兴原厂能否保留 | 重写建议 |
+|---|---|---|---|
+| 子系统（Ubuntu/Debian rootfs 沙箱） | chroot/netns/overlay、cgroup v2、数百 MB 存储 | **否**（22 MiB 存储 + 413 MiB 内存 + 只读 rootfs） | 放弃；最多在带 USB 的机型探索 Alpine minirootfs chroot（需真机内核验证） |
+| 运行环境 | opkg/apk/python3 安装器 | **否** | 放弃 |
+| 沙箱 | 隔离原语 + 存储 | **否 / 未知** | 放弃 |
+| 存储（数据卷 bind mount） | mount 命名空间 / fstab | **有限**（可 `mount --bind`，但 22 MiB 下价值低，且无 cgroup v2 限额） | 不做或仅做 USB 挂载/共享管理 |
+| 定时任务 | cron / 调度器 | **是**（BusyBox `crond`，或自研调度器） | 可做（Go 重写，`kind: task` + `schedule` 模式） |
+| 文件管理 | 纯文件操作 + HTTP 后端 | **是**（不依赖 LuCI，但 Python 后端必须重写为 Go，前端适配自有 API） | **首发首选**（Go 重写 `filemgr` + 复用现有文件管理前端交互） |
+| （新增）终端 / 网络工具 / 插件市场 | PTY、iptables、GitHub | **是** | 终端可做；网络工具与 ZTEPlus 重叠 |
+
+结论：**真正可移植的核心资产只有「文件管理 + 定时任务 + 终端 + 前端设计」，而不是「Linux 子系统」**。重写后的 LinuxBox 在 ZTE 上实际是一个「文件/任务/工具面板」。
+
+### 8.4 三条路径的工作量与风险
+
+| 路径 | 内容 | 预估工作量 | 风险 |
+|---|---|---|---|
+| **① 插件化（推荐）** | 先做「文件管理」RPKG 插件：Go 静态二进制 + 内嵌前端，经 `web_ui.port` 或 `unix_socket` 由 ZTEPlus 反代到 `/api/v1/rpkg-ui/<id>/`；配置/数据落 `RPKG_CONFIG_DIR`/`RPKG_DATA_DIR`；再补「定时任务」插件 | 文件管理 2–4 周；定时任务 1–2 周；首个插件 < 3 MB 压缩 | 依赖用户已装 ZTEPlus；插件运行于宿主内存池（16–96 MiB 档）；前端需适配同源 iframe（CSP `script-src 'self'`、剥离 Cookie） |
+| **② 独立宿主重写** | 重写 RPKG 宿主契约（安装/验签、守护、反代 SSE/WS、`ui-schema`、`network` 钩子、`host_api`、MCP、三套固件布局）、自带面板与插件市场 | MVP 8–12 周；可发布版 4–6 个月；对齐 ZTEPlus 6–9 个月 | 需多型号真机（4B8+ 系、SR7011 256M、Lite）；OTA 后自启/恢复；恢复与救砖路径；与 ZTEPlus 占同一 22 MiB 空间；差异化弱 |
+| **③ 子系统迁移** | 在 ZTE 上跑容器/沙箱 | — | **不可行**，不建议投入 |
+
+### 8.5 推荐路线与验证清单
+
+**推荐：路径 ①**——把 LinuxBox 的「文件管理」重写为 ZTEPlus RPKG 插件，先在 OpenWrt/ImmortalWrt aarch64 的 ZTEPlus 宿主里跑通，再上真机。理由：复用 ZTEPlus 已验证的安装链路（免刷机、SSH、PluginInfo/QDCfg/owdpts 三套自启）、验签与反代，避免重造 19 万行宿主；LinuxBox 只需维护自己的业务代码（MIT，不触碰 GPL-3.0 宿主源码）。
+
+上真机前需确认：
+1. 目标机型与固件（`PluginInfo` 4B8+ / `QDCfg` SR7011 / `owdpts` Lite）以及 `/Plugin` 实测可用空间；
+2. ZTEPlus 版本（≥ v2.2 支持 RPKG v1.2 的 `web_ui.unix_socket`/`port` 与 `ui-schema`）；
+3. 是否接受「LinuxBox 以插件形态进入 ZTEPlus 市场（GitHub topic `zteplus-plugin`）」而非独立面板；
+4. 若坚持独立宿主（路径 ②），是否具备 4B8+ / 256M / Lite 三类真机用于验证与回滚测试。
+
