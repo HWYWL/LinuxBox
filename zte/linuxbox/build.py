@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """构建 LinuxBox 一体化插件的 ZTEPlus RPKG 插件包。
 
-流程：先交叉编译四个子模块（dashboard / filemgr / jobs / terminal），把它们的可执行文件
+流程：先交叉编译五个子模块（dashboard / filemgr / terminal / jobs / runtime），把它们的可执行文件
 嵌入主进程；主进程负责启动守护、配置分发与同源反代。再编译主进程并打成 .rpkg。
 
 用法：
@@ -13,7 +13,7 @@
     manifest.json
     ui-schema.json
     assets/icon.svg
-    bin/linuxbox.xz                 # 主进程 + 内嵌四个子模块，xz --lzma2=dict=2MiB --check=crc32
+    bin/linuxbox.xz                 # 主进程 + 内嵌五个子模块，xz --lzma2=dict=2MiB --check=crc32
 """
 import argparse
 import gzip
@@ -37,6 +37,7 @@ MODULES = [
     ("linuxbox-filemgr", "files"),
     ("linuxbox-terminal", "terminal"),
     ("linuxbox-jobs", "jobs"),
+    ("linuxbox-runtime", "env"),
 ]
 
 

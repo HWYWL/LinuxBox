@@ -27,7 +27,7 @@ import (
 //go:embed embed/*
 var embeddedFiles embed.FS
 
-// moduleDef 描述一个内嵌子模块：URL 前缀即 Key（/overview/、/files/、/terminal/、/jobs/）。
+// moduleDef 描述一个内嵌子模块：URL 前缀即 Key（/overview/、/files/、/terminal/、/jobs/、/env/）。
 type moduleDef struct {
 	Key     string
 	ID      string
@@ -41,6 +41,7 @@ var moduleDefs = []moduleDef{
 	{Key: "files", ID: "linuxbox-filemgr", Label: "文件管理", BinName: "linuxbox-filemgr"},
 	{Key: "terminal", ID: "linuxbox-terminal", Label: "终端", BinName: "linuxbox-terminal"},
 	{Key: "jobs", ID: "linuxbox-jobs", Label: "定时任务", BinName: "linuxbox-jobs"},
+	{Key: "env", ID: "linuxbox-runtime", Label: "运行环境", BinName: "linuxbox-runtime"},
 }
 
 // moduleConfigMap 把根 main.json 的带前缀字段映射到各子模块原生的 main.json 字段。
@@ -69,6 +70,11 @@ var moduleConfigMap = map[string]map[string]string{
 		"jobs_enabled":           "enabled",
 		"jobs_default_timeout_s": "default_timeout_s",
 		"jobs_backup_dir":        "backup_dir",
+	},
+	"env": {
+		"env_target_dir":   "target_dir",
+		"env_mirror":       "mirror",
+		"env_system_links": "system_links",
 	},
 }
 

@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "id": "linuxbox-runtime",
+  "name": "LinuxBox 运行环境",
+  "version": "0.1.0",
+  "revision": 1,
+  "min_host_version": "2.1.0",
+  "description": "LinuxBox 运行环境的 ZTEPlus RPKG 插件版：纯 Go 标准库实现，为路由器一键安装 Python、Node.js、Go、Rust、Zig、Java、Deno、Bun、LuaJIT、PHP 等开发运行时，自动探测数据盘、配置国内镜像与缓存目录、校验 SHA256、补齐命令软链与 /etc/profile.d 环境文件，支持切换版本、覆盖重装、停止任务与卸载。",
+  "icon": "assets/icon.svg",
+  "author": "HWYWL",
+  "homepage": "https://github.com/HWYWL/LinuxBox",
+  "arch": "arm64",
+  "kind": "service",
+  "entry": "bin/linuxbox-runtime",
+  "entry_mode": "xz_runtime",
+  "restart": "on_failure",
+  "memory_mb": 24,
+  "cpu_affinity": "auto",
+  "web_ui": {
+    "auto_port": true,
+    "path": "/",
+    "mount": "menu",
+    "title": "运行环境"
+  },
+  "healthcheck": {
+    "http_path": "/api/health",
+    "interval_s": 30,
+    "timeout_s": 3,
+    "retries": 3
+  },
+  "mcp": {
+    "expose_status": true
+  }
+}

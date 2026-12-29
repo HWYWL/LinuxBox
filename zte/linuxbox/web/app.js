@@ -14,7 +14,8 @@
     { key: 'overview', label: '概览' },
     { key: 'files', label: '文件管理' },
     { key: 'terminal', label: '终端' },
-    { key: 'jobs', label: '定时任务' }
+    { key: 'jobs', label: '定时任务' },
+    { key: 'env', label: '运行环境' }
   ];
 
   var MIN_H = 360;

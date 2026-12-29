@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>LinuxBox</title>
   <link rel="stylesheet" href="/api/v1/rpkg-sdk/theme.css">
-  <link rel="stylesheet" href="style.css?v=1.0.0">
+  <link rel="stylesheet" href="style.css?v=1.1.0">
   <script src="/api/v1/rpkg-sdk/bridge.js" defer></script>
-  <script src="app.js?v=1.0.0" defer></script>
+  <script src="app.js?v=1.1.0" defer></script>
 </head>
 <body>
   <div class="lb-shell" id="lb-shell">
@@ -17,7 +17,7 @@
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5l4.2 3.8L5 15.1"/><path d="M12 15.4h7"/></svg>
         </span>
         <span class="lb-name">LinuxBox</span>
-        <span class="lb-ver" id="lb-ver">v1.0.0</span>
+        <span class="lb-ver" id="lb-ver">v1.1.0</span>
       </div>
       <nav class="lb-nav" id="lb-nav" role="tablist" aria-label="LinuxBox 功能切换">
         <button class="lb-tab" type="button" role="tab" id="lb-tab-overview" data-tab="overview" aria-controls="lb-view" aria-selected="true">
@@ -35,6 +35,10 @@
         <button class="lb-tab" type="button" role="tab" id="lb-tab-jobs" data-tab="jobs" aria-controls="lb-view" aria-selected="false" tabindex="-1">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="12" cy="15" r="3.2"/><path d="M12 13.4V15l1.1.8"/></svg>
           <span>定时任务</span>
+        </button>
+        <button class="lb-tab" type="button" role="tab" id="lb-tab-env" data-tab="env" aria-controls="lb-view" aria-selected="false" tabindex="-1">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.4v9.2L12 21l-8-4.4V7.4L12 3z"/><path d="M4 7.4l8 4.4 8-4.4M12 11.8V21"/><path d="M8.2 5.2l8 4.4"/></svg>
+          <span>运行环境</span>
         </button>
       </nav>
     </header>

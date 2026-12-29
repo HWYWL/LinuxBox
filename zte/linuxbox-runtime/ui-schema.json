@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "sections": [
+    {
+      "id": "runtime",
+      "title": "运行环境设置",
+      "fields": [
+        {
+          "key": "target_dir",
+          "label": "自定义安装目录（留空自动选择剩余空间最多的数据盘）",
+          "type": "text",
+          "default": "",
+          "placeholder": "/mnt/data/dev-env"
+        },
+        {
+          "key": "mirror",
+          "label": "默认下载源（镜像根地址，留空使用内置源并自动择优重试）",
+          "type": "text",
+          "default": "",
+          "placeholder": "https://gitee.com/用户名/仓库/releases/download/v1"
+        },
+        {
+          "key": "system_links",
+          "label": "将命令软链接入 /usr/bin 并写入 /etc/profile.d/runtime-installer.sh（关闭后仅在安装目录内生成 bin 与 env.sh）",
+          "type": "bool",
+          "default": true
+        }
+      ]
+    }
+  ]
+}

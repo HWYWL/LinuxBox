@@ -129,6 +129,32 @@
           "placeholder": "/mnt/usb/backups"
         }
       ]
+    },
+    {
+      "id": "env",
+      "title": "运行环境",
+      "fields": [
+        {
+          "key": "env_target_dir",
+          "label": "默认安装目录（留空 = 自动探测数据盘下的 dev-env）",
+          "type": "text",
+          "default": "",
+          "placeholder": "/mnt/data/dev-env"
+        },
+        {
+          "key": "env_mirror",
+          "label": "默认下载源（镜像根地址，留空 = 使用官方源；界面内可再覆盖）",
+          "type": "text",
+          "default": "",
+          "placeholder": "https://example.com/releases"
+        },
+        {
+          "key": "env_system_links",
+          "label": "将命令接入系统（/usr/bin 软链 + /etc/profile.d 环境文件）",
+          "type": "bool",
+          "default": true
+        }
+      ]
     }
   ]
 }

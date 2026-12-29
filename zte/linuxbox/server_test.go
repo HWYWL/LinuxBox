@@ -73,7 +73,7 @@ func TestShellStaticAndRoutes(t *testing.T) {
 			t.Fatalf("壳页不应包含 %q（需适配宿主 CSP）", bad)
 		}
 	}
-	for _, tab := range []string{"lb-tab-overview", "lb-tab-files", "lb-tab-terminal", "lb-tab-jobs"} {
+	for _, tab := range []string{"lb-tab-overview", "lb-tab-files", "lb-tab-terminal", "lb-tab-jobs", "lb-tab-env"} {
 		if !strings.Contains(body, tab) {
 			t.Fatalf("壳页缺少导航标签 %s", tab)
 		}
@@ -90,7 +90,7 @@ func TestShellStaticAndRoutes(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "zteplus-rpkg-height") {
 		t.Fatalf("app.js 应包含高度同步逻辑: code=%d", rec.Code)
 	}
-	for _, tab := range []string{"key: 'overview'", "key: 'files'", "key: 'terminal'", "key: 'jobs'"} {
+	for _, tab := range []string{"key: 'overview'", "key: 'files'", "key: 'terminal'", "key: 'jobs'", "key: 'env'"} {
 		if !strings.Contains(rec.Body.String(), tab) {
 			t.Fatalf("app.js 应包含模块定义 %s", tab)
 		}
@@ -111,14 +111,20 @@ func TestShellStaticAndRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &hr); err != nil {
 		t.Fatalf("health json: %v", err)
 	}
-	if !hr.Ok || hr.ID != "linuxbox" || hr.Version != buildVersion || len(hr.Modules) != 4 {
+	if !hr.Ok || hr.ID != "linuxbox" || hr.Version != buildVersion || len(hr.Modules) != 5 {
 		t.Fatalf("health 响应异常: %+v", hr)
 	}
 	if hr.Ready {
 		t.Fatalf("只就绪了 2 个模块，ready 应为 false")
 	}
-	if hr.Modules[0].Key != "overview" || hr.Modules[1].Key != "files" || hr.Modules[2].Key != "terminal" || hr.Modules[3].Key != "jobs" {
-		t.Fatalf("模块顺序应为 overview/files/terminal/jobs: %+v", hr.Modules)
+	wantKeys := []string{"overview", "files", "terminal", "jobs", "env"}
+	for i, k := range wantKeys {
+		if hr.Modules[i].Key != k {
+			t.Fatalf("模块顺序应为 overview/files/terminal/jobs/env: %+v", hr.Modules)
+		}
+	}
+	if hr.Modules[4].ID != "linuxbox-runtime" || hr.Modules[4].Label != "运行环境" || hr.Modules[4].Prefix != "/env/" {
+		t.Fatalf("第五个模块应为运行环境（env → linuxbox-runtime）: %+v", hr.Modules[4])
 	}
 	if rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("API 应 no-store")
@@ -140,8 +146,8 @@ func TestShellStaticAndRoutes(t *testing.T) {
 	if mr["pluginVersion"] != "1.0.0" {
 		t.Fatalf("pluginVersion=%v", mr["pluginVersion"])
 	}
-	if mods, ok := mr["modules"].([]any); !ok || len(mods) != 4 {
-		t.Fatalf("meta.modules 应为 4 项数组")
+	if mods, ok := mr["modules"].([]any); !ok || len(mods) != 5 {
+		t.Fatalf("meta.modules 应为 5 项数组")
 	}
 
 	rec = doReq(t, h, "GET", "/api/unknown", nil)
@@ -280,6 +286,9 @@ func TestWriteChildConfigsMapping(t *testing.T) {
 	  "jobs_enabled": false,
 	  "jobs_default_timeout_s": 30,
 	  "jobs_backup_dir": "/mnt/usb/bk",
+	  "env_target_dir": "/mnt/data/dev-env",
+	  "env_mirror": "https://mirror.example/releases",
+	  "env_system_links": false,
 	  "unknown_key": "ignored"
 	}`
 	if err := os.WriteFile(filepath.Join(dir, "main.json"), []byte(root), 0o644); err != nil {
@@ -316,6 +325,10 @@ func TestWriteChildConfigsMapping(t *testing.T) {
 	if jb["enabled"] != false || jb["default_timeout_s"] != 30.0 || jb["backup_dir"] != "/mnt/usb/bk" || len(jb) != 3 {
 		t.Fatalf("jobs 映射错误: %+v", jb)
 	}
+	env := read("env")
+	if env["target_dir"] != "/mnt/data/dev-env" || env["mirror"] != "https://mirror.example/releases" || env["system_links"] != false || len(env) != 3 {
+		t.Fatalf("env 映射错误: %+v", env)
+	}
 	if _, ok := ov["unknown_key"]; ok {
 		t.Fatalf("未知键不应透传")
 	}
@@ -327,6 +340,9 @@ func TestWriteChildConfigsMapping(t *testing.T) {
 	s.writeChildConfigs()
 	if _, err := os.Stat(filepath.Join(dir, "overview", "main.json")); !os.IsNotExist(err) {
 		t.Fatalf("overview/main.json 应被清除")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "env", "main.json")); !os.IsNotExist(err) {
+		t.Fatalf("env/main.json 应被清除（根配置未含运行环境字段时由子模块默认值生效）")
 	}
 	fm = read("files")
 	if len(fm) != 1 || fm["readonly"] != true {
@@ -340,6 +356,9 @@ func TestWriteChildConfigsMapping(t *testing.T) {
 	s.writeChildConfigs()
 	if _, err := os.Stat(filepath.Join(dir, "files", "main.json")); !os.IsNotExist(err) {
 		t.Fatalf("根配置损坏时子配置应被清除")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "env", "main.json")); !os.IsNotExist(err) {
+		t.Fatalf("根配置损坏时运行环境子配置也应被清除")
 	}
 }
 
@@ -446,5 +465,41 @@ func TestHealthAndMetaMethodNotAllowed(t *testing.T) {
 		if body, _ := io.ReadAll(rec.Body); !strings.Contains(string(body), "method_not_allowed") {
 			t.Fatalf("POST %s 响应体错误: %s", p, body)
 		}
+	}
+}
+
+// TestEnvChildConfigOnlyBool 验证根配置只含运行环境开关时映射到子模块 system_links，其余字段缺省由子模块自行回退。
+func TestEnvChildConfigOnlyBool(t *testing.T) {
+	dir := t.TempDir()
+	s := NewSuite(Config{ConfigDir: dir})
+	for _, m := range s.mods {
+		_ = os.MkdirAll(filepath.Join(dir, m.def.Key), 0o755)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.json"), []byte(`{"env_system_links": false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.writeChildConfigs()
+	raw, err := os.ReadFile(filepath.Join(dir, "env", "main.json"))
+	if err != nil {
+		t.Fatalf("读取 env/main.json 失败: %v", err)
+	}
+	var env map[string]any
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("env/main.json 非法: %v", err)
+	}
+	if len(env) != 1 || env["system_links"] != false {
+		t.Fatalf("env 仅应含 system_links=false: %+v", env)
+	}
+	if _, ok := env["target_dir"]; ok {
+		t.Fatalf("未设置的 target_dir 不应写入子配置")
+	}
+	for _, key := range []string{"overview", "files", "terminal", "jobs"} {
+		if _, err := os.Stat(filepath.Join(dir, key, "main.json")); !os.IsNotExist(err) {
+			t.Fatalf("%s/main.json 不应存在", key)
+		}
+	}
+	if len(moduleConfigMap["env"]) != 3 || moduleConfigMap["env"]["env_target_dir"] != "target_dir" ||
+		moduleConfigMap["env"]["env_mirror"] != "mirror" || moduleConfigMap["env"]["env_system_links"] != "system_links" {
+		t.Fatalf("env 字段映射表异常: %+v", moduleConfigMap["env"])
 	}
 }

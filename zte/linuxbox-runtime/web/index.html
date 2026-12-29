@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>LinuxBox 运行环境</title>
+  <link rel="stylesheet" href="/api/v1/rpkg-sdk/theme.css">
+  <link rel="stylesheet" href="style.css?v=0.1.0">
+  <script src="/api/v1/rpkg-sdk/bridge.js" defer></script>
+  <script src="app.js?v=0.1.0" defer></script>
+</head>
+<body>
+  <div class="rt-wrap" id="rt-root">
+    <header class="rt-head">
+      <div class="rt-title">
+        <span class="rt-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+        </span>
+        <div class="rt-title-text">
+          <h1>运行环境</h1>
+          <p id="rt-sub" class="rt-sub">LinuxBox · RPKG 插件</p>
+        </div>
+        <span id="rt-state" class="rt-badge rt-badge-idle">空闲</span>
+      </div>
+      <div class="rt-head-right">
+        <span id="rt-arch" class="rt-arch">—</span>
+      </div>
+    </header>
+
+    <p class="rt-intro">把常用开发运行时安装到指定磁盘，自动完成镜像配置、缓存目录与 PATH 设置。点哪个运行时的「安装」就只下载哪个，不会在打开页面或安装应用时自动下载。</p>
+
+    <div id="rt-notice" class="rt-notice" role="status" hidden>
+      <span id="rt-notice-text" class="rt-notice-text"></span>
+      <button id="rt-notice-x" class="rt-notice-x" type="button" aria-label="关闭提示">✕</button>
+    </div>
+
+    <section class="rt-card" aria-label="安装位置与下载源">
+      <div class="rt-card-title">安装位置</div>
+      <select class="rt-select" id="rt-disk" aria-label="安装位置"></select>
+      <div class="rt-hint rt-strong" id="rt-target">正在检测磁盘…</div>
+      <div class="rt-hint" id="rt-links">默认选择剩余空间最多的磁盘。每个运行时独占子目录，卸载运行时不会删除其他组件。</div>
+
+      <div class="rt-card-title rt-mt">下载源（可选）</div>
+      <input class="rt-input" id="rt-mirror" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://gitee.com/用户名/仓库/releases/download/v1" aria-label="下载源根地址">
+      <div class="rt-hint">留空则使用内置源并自动择优重试。填入镜像根地址（如自建 Gitee / NAS 仓库）后优先从该地址下载，SHA256 仍按内置值校验，校验不过会自动退回官方源。</div>
+    </section>
+
+    <section class="rt-card" aria-label="选择运行时">
+      <div class="rt-card-head">
+        <div class="rt-card-title">选择运行时（点每行的「安装」只装该运行时）</div>
+        <div class="rt-head-btns">
+          <button class="rt-btn rt-btn-mini" id="rt-check-all" type="button">全选</button>
+          <button class="rt-btn rt-btn-mini" id="rt-check-none" type="button">全不选</button>
+        </div>
+      </div>
+      <div class="rt-rows" id="rt-rows"></div>
+    </section>
+
+    <section class="rt-card" aria-label="已安装组件处理">
+      <div class="rt-card-title">已安装组件处理</div>
+      <div class="rt-mode" role="radiogroup" aria-label="已安装组件处理">
+        <label class="rt-radio"><input type="radio" name="rt-mode" value="skip" checked><span>跳过已安装（保留现有数据，推荐）</span></label>
+        <label class="rt-radio"><input type="radio" name="rt-mode" value="overwrite"><span>覆盖重装（删除旧目录后重新安装）</span></label>
+      </div>
+      <div class="rt-hint">覆盖重装会先删除对应组件目录（Python 的 pip 包、Go 模块缓存、cargo 与 zig 缓存一并清空）再重新下载，仅对该组件生效。Python / Node.js / Java 切换版本时会自动替换旧版本目录。</div>
+    </section>
+
+    <div class="rt-actions">
+      <button class="rt-btn rt-btn-primary" id="rt-install" type="button" hidden>开始安装</button>
+      <button class="rt-btn" id="rt-stop" type="button" disabled title="结束当前安装任务，已装完的组件保留">停止安装</button>
+      <button class="rt-btn" id="rt-refresh" type="button">刷新状态</button>
+      <span class="rt-hint rt-mode-tip" id="rt-mode-tip">当前策略：跳过已安装（只补缺失的组件）</span>
+      <span class="rt-msg" id="rt-msg" aria-live="polite"></span>
+    </div>
+
+    <section class="rt-card rt-logbox" id="rt-logbox" aria-label="安装进度" hidden>
+      <div class="rt-card-head">
+        <div class="rt-card-title">安装进度</div>
+        <div class="rt-ovpct" id="rt-ov-pct"></div>
+      </div>
+      <div class="rt-pbar rt-pbar-lg" id="rt-ov-wrap"><i id="rt-ov-bar"></i></div>
+      <div class="rt-ovtext" id="rt-ov-text"></div>
+      <pre class="rt-log" id="rt-log" aria-label="安装日志"></pre>
+    </section>
+
+    <footer class="rt-foot">
+      <span id="rt-foot-left">命令软链：/usr/bin　·　环境文件：/etc/profile.d/runtime-installer.sh</span>
+      <span class="rt-author"><a href="https://github.com/HWYWL/LinuxBox" target="_blank" rel="noreferrer">GitHub</a>　·　作者 一叶秋枫</span>
+    </footer>
+  </div>
+</body>
+</html>
