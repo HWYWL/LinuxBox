@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "id": "linuxbox-dashboard",
+  "name": "LinuxBox 概览",
+  "version": "0.1.0",
+  "revision": 1,
+  "min_host_version": "2.1.0",
+  "description": "LinuxBox 概览的 ZTEPlus RPKG 插件版：纯 Go 标准库直接读取 /proc 与 /sys，展示 CPU、内存、根目录/挂载点存储、温度传感器、网络速率、负载、运行时间与趋势曲线、Top 进程；嵌入宿主时通过 ZTEPlus SDK 汇聚 LinuxBox 套件插件状态与宿主运行概览。",
+  "icon": "assets/icon.svg",
+  "author": "HWYWL",
+  "homepage": "https://github.com/HWYWL/LinuxBox",
+  "arch": "arm64",
+  "kind": "service",
+  "entry": "bin/linuxbox-dashboard",
+  "entry_mode": "xz_runtime",
+  "restart": "on_failure",
+  "memory_mb": 16,
+  "cpu_affinity": "auto",
+  "web_ui": {
+    "auto_port": true,
+    "path": "/",
+    "mount": "menu",
+    "title": "概览"
+  },
+  "healthcheck": {
+    "http_path": "/api/health",
+    "interval_s": 30,
+    "timeout_s": 3,
+    "retries": 3
+  },
+  "mcp": {
+    "expose_status": true
+  }
+}

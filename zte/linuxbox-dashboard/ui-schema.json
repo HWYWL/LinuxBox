@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "sections": [
+    {
+      "id": "general",
+      "title": "概览设置",
+      "fields": [
+        {
+          "key": "refresh_interval_s",
+          "label": "采样与自动刷新间隔（秒，1–10）",
+          "type": "integer",
+          "default": 2
+        },
+        {
+          "key": "history_points",
+          "label": "趋势历史点数（20–180，每点一个采样间隔）",
+          "type": "integer",
+          "default": 60
+        },
+        {
+          "key": "temp_warn_c",
+          "label": "温度告警阈值（°C，50–110）",
+          "type": "integer",
+          "default": 75
+        },
+        {
+          "key": "show_all_plugins",
+          "label": "插件卡片显示全部插件（关闭时仅显示 LinuxBox 套件）",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    }
+  ]
+}

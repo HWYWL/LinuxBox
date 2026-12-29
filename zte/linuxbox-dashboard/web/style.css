@@ -1,0 +1,435 @@
+/* LinuxBox 概览 RPKG 插件界面样式（复用 ZTEPlus SDK theme.css 的 CSS 变量，带独立运行回退值） */
+:root {
+  --db-panel: var(--panel, #ffffff);
+  --db-inset: var(--inset, #f0f1f4);
+  --db-field: var(--field, #f5f6f9);
+  --db-border: var(--border, #e5e7eb);
+  --db-line: var(--line, #eceef2);
+  --db-text: var(--text, #191b21);
+  --db-soft: var(--soft, #41444f);
+  --db-muted: var(--muted, #6b7280);
+  --db-primary: var(--primary, #1663ed);
+  --db-primary-text: var(--primary-text, #2252c4);
+  --db-primary-soft: var(--primary-soft, #eaf1ff);
+  --db-green: var(--green, #13704d);
+  --db-green-soft: var(--green-soft, #e8f6ee);
+  --db-amber: var(--amber, #8a4f00);
+  --db-amber-soft: var(--amber-soft, #fdf3e3);
+  --db-red: var(--red, #b93232);
+  --db-red-soft: var(--red-soft, #fdeeee);
+  --db-btn-border: var(--btn-border, #dcdde2);
+  --db-radius: var(--radius, 16px);
+  --db-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
+  --db-chart-cpu: var(--primary, #1663ed);
+  --db-chart-mem: var(--violet, #6956c8);
+  --db-chart-rx: var(--blue, #1255d1);
+  --db-chart-tx: var(--amber, #b36b00);
+  --db-chart-temp: var(--amber, #b36b00);
+}
+
+[hidden] { display: none !important; }
+
+html { height: auto; }
+
+body {
+  margin: 0 auto;
+  max-width: none;
+  padding: 10px 12px;
+  overflow-x: hidden;
+  background: var(--bg, #f1f2f4);
+  color: var(--db-text);
+}
+
+html[data-embedded="1"] body { padding: 2px; }
+
+.db-wrap {
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 4px;
+}
+
+/* ---------- 顶部 ---------- */
+.db-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+.db-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.db-logo {
+  width: 36px; height: 36px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 10px;
+  background: var(--db-primary-soft);
+  color: var(--db-primary);
+}
+.db-title-text { min-width: 0; }
+.db-head h1 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -.01em; line-height: 1.25; }
+.db-sub { margin: 1px 0 0; font-size: 12px; color: var(--db-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52vw; }
+.db-mode { flex: none; font-family: var(--db-mono); font-size: 11px; }
+.db-head-right { display: flex; align-items: center; gap: 10px; }
+.db-updated { font-size: 12px; color: var(--db-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.db-refresh {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 11px;
+  font-size: 12.5px; font-weight: 600;
+  white-space: nowrap;
+}
+.db-refresh.is-busy svg { animation: db-spin .8s linear infinite; }
+@keyframes db-spin { to { transform: rotate(360deg); } }
+
+/* ---------- 提示条 ---------- */
+.db-notice {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+.db-notice-text { min-width: 0; overflow-wrap: anywhere; }
+.db-notice-x {
+  flex: none; border: 0; background: transparent; color: inherit;
+  font-size: 12px; line-height: 1; padding: 4px 5px; border-radius: 6px; cursor: pointer; opacity: .7;
+}
+.db-notice-x:hover { opacity: 1; background: rgba(0, 0, 0, .06); }
+
+/* ---------- 通用卡片 ---------- */
+.db-card {
+  background: var(--db-panel);
+  border: 1px solid var(--db-border);
+  border-radius: var(--db-radius);
+  box-shadow: var(--shadow-card, 0 2px 4px rgba(15, 36, 64, .04), 0 7px 16px -12px rgba(16, 33, 69, .1));
+  min-width: 0;
+}
+.db-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 14px 0;
+}
+.db-card-head h2 { margin: 0; font-size: 14px; font-weight: 650; letter-spacing: -.005em; }
+.db-card-sub { margin: 2px 0 0; font-size: 11.5px; color: var(--db-muted); }
+.db-grow { flex: 1 1 auto; }
+
+/* ---------- 指标磁贴 ---------- */
+.db-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.db-tile {
+  padding: 11px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  min-height: 146px;
+  transition: border-color .18s ease;
+}
+.db-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.db-tile-label {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12.5px; font-weight: 550; color: var(--db-muted);
+  white-space: nowrap;
+}
+.db-tile-label svg { flex: none; opacity: .9; }
+.db-pill {
+  display: inline-flex; align-items: center;
+  padding: 1px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 550; line-height: 1.6;
+  background: var(--db-inset); color: var(--db-muted); white-space: nowrap;
+}
+.db-pill.ok { background: var(--db-green-soft); color: var(--db-green); }
+.db-pill.warn { background: var(--db-amber-soft); color: var(--db-amber); }
+.db-pill.hot { background: var(--db-red-soft); color: var(--db-red); }
+.db-pill.info { background: var(--db-primary-soft); color: var(--db-primary-text); }
+.db-tile-val {
+  display: flex; align-items: baseline; gap: 3px;
+  margin-top: 5px;
+  font-size: 30px; font-weight: 660; letter-spacing: -.02em; line-height: 1.14;
+  font-variant-numeric: tabular-nums;
+  color: var(--db-text);
+}
+.db-tile-val small { font-size: 14px; font-weight: 550; color: var(--db-muted); letter-spacing: 0; }
+.db-tile-val-text { font-size: 26px; }
+.db-tile.is-warn .db-tile-val { color: var(--db-amber); }
+.db-tile.is-hot .db-tile-val { color: var(--db-red); }
+.db-tile-sub {
+  margin-top: 2px;
+  font-size: 12px; color: var(--db-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  min-height: 18px;
+}
+.db-spark { display: block; width: 100%; height: 40px; margin-top: 6px; flex: none; }
+
+.db-bar {
+  height: 7px; border-radius: 999px;
+  background: var(--db-inset);
+  overflow: hidden;
+}
+.db-bar > i {
+  display: block; height: 100%; width: 0; border-radius: 999px;
+  background: var(--db-primary);
+  transition: width .35s ease, background .2s ease;
+}
+.db-bar > i.warn { background: var(--db-amber); }
+.db-bar > i.hot { background: var(--db-red); }
+.db-tile-bar { margin-top: 10px; }
+.db-tile-note {
+  display: flex; justify-content: space-between; gap: 8px;
+  margin-top: 8px;
+  font-size: 11.5px; color: var(--db-muted);
+  white-space: nowrap; overflow: hidden;
+  min-height: 16px;
+}
+.db-tile-note span { overflow: hidden; text-overflow: ellipsis; }
+
+.db-net-rows { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; }
+.db-net-row {
+  display: flex; align-items: baseline; gap: 5px;
+  font-size: 20px; font-weight: 650; line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  color: var(--db-text);
+  white-space: nowrap;
+}
+.db-net-row small { font-size: 11.5px; font-weight: 500; color: var(--db-muted); }
+.db-net-arrow {
+  width: 17px; height: 17px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%;
+  font-size: 11px; font-weight: 700;
+  align-self: center;
+}
+.db-net-arrow.down { background: var(--db-primary-soft); color: var(--db-primary-text); }
+.db-net-arrow.up { background: var(--db-amber-soft); color: var(--db-amber); }
+
+.db-tile-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; min-height: 22px; }
+.db-chip {
+  display: inline-flex; align-items: center;
+  max-width: 100%;
+  padding: 2px 8px; border-radius: 7px;
+  background: var(--db-inset); color: var(--db-soft);
+  font-family: var(--db-mono); font-size: 11px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ---------- 趋势 ---------- */
+.db-trend { padding-bottom: 10px; }
+.db-trend-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px 14px 0;
+}
+.db-chart {
+  min-width: 0;
+  background: var(--db-inset);
+  border: 1px solid var(--db-line);
+  border-radius: 12px;
+  padding: 8px 10px 4px;
+}
+.db-chart-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 2px;
+}
+.db-chart-title { font-size: 11.5px; font-weight: 600; color: var(--db-soft); white-space: nowrap; }
+.db-legends { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.db-legend { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--db-muted); white-space: nowrap; }
+.db-legend .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.cpu { background: var(--db-chart-cpu); }
+.dot.mem { background: var(--db-chart-mem); }
+.dot.rx { background: var(--db-chart-rx); }
+.dot.tx { background: var(--db-chart-tx); }
+.db-chart canvas { display: block; width: 100%; height: 140px; }
+
+/* ---------- 系统信息 / 右列 ---------- */
+.db-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+.db-stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.db-stack > .db-card:first-child { flex: 1 1 auto; }
+
+.db-kv {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+  margin: 0;
+  padding: 2px 14px 10px;
+}
+.db-kv-item {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--db-line);
+  min-width: 0;
+}
+.db-kv-item dt { flex: none; font-size: 12px; color: var(--db-muted); white-space: nowrap; }
+.db-kv-item dd {
+  margin: 0; min-width: 0;
+  font-size: 12.5px; font-weight: 500; color: var(--db-text);
+  text-align: right;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.db-kv-compact { grid-template-columns: minmax(0, 1fr); padding: 0 14px 8px; }
+.db-kv-compact .db-kv-item { padding: 6px 0; }
+.db-kv-compact .db-kv-item:last-child { border-bottom: 0; }
+
+/* ---------- 存储挂载 ---------- */
+.db-mounts { display: flex; flex-direction: column; gap: 10px; padding: 8px 14px 12px; }
+.db-mount { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.db-mount-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.db-mount-path { font-family: var(--db-mono); font-size: 12.5px; font-weight: 600; color: var(--db-text); white-space: nowrap; }
+.db-mount-meta { font-size: 11.5px; color: var(--db-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.db-mount-val { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--db-muted); white-space: nowrap; }
+.db-mount-val span { overflow: hidden; text-overflow: ellipsis; }
+.db-mount-val .db-mount-pct { color: var(--db-soft); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* ---------- 温度传感器 ---------- */
+.db-sensors { display: flex; flex-direction: column; gap: 8px; padding: 8px 14px 12px; }
+.db-sensor { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.db-sensor-name {
+  flex: 1 1 auto; min-width: 0;
+  font-size: 12.5px; color: var(--db-soft);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.db-sensor-bar { width: 92px; flex: none; }
+.db-sensor-val {
+  flex: none; width: 52px; text-align: right;
+  font-size: 12.5px; font-weight: 600; color: var(--db-text);
+  font-variant-numeric: tabular-nums;
+}
+.db-sensor-val.warn { color: var(--db-amber); }
+.db-sensor-val.hot { color: var(--db-red); }
+
+/* ---------- 进程表 ---------- */
+.db-tablewrap { overflow-x: auto; padding: 6px 6px 8px; }
+.db-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.db-table th, .db-table td {
+  text-align: left; vertical-align: middle;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--db-line);
+  white-space: nowrap;
+}
+.db-table th { font-size: 11.5px; font-weight: 550; color: var(--db-muted); padding-top: 6px; }
+.db-table tbody tr:last-child td { border-bottom: 0; }
+.db-table tbody tr:hover { background: var(--db-inset); }
+.db-col-pid { width: 68px; }
+.db-col-num { text-align: right !important; width: 78px; font-variant-numeric: tabular-nums; }
+.db-proc-pid { font-family: var(--db-mono); font-size: 11.5px; color: var(--db-muted); }
+.db-proc-name {
+  display: inline-block; max-width: 210px;
+  font-family: var(--db-mono); font-size: 12px; color: var(--db-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom;
+}
+.db-proc-cpu { color: var(--db-primary-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.db-proc-cpu.zero { color: var(--db-muted); font-weight: 500; }
+.db-proc-mem { color: var(--db-soft); font-variant-numeric: tabular-nums; }
+
+/* ---------- 插件与宿主 ---------- */
+.db-subhead {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 11px 14px 3px;
+  font-size: 11.5px; font-weight: 600; color: var(--db-muted);
+  letter-spacing: .02em;
+}
+.db-subhead-note { font-weight: 500; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.db-plugins { display: flex; flex-direction: column; padding: 0 14px; }
+.db-plugin {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--db-line);
+  min-width: 0;
+}
+.db-plugin:last-child { border-bottom: 0; }
+.db-plugin-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: var(--db-muted);
+}
+.db-plugin-dot.running { background: var(--db-green); box-shadow: 0 0 0 3px var(--db-green-soft); }
+.db-plugin-dot.failed { background: var(--db-red); box-shadow: 0 0 0 3px var(--db-red-soft); }
+.db-plugin-dot.warn { background: var(--db-amber); box-shadow: 0 0 0 3px var(--db-amber-soft); }
+.db-plugin-main { flex: 1 1 auto; min-width: 0; }
+.db-plugin-name {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12.5px; font-weight: 600; color: var(--db-text);
+  min-width: 0;
+}
+.db-plugin-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-plugin-tag {
+  flex: none; padding: 0 6px; border-radius: 999px;
+  background: var(--db-primary-soft); color: var(--db-primary-text);
+  font-size: 10px; font-weight: 600; line-height: 1.65;
+}
+.db-plugin-sub {
+  margin-top: 1px;
+  font-family: var(--db-mono); font-size: 11px; color: var(--db-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.db-plugin-rss { flex: none; font-size: 11.5px; color: var(--db-muted); font-variant-numeric: tabular-nums; }
+.db-plugin-open {
+  flex: none;
+  font-size: 11.5px; font-weight: 550; color: var(--db-primary-text);
+  text-decoration: none; padding: 2px 6px; border-radius: 6px; white-space: nowrap;
+}
+.db-plugin-open:hover { background: var(--db-primary-soft); }
+.db-inline-hint {
+  margin: 2px 14px 8px;
+  padding: 8px 10px; border-radius: 9px;
+  background: var(--db-inset); border: 1px solid var(--db-line);
+  color: var(--db-muted); font-size: 11.5px; line-height: 1.5;
+}
+.db-alerts { display: flex; flex-direction: column; gap: 6px; padding: 0 14px 10px; }
+.db-alert {
+  display: flex; align-items: flex-start; gap: 7px;
+  padding: 7px 9px; border-radius: 9px;
+  background: var(--db-amber-soft); color: var(--db-amber);
+  font-size: 11.5px; line-height: 1.5;
+}
+.db-alert.red { background: var(--db-red-soft); color: var(--db-red); }
+.db-alert-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; margin-top: 5px; }
+
+.db-empty { padding: 14px 14px 18px; text-align: center; font-size: 12px; color: var(--db-muted); }
+
+/* ---------- 底部 ---------- */
+.db-foot {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 1px 4px 3px;
+  font-size: 11px; color: var(--db-muted);
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 980px) {
+  .db-trend-grid { grid-template-columns: minmax(0, 1fr); }
+  .db-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 680px) {
+  .db-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .db-tile { min-height: 138px; padding: 10px 12px 9px; }
+  .db-tile-val { font-size: 26px; }
+  .db-tile-val-text { font-size: 22px; }
+  .db-net-row { font-size: 18px; }
+  .db-kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .db-card-head { padding: 11px 12px 0; }
+  .db-kv { padding: 2px 12px 10px; }
+  .db-mounts, .db-sensors { padding-left: 12px; padding-right: 12px; }
+  .db-plugins, .db-alerts { padding-left: 12px; padding-right: 12px; }
+  .db-subhead { padding-left: 12px; padding-right: 12px; }
+  .db-inline-hint { margin-left: 12px; margin-right: 12px; }
+  .db-trend-grid { padding-left: 12px; padding-right: 12px; }
+  .db-refresh span { display: none; }
+  .db-refresh { padding: 0 9px; }
+  .db-updated { font-size: 11.5px; }
+  .db-mode { display: none; }
+  .db-sub { max-width: 58vw; }
+  .db-proc-name { max-width: 150px; }
+}
+@media (max-width: 400px) {
+  .db-tiles { grid-template-columns: minmax(0, 1fr); }
+  .db-tile { min-height: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}
