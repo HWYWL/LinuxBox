@@ -288,3 +288,24 @@
 | 未覆盖 | 真实中兴原厂固件 + ZTEPlus 宿主内安装/反代/自启联调；签名与 Release；任务导入导出与预设模板；命令降权白名单；`armv5` Lite 变体 |
 
 验证：`go test ./...` 全部通过（12 组单测/接口测试，Linux 专属用例在 Windows 上自动跳过）；OpenWrt aarch64 测试机 E2E **96/96 PASS**（含 5 秒超时整组终止、boot 任务由调度器自动触发一次、409 并发冲突、重启恢复、`main.json` 生效、损坏文件回退、优雅退出）；Playwright UI 冒烟 **81/81 PASS**（新增截图 `ui-preview/zte-jobs-list.png`、`zte-jobs-logs.png`、`zte-jobs-form.png`、`zte-jobs-dark.png`、`zte-jobs-dark-form.png`）。说明见 `zte/linuxbox-jobs/README.md`；下一条插件线建议为终端 `linuxbox-terminal`（需先验证宿主反代 WebSocket 与 `/dev/ptmx`）。
+
+### 8.11 第三条插件线：Web 终端 linuxbox-terminal v0.1.0（2026-12-29）
+
+终端的两个前置条件已先行核实：① 反代 WebSocket —— 读 `zteplus-ref` 的 `internal/rpkghost/webui.go` 确认 `ServeUI` 使用 `httputil.ReverseProxy`（`FlushInterval: -1`、`http.NewResponseController(w).SetWriteDeadline(time.Time{})`，注释明示允许 SSE 与 WebSocket 升级）并由反代自身劫持 Upgrade，且 `Director` 会把 `Origin` 重写为后端自身地址、`Host` 设为 `target.Host`（`/api/v1/rpkg-ui/<id>/<rest>` → `<rest>`）；② PTY —— 测试机 `/dev/ptmx` + `/dev/pts` 可用，探针验证纯 Go ioctl（`TIOCSPTLCK`/`TIOCGPTN`/`TIOCSWINSZ`）+ `Setsid/Setctty` 启动 `/bin/sh -l` 可正常读写、退出与改尺寸。据此在 `zte` 分支新增 **`zte/linuxbox-terminal/`**（`v0.1.0`）：纯 Go 标准库（`CGO_ENABLED=0`）+ 自实现 RFC 6455 服务端子集 + `go:embed` 前端（xterm.js 5.5.0 / addon-fit 0.10.0，MIT，vendor 内嵌），RPKG 契约沿用前两个插件（`entry_mode: xz_runtime`、`web_ui.auto_port`、`healthcheck: /api/health`、`memory_mb: 24`，无 `requires.storage`）。
+
+| 项目 | 结果 |
+|---|---|
+| 包体 / 内存 | `linuxbox-terminal-arm64.rpkg` **2,037,760 B**（原始二进制 6,684,832 B，xz 后 2,024,460 B，30.3%）；3 个并发会话时插件进程 VmRSS ≈ **9.5 MB**（`memory_mb: 24`） |
+| 依赖 | 纯 Go 标准库（`go 1.23`，零第三方模块），不依赖 LuCI / Python / ttyd / sshd / cgo；xterm.js 与 addon-fit 以 UMD 文件内嵌（无 source map） |
+| PTY | `/dev/ptmx` → `TIOCSPTLCK` 解锁 → `TIOCGPTN` → 打开 `/dev/pts/N`；`TIOCSWINSZ` 改尺寸；子进程 `Setsid + Setctty(Ctty=0)` 成会话首进程，`<shell> -l` 登录 Shell；`cmd.Wait` → `128+signal / SIGxxx` |
+| 会话 | 每会话 = 1 WS + 1 PTY + 1 Shell；首条文本消息 `session{id,seq,shell,pid,cols,rows}`；二进制帧为双向终端字节流，文本帧为控制 JSON（`resize`、`ping↔pong`）；`exit{code,signal}` 后 close 1000 `exited`；`closed{reason,message}` + close 4001 空闲 / 4002 管理员终止 / 1001 插件停止；30s 服务端 Ping、75s 读超时、10s 写超时、单消息上限 4 MiB（1009） |
+| 退出检测（本轮新发现） | 交互式 Shell 退出后，后台作业（如 `sleep 100 &`）仍持有从端，master 读取**不会返回 EOF**，仅靠 PTY EOF 会漏掉 `exit` 事件并遗留后台进程。修正：`cmd.Wait` 返回后等 300ms 排空输出即由 `waitLoop` 主动走 `finishExited()`（`exitOnce` 保证 `exit` 只发一次），随后 shutdown 以 `SIGKILL` 清理进程组与 `/proc/<pid>/stat` 中同 session 的残留进程。另确认交互式 bash/ash 均忽略 `SIGTERM`（POSIX），E2E 改用 `exec sh -c 'kill -TERM $$'` 验证 143/SIGTERM |
+| 清理 | shutdown 幂等：发通知 → 关 master 挂断（SIGHUP）→ 等 1.5s → `kill(-pid, SIGKILL)` + 扫描 `/proc/*/stat` 杀同会话进程 → 等 0.8s → close 帧 → 注销；SIGTERM 时 `CloseAll` 4s 总超时 |
+| Shell / 环境 | 候选表 10 个常见路径（只取绝对路径 + 普通文件 + 可执行位，去重保序）+ 配置 `default_shell`；`?shell=` 支持绝对路径或 basename，非法 400 `bad_shell`、无可用 503 `no_shell`；环境覆盖 `TERM=xterm-256color`、`COLORTERM=truecolor`、注入 `LBX_TERM_SESSION/LBX_TERM_PLUGIN`、保留 `LANG`（否则 `C.UTF-8`）；cwd 为 `$HOME` |
+| 入口校验 | 停用 503 `disabled` → 同源 403 `bad_origin`（`Origin` 主机须等于 `Host`；反代重写后天然一致，无 Origin 放行）→ 平台 501 `unsupported` → Shell 400/503 → 并发 429 `too_many` → 升级（非 GET 405；缺头 400；版本非 13 返回 426 + `Sec-WebSocket-Version: 13`） |
+| 并发 / 空闲 / 停用 | `max_sessions` 1–8（默认 3）、`idle_timeout_s` 0 或 5–86400（每秒巡检，无键盘输入计时，二进制输入重置）、`font_size` 12–20、`scrollback` 200–10000；`main.json` 越界夹紧、无效 `default_shell` 忽略并记日志、损坏回退；`enabled: false` 时静态页与 health/meta 仍可用、`/api/ws` 503 |
+| 接口 | `GET /api/health`、`GET /api/meta`、`GET /api/sessions`、`DELETE /api/sessions/{id}`（`closed/killed` + 4002，404 `not_found`）、`GET /api/ws?shell=&cols=&rows=`、静态前端（`/api/` 未匹配 404，静态资源 `nosniff` + `no-cache`） |
+| 前端 | 无内联脚本（适配宿主 CSP）；标题/副标题/`root@主机` 徽标与权限提示、Shell 选择器、新建终端、多标签切换与关闭、`A−/A+` 字号（`localStorage['lbxTerm.fontSize']`）、辅助键（Esc/Tab/^C/^D/^Z/^L/↑↓←→）、状态栏（连接态/Shell/PID/列×行/退出文案）+ 重新连接、FitAddon 自适应并同步 `resize`、亮/暗终端配色跟随 `data-theme`、空态/停用/无 PTY 文案、iframe 嵌入高度适配 |
+| 未覆盖 | 真实中兴原厂固件 + ZTEPlus 宿主内安装/反代/自启联调；断线后保留会话（无 tmux 语义，重连即新 Shell）；SFTP/ZMODEM 文件传输；permessage-deflate；签名与 Release；`armv5` Lite 变体 |
+
+验证：`go test ./...` 全部通过（17 项 PASS：WS 握手/帧/分片/ping-pong/close/协议错误、配置与夹紧、Shell 匹配、环境构造、`Origin` 同源、尺寸夹紧、health/meta/sessions、静态资源与路径穿越、WS 拒绝码、退出码解析；真实 PTY 与 `net.Pipe` 会话集成用例在 Windows 上自动跳过）；OpenWrt aarch64 测试机 E2E **100/100 PASS**（真实 `/dev/ptmx` + 真实 WebSocket，含 200 KB 大输出、1200 字符输入 + Ctrl-D、`exit 7`、`kill -9` 137/SIGKILL、`exec sh -c kill -TERM` 143/SIGTERM、交互式 ash 忽略 SIGTERM、带后台作业的 `exit 0` 退出检测与残留清理、3 会话并发上限与释放、`DELETE` 终止、空闲 5 秒 4001 与输入重置、`main.json` 生效/夹紧/无效回退/损坏回退、停用 503、SIGTERM 优雅退出 1001 且无残留进程）；Playwright UI 冒烟 **55/55 PASS**（本地代理模拟反代前缀 + 头重写 + WebSocket 字节透传 + 宿主 CSP，后端为测试机真实 arm64 插件；覆盖自动连接、输入与中文往返、`^C`、多标签、`resize` 同步、字号持久化、`exit 7` 与重连、并发上限、`↑` 历史、移动端 430×820、深色主题、无控制台错误）。截图：`ui-preview/zte-term-connected.png`、`zte-term-2tabs.png`、`zte-term-exited.png`、`zte-term-dark.png`、`zte-term-mobile.png`。说明见 `zte/linuxbox-terminal/README.md`；下一条建议把文件管理与终端做成互相跳转（或补 `linuxbox-dashboard` 概览页），并在真实 ZTEPlus 宿主内联调反代 WebSocket。

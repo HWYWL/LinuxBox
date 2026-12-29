@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "sections": [
+    {
+      "id": "general",
+      "title": "终端设置",
+      "fields": [
+        {
+          "key": "enabled",
+          "label": "启用 Web 终端（关闭后拒绝新建会话，已有会话不受影响）",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "key": "default_shell",
+          "label": "默认 Shell（留空自动：优先 /bin/bash，其次 /bin/sh）",
+          "type": "text",
+          "default": "",
+          "placeholder": "/bin/sh"
+        },
+        {
+          "key": "max_sessions",
+          "label": "最大并发会话数（1–8）",
+          "type": "integer",
+          "default": 3
+        },
+        {
+          "key": "idle_timeout_s",
+          "label": "无输入空闲自动断开（秒，0 = 不断开，5–86400）",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "key": "font_size",
+          "label": "终端默认字号（12–20）",
+          "type": "integer",
+          "default": 14
+        },
+        {
+          "key": "scrollback",
+          "label": "回滚行数（200–10000）",
+          "type": "integer",
+          "default": 2000
+        }
+      ]
+    }
+  ]
+}

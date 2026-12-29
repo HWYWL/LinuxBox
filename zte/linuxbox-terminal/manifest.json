@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "id": "linuxbox-terminal",
+  "name": "LinuxBox 终端",
+  "version": "0.1.0",
+  "revision": 1,
+  "min_host_version": "2.1.0",
+  "description": "LinuxBox 终端的 ZTEPlus RPKG 插件版：Go 静态二进制（纯标准库）+ 内嵌 xterm.js 前端，直接分配 /dev/ptmx 伪终端运行登录 Shell，支持多标签会话、WebSocket 实时输入输出、窗口自适应、移动端辅助按键、字号调节、空闲自动断开；仅监听 127.0.0.1，由 ZTEPlus 宿主反代与登录鉴权保护。",
+  "icon": "assets/icon.svg",
+  "author": "HWYWL",
+  "homepage": "https://github.com/HWYWL/LinuxBox",
+  "arch": "arm64",
+  "kind": "service",
+  "entry": "bin/linuxbox-terminal",
+  "entry_mode": "xz_runtime",
+  "restart": "on_failure",
+  "memory_mb": 24,
+  "cpu_affinity": "auto",
+  "web_ui": {
+    "auto_port": true,
+    "path": "/",
+    "mount": "menu",
+    "title": "终端"
+  },
+  "healthcheck": {
+    "http_path": "/api/health",
+    "interval_s": 30,
+    "timeout_s": 3,
+    "retries": 3
+  },
+  "mcp": {
+    "expose_status": true
+  }
+}

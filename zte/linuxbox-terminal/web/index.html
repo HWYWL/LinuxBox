@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>LinuxBox 终端</title>
+  <link rel="stylesheet" href="/api/v1/rpkg-sdk/theme.css">
+  <link rel="stylesheet" href="vendor/xterm.css?v=0.1.0">
+  <link rel="stylesheet" href="style.css?v=0.1.0">
+  <script src="/api/v1/rpkg-sdk/bridge.js" defer></script>
+  <script src="vendor/xterm.js?v=0.1.0" defer></script>
+  <script src="vendor/addon-fit.js?v=0.1.0" defer></script>
+  <script src="app.js?v=0.1.0" defer></script>
+</head>
+<body>
+  <div class="tm-wrap" id="tm-wrap">
+    <header class="tm-head">
+      <div class="tm-title">
+        <span class="tm-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7.2 9.2l2.8 2.6-2.8 2.6M12.4 15h4.2"/></svg>
+        </span>
+        <div class="tm-title-text">
+          <h1>终端</h1>
+          <p id="tm-sub" class="tm-sub">LinuxBox · RPKG 插件</p>
+        </div>
+        <span id="tm-idbadge" class="badge muted tm-idbadge" hidden></span>
+      </div>
+      <div class="tm-head-right">
+        <label class="tm-shellpick" id="tm-shellpick" hidden>
+          <span>Shell</span>
+          <select id="tm-shell" aria-label="新建终端使用的 Shell"></select>
+        </label>
+        <button id="tm-new" class="btn primary tm-new" type="button" title="新建终端会话">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>新建终端</span>
+        </button>
+      </div>
+    </header>
+
+    <div id="tm-notice" class="hint amber tm-notice" role="status" hidden>
+      <span id="tm-notice-text" class="tm-notice-text"></span>
+      <button id="tm-notice-x" class="tm-notice-x" type="button" aria-label="关闭提示">✕</button>
+    </div>
+
+    <section class="tm-card" aria-label="终端会话">
+      <div class="tm-tabbar">
+        <div id="tm-tabs" class="tm-tabs" role="tablist" aria-label="终端会话列表"></div>
+        <span class="tm-grow"></span>
+        <button id="tm-font-dec" class="tm-iconbtn" type="button" title="减小字号" aria-label="减小字号">A−</button>
+        <span id="tm-fontval" class="tm-fontval" title="终端字号">14</span>
+        <button id="tm-font-inc" class="tm-iconbtn" type="button" title="增大字号" aria-label="增大字号">A+</button>
+      </div>
+
+      <div class="tm-body" id="tm-body">
+        <div id="tm-stage" class="tm-stage"></div>
+        <div id="tm-empty" class="tm-empty" hidden>
+          <div class="tm-empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7.2 9.2l2.8 2.6-2.8 2.6M12.4 15h4.2"/></svg>
+          </div>
+          <h2 id="tm-empty-title">还没有打开的终端会话</h2>
+          <p id="tm-empty-desc" class="tm-empty-desc">点击「新建终端」连接设备上的登录 Shell</p>
+          <button id="tm-empty-new" class="btn primary" type="button">新建终端</button>
+        </div>
+      </div>
+
+      <div class="tm-keys" id="tm-keys" aria-label="辅助按键">
+        <button class="tm-key" data-key="esc" type="button" title="Esc">Esc</button>
+        <button class="tm-key" data-key="tab" type="button" title="Tab">Tab</button>
+        <button class="tm-key" data-key="ctrlc" type="button" title="Ctrl+C 中断">^C</button>
+        <button class="tm-key" data-key="ctrld" type="button" title="Ctrl+D 结束输入">^D</button>
+        <button class="tm-key" data-key="ctrlz" type="button" title="Ctrl+Z 挂起">^Z</button>
+        <button class="tm-key" data-key="ctrll" type="button" title="Ctrl+L 清屏">^L</button>
+        <span class="tm-keys-sep" aria-hidden="true"></span>
+        <button class="tm-key" data-key="up" type="button" title="上方向键">↑</button>
+        <button class="tm-key" data-key="down" type="button" title="下方向键">↓</button>
+        <button class="tm-key" data-key="left" type="button" title="左方向键">←</button>
+        <button class="tm-key" data-key="right" type="button" title="右方向键">→</button>
+      </div>
+
+      <footer class="tm-foot">
+        <span class="tm-status">
+          <span id="tm-dot" class="tm-dot" aria-hidden="true"></span>
+          <span id="tm-stat" class="tm-stat">未连接</span>
+          <button id="tm-reconnect" class="tm-linkbtn" type="button" hidden>重新连接</button>
+        </span>
+        <span class="tm-grow"></span>
+        <span id="tm-tip" class="tm-tip"></span>
+      </footer>
+    </section>
+  </div>
+</body>
+</html>
