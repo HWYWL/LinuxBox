@@ -1,0 +1,450 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// startFakeModule 启动一个假子模块并把它接到 suite 的对应模块上。
+func startFakeModule(t *testing.T, s *Suite, key string, h http.Handler) (host string) {
+	t.Helper()
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+	u, err := url.Parse(ts.URL)
+	if err != nil {
+		t.Fatalf("parse %s: %v", ts.URL, err)
+	}
+	port, _ := strconv.Atoi(u.Port())
+	m := s.byKey[key]
+	if m == nil {
+		t.Fatalf("unknown module key %s", key)
+	}
+	m.port = port
+	m.proxy = newModuleProxy(port)
+	m.ready = true
+	return u.Host
+}
+
+func doReq(t *testing.T, h http.Handler, method, target string, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, target, nil)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestShellStaticAndRoutes(t *testing.T) {
+	cfg := Config{PluginVer: "1.0.0"}
+	s := NewSuite(cfg)
+	startFakeModule(t, s, "overview", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true, "path": r.URL.Path, "query": r.URL.RawQuery})
+	}))
+	startFakeModule(t, s, "files", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true, "module": "files"})
+	}))
+	h := s.Handler()
+
+	// 1. 壳页与静态资源
+	rec := doReq(t, h, "GET", "/", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `id="lb-nav"`) {
+		t.Fatalf("GET / 应返回壳页: code=%d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Fatalf("首页 Content-Type=%q", ct)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("首页 Cache-Control=%q", cc)
+	}
+	body := rec.Body.String()
+	for _, bad := range []string{"onclick=", "style=\"", "<script>", "javascript:"} {
+		if strings.Contains(body, bad) {
+			t.Fatalf("壳页不应包含 %q（需适配宿主 CSP）", bad)
+		}
+	}
+	for _, tab := range []string{"lb-tab-overview", "lb-tab-files", "lb-tab-terminal", "lb-tab-jobs"} {
+		if !strings.Contains(body, tab) {
+			t.Fatalf("壳页缺少导航标签 %s", tab)
+		}
+	}
+
+	rec = doReq(t, h, "GET", "/style.css", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/css") {
+		t.Fatalf("style.css 应返回 200 css: code=%d ct=%q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("静态资源应带 nosniff")
+	}
+	rec = doReq(t, h, "GET", "/app.js", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "zteplus-rpkg-height") {
+		t.Fatalf("app.js 应包含高度同步逻辑: code=%d", rec.Code)
+	}
+	for _, tab := range []string{"key: 'overview'", "key: 'files'", "key: 'terminal'", "key: 'jobs'"} {
+		if !strings.Contains(rec.Body.String(), tab) {
+			t.Fatalf("app.js 应包含模块定义 %s", tab)
+		}
+	}
+
+	// 2. 壳 API
+	rec = doReq(t, h, "GET", "/api/health", nil)
+	if rec.Code != 200 {
+		t.Fatalf("health code=%d", rec.Code)
+	}
+	var hr struct {
+		Ok      bool           `json:"ok"`
+		ID      string         `json:"id"`
+		Version string         `json:"version"`
+		Ready   bool           `json:"ready"`
+		Modules []moduleStatus `json:"modules"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &hr); err != nil {
+		t.Fatalf("health json: %v", err)
+	}
+	if !hr.Ok || hr.ID != "linuxbox" || hr.Version != buildVersion || len(hr.Modules) != 4 {
+		t.Fatalf("health 响应异常: %+v", hr)
+	}
+	if hr.Ready {
+		t.Fatalf("只就绪了 2 个模块，ready 应为 false")
+	}
+	if hr.Modules[0].Key != "overview" || hr.Modules[1].Key != "files" || hr.Modules[2].Key != "terminal" || hr.Modules[3].Key != "jobs" {
+		t.Fatalf("模块顺序应为 overview/files/terminal/jobs: %+v", hr.Modules)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("API 应 no-store")
+	}
+
+	rec = doReq(t, h, "GET", "/api/meta", nil)
+	if rec.Code != 200 {
+		t.Fatalf("meta code=%d", rec.Code)
+	}
+	var mr map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &mr); err != nil {
+		t.Fatalf("meta json: %v", err)
+	}
+	for _, k := range []string{"id", "version", "pluginVersion", "modules", "goos", "pid", "hostname"} {
+		if _, ok := mr[k]; !ok {
+			t.Fatalf("meta 缺少字段 %s", k)
+		}
+	}
+	if mr["pluginVersion"] != "1.0.0" {
+		t.Fatalf("pluginVersion=%v", mr["pluginVersion"])
+	}
+	if mods, ok := mr["modules"].([]any); !ok || len(mods) != 4 {
+		t.Fatalf("meta.modules 应为 4 项数组")
+	}
+
+	rec = doReq(t, h, "GET", "/api/unknown", nil)
+	if rec.Code != 404 || !strings.Contains(rec.Body.String(), `"not_found"`) {
+		t.Fatalf("未知 API 应 404 JSON: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, "POST", "/api/health", nil)
+	if rec.Code != 405 || rec.Header().Get("Allow") != "GET" {
+		t.Fatalf("POST health 应 405+Allow: code=%d allow=%q", rec.Code, rec.Header().Get("Allow"))
+	}
+	rec = doReq(t, h, "GET", "/not-found.txt", nil)
+	if rec.Code != 404 || !strings.Contains(rec.Body.String(), `"not_found"`) {
+		t.Fatalf("未知静态文件应 404 JSON: code=%d", rec.Code)
+	}
+	rec = doReq(t, h, "GET", "/..%2fmanifest.json", nil)
+	if rec.Code == 200 && strings.Contains(rec.Body.String(), `"format"`) {
+		t.Fatalf("路径穿越不应泄露文件")
+	}
+
+	// 3. 模块前缀与反代
+	rec = doReq(t, h, "GET", "/overview/api/ping?x=1", nil)
+	if rec.Code != 200 {
+		t.Fatalf("反代 overview 失败: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var pr map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &pr)
+	if pr["path"] != "/api/ping" || pr["query"] != "x=1" {
+		t.Fatalf("反代应剥离模块前缀并保留查询串: %+v", pr)
+	}
+	rec = doReq(t, h, "GET", "/files/api/meta", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"files"`) {
+		t.Fatalf("反代 files 失败: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 4. /files 无斜杠 → 相对跳转 files/（兼容宿主反代前缀）
+	rec = doReq(t, h, "GET", "/files?x=1", nil)
+	if rec.Code != http.StatusMovedPermanently {
+		t.Fatalf("/files 应 301，实际 %d", rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); loc != "files/?x=1" {
+		t.Fatalf("/files Location=%q，应为相对路径 files/?x=1", loc)
+	}
+}
+
+func TestModuleUnavailableWhenNotReady(t *testing.T) {
+	s := NewSuite(Config{})
+	s.gateWait = 80 * time.Millisecond
+	h := s.Handler()
+	start := time.Now()
+	rec := doReq(t, h, "GET", "/jobs/api/jobs", nil)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("未就绪模块应 503，实际 %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"module_unavailable"`) {
+		t.Fatalf("503 响应体异常: %s", rec.Body.String())
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("网关等待超时未生效: %v", elapsed)
+	}
+}
+
+func TestProxyRewritesHostOriginAndErrors(t *testing.T) {
+	s := NewSuite(Config{})
+	var got struct {
+		host, origin, referer, path, query string
+	}
+	host := startFakeModule(t, s, "terminal", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.host = r.Host
+		got.origin = r.Header.Get("Origin")
+		got.referer = r.Header.Get("Referer")
+		got.path = r.URL.Path
+		got.query = r.URL.RawQuery
+		writeJSON(w, 200, map[string]any{"ok": true})
+	}))
+	h := s.Handler()
+	rec := doReq(t, h, "GET", "/terminal/api/meta?a=b", map[string]string{
+		"Host":    "router.example:8080",
+		"Origin":  "http://router.example:8080",
+		"Referer": "http://router.example:8080/api/v1/rpkg-ui/linuxbox/terminal/",
+	})
+	if rec.Code != 200 {
+		t.Fatalf("反代失败: %d %s", rec.Code, rec.Body.String())
+	}
+	if got.host != host {
+		t.Fatalf("Host 应重写为子模块地址 %q，实际 %q", host, got.host)
+	}
+	if got.origin != "http://"+host {
+		t.Fatalf("Origin 应重写为 http://%s，实际 %q", host, got.origin)
+	}
+	if u, err := url.Parse(got.referer); err != nil || u.Host != host || u.Scheme != "http" {
+		t.Fatalf("Referer 主机应重写: %q", got.referer)
+	} else if u.Path != "/api/v1/rpkg-ui/linuxbox/terminal/" {
+		t.Fatalf("Referer 路径应保留: %q", u.Path)
+	}
+	if got.path != "/api/meta" || got.query != "a=b" {
+		t.Fatalf("反代路径/查询串错误: path=%q query=%q", got.path, got.query)
+	}
+
+	// 子模块端口关闭时返回 502 JSON
+	ts := httptest.NewServer(http.NotFoundHandler())
+	u, _ := url.Parse(ts.URL)
+	port, _ := strconv.Atoi(u.Port())
+	ts.Close()
+	m := s.byKey["terminal"]
+	m.port = port
+	m.proxy = newModuleProxy(port)
+	rec = doReq(t, h, "GET", "/terminal/api/meta", nil)
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), `"module_unavailable"`) {
+		t.Fatalf("上游不可达应 502 JSON: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWriteChildConfigsMapping(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{ConfigDir: dir}
+	s := NewSuite(cfg)
+	for _, m := range s.mods {
+		_ = os.MkdirAll(filepath.Join(dir, m.def.Key), 0o755)
+	}
+
+	root := `{
+	  "overview_refresh_interval_s": 1,
+	  "overview_history_points": 20,
+	  "overview_temp_warn_c": 88,
+	  "overview_show_all_plugins": true,
+	  "fm_start_path": "/tmp",
+	  "fm_show_hidden": false,
+	  "fm_max_edit_kb": 1024,
+	  "fm_readonly": true,
+	  "term_enabled": false,
+	  "term_default_shell": "/bin/ash",
+	  "term_max_sessions": 2,
+	  "term_idle_timeout_s": 60,
+	  "term_font_size": 16,
+	  "term_scrollback": 5000,
+	  "jobs_enabled": false,
+	  "jobs_default_timeout_s": 30,
+	  "jobs_backup_dir": "/mnt/usb/bk",
+	  "unknown_key": "ignored"
+	}`
+	if err := os.WriteFile(filepath.Join(dir, "main.json"), []byte(root), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.writeChildConfigs()
+
+	read := func(key string) map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(dir, key, "main.json"))
+		if err != nil {
+			t.Fatalf("读取 %s/main.json 失败: %v", key, err)
+		}
+		out := map[string]any{}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("%s/main.json 非法: %v", key, err)
+		}
+		return out
+	}
+
+	ov := read("overview")
+	if ov["refresh_interval_s"] != 1.0 || ov["history_points"] != 20.0 || ov["temp_warn_c"] != 88.0 || ov["show_all_plugins"] != true || len(ov) != 4 {
+		t.Fatalf("overview 映射错误: %+v", ov)
+	}
+	fm := read("files")
+	if fm["start_path"] != "/tmp" || fm["show_hidden"] != false || fm["max_edit_kb"] != 1024.0 || fm["readonly"] != true || len(fm) != 4 {
+		t.Fatalf("files 映射错误: %+v", fm)
+	}
+	tm := read("terminal")
+	if tm["enabled"] != false || tm["default_shell"] != "/bin/ash" || tm["max_sessions"] != 2.0 || tm["idle_timeout_s"] != 60.0 || tm["font_size"] != 16.0 || tm["scrollback"] != 5000.0 || len(tm) != 6 {
+		t.Fatalf("terminal 映射错误: %+v", tm)
+	}
+	jb := read("jobs")
+	if jb["enabled"] != false || jb["default_timeout_s"] != 30.0 || jb["backup_dir"] != "/mnt/usb/bk" || len(jb) != 3 {
+		t.Fatalf("jobs 映射错误: %+v", jb)
+	}
+	if _, ok := ov["unknown_key"]; ok {
+		t.Fatalf("未知键不应透传")
+	}
+
+	// 只保留部分字段时，其余子模块旧的 main.json 应被清除，避免旧值残留。
+	if err := os.WriteFile(filepath.Join(dir, "main.json"), []byte(`{"fm_readonly": true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.writeChildConfigs()
+	if _, err := os.Stat(filepath.Join(dir, "overview", "main.json")); !os.IsNotExist(err) {
+		t.Fatalf("overview/main.json 应被清除")
+	}
+	fm = read("files")
+	if len(fm) != 1 || fm["readonly"] != true {
+		t.Fatalf("files 应仅含 readonly: %+v", fm)
+	}
+
+	// 根配置损坏时应忽略并清掉子配置，子模块按默认值启动。
+	if err := os.WriteFile(filepath.Join(dir, "main.json"), []byte(`{bad json`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.writeChildConfigs()
+	if _, err := os.Stat(filepath.Join(dir, "files", "main.json")); !os.IsNotExist(err) {
+		t.Fatalf("根配置损坏时子配置应被清除")
+	}
+}
+
+func TestMergeEnvAndChildEnv(t *testing.T) {
+	t.Setenv("LBX_LISTEN", "")
+	t.Setenv("RPKG_DATA_DIR", "/data/root")
+	t.Setenv("RPKG_USB_DATA_DIR", "/usb/root")
+	t.Setenv("RPKG_VERSION", "")
+	t.Setenv("RPKG_ADMIN_PORT", "19999")
+
+	cfg := loadConfig()
+	if cfg.Listen != "127.0.0.1:19999" {
+		t.Fatalf("RPKG_ADMIN_PORT 应生效: %q", cfg.Listen)
+	}
+	if cfg.PluginVer != buildVersion {
+		t.Fatalf("RPKG_VERSION 为空应回退 buildVersion: %q", cfg.PluginVer)
+	}
+
+	t.Setenv("LBX_LISTEN", "127.0.0.1:19998")
+	if got := loadConfig().Listen; got != "127.0.0.1:19998" {
+		t.Fatalf("LBX_LISTEN 应覆盖监听地址: %q", got)
+	}
+
+	s := NewSuite(Config{
+		ConfigDir:   "/cfg",
+		DataDir:     "/data/root",
+		RuntimeDir:  "/run/root",
+		USBDataDir:  "/usb/root",
+		PluginVer:   "1.0.0",
+		HostVersion: "2.9.1",
+		LANIP:       "192.168.1.1",
+	})
+	m := s.byKey["jobs"]
+	m.port = 19199
+	env := s.childEnv(m)
+	envMap := map[string]string{}
+	counts := map[string]int{}
+	for _, kv := range env {
+		if i := strings.IndexByte(kv, '='); i >= 0 {
+			k := kv[:i]
+			envMap[k] = kv[i+1:]
+			counts[k]++
+		}
+	}
+	if counts["LBX_LISTEN"] != 1 || envMap["LBX_LISTEN"] != "127.0.0.1:19199" {
+		t.Fatalf("LBX_LISTEN 应只出现一次且为子模块端口: count=%d val=%q", counts["LBX_LISTEN"], envMap["LBX_LISTEN"])
+	}
+	if envMap["RPKG_ADMIN_PORT"] != "19199" {
+		t.Fatalf("RPKG_ADMIN_PORT=%q", envMap["RPKG_ADMIN_PORT"])
+	}
+	if envMap["RPKG_CONFIG_DIR"] != filepath.Join("/cfg", "jobs") {
+		t.Fatalf("RPKG_CONFIG_DIR=%q", envMap["RPKG_CONFIG_DIR"])
+	}
+	if envMap["RPKG_DATA_DIR"] != filepath.Join("/data/root", "jobs") {
+		t.Fatalf("RPKG_DATA_DIR=%q", envMap["RPKG_DATA_DIR"])
+	}
+	if envMap["RPKG_USB_DATA_DIR"] != filepath.Join("/usb/root", "jobs") {
+		t.Fatalf("RPKG_USB_DATA_DIR=%q", envMap["RPKG_USB_DATA_DIR"])
+	}
+	if envMap["RPKG_VERSION"] != "1.0.0" || envMap["RPKG_HOST_VERSION"] != "2.9.1" || envMap["RPKG_LAN_IP"] != "192.168.1.1" {
+		t.Fatalf("宿主环境透传异常: %v", envMap)
+	}
+
+	// subDir 空基目录
+	if got := subDir("", "jobs"); got != "" {
+		t.Fatalf("空基目录应返回空串: %q", got)
+	}
+}
+
+func TestLineLoggerSplitsLines(t *testing.T) {
+	ll := &lineLogger{prefix: "[p] "}
+	msg := "hello\r\nworld\npart"
+	n, err := ll.Write([]byte(msg))
+	if err != nil || n != len(msg) {
+		t.Fatalf("Write 返回 n=%d err=%v", n, err)
+	}
+	if strings.TrimSpace(string(ll.buf)) != "part" {
+		t.Fatalf("残留缓冲应为未换行的 part: %q", string(ll.buf))
+	}
+}
+
+func TestFreeLoopbackPort(t *testing.T) {
+	seen := map[int]bool{}
+	for i := 0; i < 4; i++ {
+		p, err := freeLoopbackPort()
+		if err != nil || p <= 0 || p > 65535 {
+			t.Fatalf("端口分配失败: %d %v", p, err)
+		}
+		if seen[p] {
+			t.Fatalf("端口重复（已关闭的端口理论上可复用，但此处不应立刻重复）: %d", p)
+		}
+		seen[p] = true
+	}
+}
+
+func TestHealthAndMetaMethodNotAllowed(t *testing.T) {
+	s := NewSuite(Config{})
+	h := s.Handler()
+	for _, p := range []string{"/api/health", "/api/meta"} {
+		rec := doReq(t, h, "POST", p, nil)
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET" {
+			t.Fatalf("POST %s 应 405 + Allow GET，实际 %d %q", p, rec.Code, rec.Header().Get("Allow"))
+		}
+		if body, _ := io.ReadAll(rec.Body); !strings.Contains(string(body), "method_not_allowed") {
+			t.Fatalf("POST %s 响应体错误: %s", p, body)
+		}
+	}
+}

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>LinuxBox</title>
+  <link rel="stylesheet" href="/api/v1/rpkg-sdk/theme.css">
+  <link rel="stylesheet" href="style.css?v=1.0.0">
+  <script src="/api/v1/rpkg-sdk/bridge.js" defer></script>
+  <script src="app.js?v=1.0.0" defer></script>
+</head>
+<body>
+  <div class="lb-shell" id="lb-shell">
+    <header class="lb-top">
+      <div class="lb-brand">
+        <span class="lb-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5l4.2 3.8L5 15.1"/><path d="M12 15.4h7"/></svg>
+        </span>
+        <span class="lb-name">LinuxBox</span>
+        <span class="lb-ver" id="lb-ver">v1.0.0</span>
+      </div>
+      <nav class="lb-nav" id="lb-nav" role="tablist" aria-label="LinuxBox 功能切换">
+        <button class="lb-tab" type="button" role="tab" id="lb-tab-overview" data-tab="overview" aria-controls="lb-view" aria-selected="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><path d="M13 17a4 4 0 0 1 8 0M17 16.4l1.6-2.6"/></svg>
+          <span>概览</span>
+        </button>
+        <button class="lb-tab" type="button" role="tab" id="lb-tab-files" data-tab="files" aria-controls="lb-view" aria-selected="false" tabindex="-1">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4.2l2 2.2h6.8A2.5 2.5 0 0 1 21 9.7v7.8A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-10z"/></svg>
+          <span>文件管理</span>
+        </button>
+        <button class="lb-tab" type="button" role="tab" id="lb-tab-terminal" data-tab="terminal" aria-controls="lb-view" aria-selected="false" tabindex="-1">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7.2 9.2l2.8 2.6-2.8 2.6M12.4 15h4.2"/></svg>
+          <span>终端</span>
+        </button>
+        <button class="lb-tab" type="button" role="tab" id="lb-tab-jobs" data-tab="jobs" aria-controls="lb-view" aria-selected="false" tabindex="-1">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="12" cy="15" r="3.2"/><path d="M12 13.4V15l1.1.8"/></svg>
+          <span>定时任务</span>
+        </button>
+      </nav>
+    </header>
+    <main class="lb-view" id="lb-view"></main>
+    <noscript><p class="lb-noscript">LinuxBox 需要启用 JavaScript 才能切换功能页面。</p></noscript>
+  </div>
+</body>
+</html>

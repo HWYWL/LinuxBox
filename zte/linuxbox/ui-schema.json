@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "sections": [
+    {
+      "id": "overview",
+      "title": "概览",
+      "fields": [
+        {
+          "key": "overview_refresh_interval_s",
+          "label": "采样与自动刷新间隔（秒，1–10）",
+          "type": "integer",
+          "default": 2
+        },
+        {
+          "key": "overview_history_points",
+          "label": "趋势历史点数（20–180）",
+          "type": "integer",
+          "default": 60
+        },
+        {
+          "key": "overview_temp_warn_c",
+          "label": "温度告警阈值（°C，50–110）",
+          "type": "integer",
+          "default": 75
+        },
+        {
+          "key": "overview_show_all_plugins",
+          "label": "插件卡片显示宿主全部插件（含非 LinuxBox）",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "id": "files",
+      "title": "文件管理",
+      "fields": [
+        {
+          "key": "fm_start_path",
+          "label": "默认打开目录",
+          "type": "text",
+          "default": "/",
+          "placeholder": "/"
+        },
+        {
+          "key": "fm_show_hidden",
+          "label": "显示隐藏文件（以 . 开头）",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "key": "fm_max_edit_kb",
+          "label": "在线编辑大小上限（KiB，1–4096）",
+          "type": "integer",
+          "default": 512
+        },
+        {
+          "key": "fm_readonly",
+          "label": "只读模式（禁止写入、上传、重命名与删除）",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "id": "terminal",
+      "title": "终端",
+      "fields": [
+        {
+          "key": "term_enabled",
+          "label": "允许新建终端会话（关闭后仅可查看已有会话）",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "key": "term_default_shell",
+          "label": "默认 Shell 绝对路径（留空 = 自动选择）",
+          "type": "text",
+          "default": "",
+          "placeholder": "/bin/sh"
+        },
+        {
+          "key": "term_max_sessions",
+          "label": "最大并发会话数（1–8）",
+          "type": "integer",
+          "default": 3
+        },
+        {
+          "key": "term_idle_timeout_s",
+          "label": "空闲自动断开（秒，0 或 5–86400）",
+          "type": "integer",
+          "default": 0
+        },
+        {
+          "key": "term_font_size",
+          "label": "终端字号（12–20）",
+          "type": "integer",
+          "default": 14
+        },
+        {
+          "key": "term_scrollback",
+          "label": "终端回滚行数（200–10000）",
+          "type": "integer",
+          "default": 2000
+        }
+      ]
+    },
+    {
+      "id": "jobs",
+      "title": "定时任务",
+      "fields": [
+        {
+          "key": "jobs_enabled",
+          "label": "启用自动调度（关闭后仅允许手动「立即运行」）",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "key": "jobs_default_timeout_s",
+          "label": "命令默认超时（秒，5–600）",
+          "type": "integer",
+          "default": 60
+        },
+        {
+          "key": "jobs_backup_dir",
+          "label": "默认备份目录（留空 = USB 数据目录/jobs/backups，否则数据目录/jobs/backups）",
+          "type": "text",
+          "default": "",
+          "placeholder": "/mnt/usb/backups"
+        }
+      ]
+    }
+  ]
+}

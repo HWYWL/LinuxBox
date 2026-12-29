@@ -1,0 +1,5 @@
+.build/
+/dist/
+*.exe
+embed/*.bin
+embed/*.bin.gz

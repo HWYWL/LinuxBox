@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "id": "linuxbox",
+  "name": "LinuxBox",
+  "version": "1.0.0",
+  "revision": 1,
+  "min_host_version": "2.1.0",
+  "description": "LinuxBox 一体化 RPKG 插件：单包集成概览、文件管理、终端与定时任务四个子模块，顶部导航栏一键切换。子模块保持独立进程与内嵌前端，由主进程负责启动守护、配置分发、同源反代（含 WebSocket）与健康聚合；数据目录与 USB 数据按模块分目录存放。",
+  "icon": "assets/icon.svg",
+  "author": "HWYWL",
+  "homepage": "https://github.com/HWYWL/LinuxBox",
+  "arch": "arm64",
+  "kind": "service",
+  "entry": "bin/linuxbox",
+  "entry_mode": "xz_runtime",
+  "restart": "on_failure",
+  "memory_mb": 128,
+  "cpu_affinity": "auto",
+  "requires": {
+    "min_ram_mb": 0,
+    "storage": "usb_preferred"
+  },
+  "web_ui": {
+    "auto_port": true,
+    "path": "/",
+    "mount": "menu",
+    "title": "LinuxBox"
+  },
+  "healthcheck": {
+    "http_path": "/api/health",
+    "interval_s": 30,
+    "timeout_s": 3,
+    "retries": 3
+  },
+  "mcp": {
+    "expose_status": true
+  }
+}

@@ -31,6 +31,7 @@ zte/linuxbox-dashboard/
 - **配置**：`ui-schema.json` → `${RPKG_CONFIG_DIR}/main.json`，保存后宿主重启插件生效；损坏的 JSON 忽略并写日志，越界值夹紧。
 - **反代与主题**：前端只走相对路径 `api/...`；跟随宿主 `theme.css` / `bridge.js`（亮/暗主题、iframe 高度同步、`ZTEPlusSDK`）；宿主未提供时也能独立运行。
 - **宿主信息**：前端在宿主内以同源方式读取 `GET /api/v1/rpkg-sdk/context`、`GET /api/v1/rpkg`、`GET /api/v1/status`（携带宿主会话 Cookie）；接口不可用（独立运行 / 未登录）时全部降级，不影响本地指标。
+- **统一插件（v1.0.0）**：本模块也被 `zte/linuxbox` 一体化插件作为概览子模块内嵌，`pluginVersion` 显示统一插件版本；插件卡片过滤已兼容统一 id（`linuxbox` 或 `linuxbox-*`），并把 `linuxbox` 标记为「当前」。
 
 ## 采集能力（v0.1.0）
 

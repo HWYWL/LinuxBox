@@ -794,7 +794,7 @@
     return { text: st || '未知', pill: 'muted', dot: '' };
   }
 
-  var FAMILY_ORDER = { 'linuxbox-dashboard': 0, 'linuxbox-filemgr': 1, 'linuxbox-jobs': 2, 'linuxbox-terminal': 3 };
+  var FAMILY_ORDER = { 'linuxbox': 0, 'linuxbox-dashboard': 1, 'linuxbox-filemgr': 2, 'linuxbox-jobs': 3, 'linuxbox-terminal': 4 };
 
   var MODE_TEXT = { bypass: '旁路模式', explicit: '显式代理', hybrid: '混合模式', tun_only: 'TUN 模式' };
 
@@ -807,7 +807,8 @@
     if (!state.hostPlugins || !Array.isArray(state.hostPlugins.items)) return null;
     var showAll = !!(state.meta && state.meta.showAllPlugins);
     var items = state.hostPlugins.items.filter(function (it) {
-      return it && it.id && (showAll || String(it.id).indexOf('linuxbox-') === 0);
+      var id = it && it.id ? String(it.id) : '';
+      return !!(it && id && (showAll || id === 'linuxbox' || id.indexOf('linuxbox-') === 0));
     });
     items.sort(function (a, b) {
       var ao = FAMILY_ORDER[a.id] !== undefined ? FAMILY_ORDER[a.id] : 50;
@@ -840,7 +841,7 @@
     var main = mk('div', 'db-plugin-main');
     var nameLine = mk('div', 'db-plugin-name');
     nameLine.appendChild(mk('span', '', mf.name || it.id));
-    if (it.id === 'linuxbox-dashboard') nameLine.appendChild(mk('span', 'db-plugin-tag', '当前'));
+    if (it.id === 'linuxbox' || it.id === 'linuxbox-dashboard') nameLine.appendChild(mk('span', 'db-plugin-tag', '当前'));
     main.appendChild(nameLine);
     var bits = [it.id];
     if (mf.version) bits.push('v' + mf.version);
@@ -907,7 +908,7 @@
         plugHint.hidden = false;
         plugHint.textContent = (state.meta && state.meta.showAllPlugins)
           ? '宿主尚未安装任何插件。'
-          : '未发现 LinuxBox 套件插件（filemgr / jobs / terminal）；可在插件设置中开启「显示全部插件」。';
+          : '未发现 LinuxBox 插件（linuxbox / linuxbox-*）；可在插件设置中开启「显示全部插件」。';
       }
       if (plugSum) plugSum.textContent = '0 个';
     } else {
