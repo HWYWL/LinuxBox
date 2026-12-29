@@ -15,7 +15,8 @@
     { key: 'files', label: '文件管理' },
     { key: 'terminal', label: '终端' },
     { key: 'jobs', label: '定时任务' },
-    { key: 'env', label: '运行环境' }
+    { key: 'env', label: '运行环境' },
+    { key: 'subsys', label: '子系统' }
   ];
 
   var MIN_H = 360;

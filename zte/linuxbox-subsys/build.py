@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""构建 linuxbox-subsys 的 ZTEPlus RPKG 插件包（纯 Go 静态二进制 + 内嵌前端与兼容层资源）。
+
+用法：
+    python build.py                 # 默认 arm64（中兴原厂固件），输出 dist/linuxbox-subsys-arm64.rpkg
+    python build.py --arch amd64    # 交叉编译 linux/amd64（仅用于本地 / 容器联调）
+
+产物结构（未压缩 tar，符合 RPKG v1/v1.1）：
+    manifest.json
+    ui-schema.json
+    assets/icon.svg
+    bin/linuxbox-subsys.xz         # Go 静态二进制（内嵌 web/ 与 assets/），xz --lzma2=dict=2MiB --check=crc32
+"""
+import argparse
+import hashlib
+import json
+import lzma
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+PLUGIN_ID = "linuxbox-subsys"
+XZ_DICT = 2 * 1024 * 1024  # 2 MiB，防路由器解压 OOM
+
+
+def run(cmd, **kw):
+    print("+ " + " ".join(cmd))
+    subprocess.check_call(cmd, **kw)
+
+
+def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    ap = argparse.ArgumentParser(description="构建 linuxbox-subsys RPKG 插件包")
+    ap.add_argument("--arch", default="arm64", choices=["arm64", "amd64"])
+    args = ap.parse_args()
+
+    with open(os.path.join(ROOT, "manifest.json"), encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    version = manifest["version"]
+
+    build_dir = os.path.join(ROOT, ".build")
+    stage = os.path.join(build_dir, "stage")
+    dist = os.path.join(ROOT, "dist")
+    shutil.rmtree(stage, ignore_errors=True)
+    os.makedirs(os.path.join(stage, "bin"), exist_ok=True)
+    os.makedirs(os.path.join(stage, "assets"), exist_ok=True)
+    os.makedirs(dist, exist_ok=True)
+
+    raw_bin = os.path.join(build_dir, f"{PLUGIN_ID}-linux-{args.arch}")
+    env = os.environ.copy()
+    env.update({"GOOS": "linux", "GOARCH": args.arch, "CGO_ENABLED": "0"})
+    run([
+        "go", "build", "-trimpath",
+        "-ldflags", f"-s -w -X main.buildVersion={version}",
+        "-o", raw_bin, ".",
+    ], cwd=ROOT, env=env)
+
+    with open(raw_bin, "rb") as fh:
+        raw = fh.read()
+    filters = [{"id": lzma.FILTER_LZMA2, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": XZ_DICT}]
+    xz = lzma.compress(raw, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32, filters=filters)
+    xz_path = os.path.join(stage, "bin", f"{PLUGIN_ID}.xz")
+    with open(xz_path, "wb") as fh:
+        fh.write(xz)
+
+    for rel in ("manifest.json", "ui-schema.json", "assets/icon.svg"):
+        parts = rel.split("/")
+        dst = os.path.join(stage, *parts)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(os.path.join(ROOT, *parts), dst)
+
+    members = ["manifest.json", "ui-schema.json", "assets/icon.svg", f"bin/{PLUGIN_ID}.xz"]
+    out = os.path.join(dist, f"{PLUGIN_ID}-{args.arch}.rpkg")
+    with tarfile.open(out, "w", format=tarfile.USTAR_FORMAT) as tf:
+        for rel in members:
+            full = os.path.join(stage, *rel.split("/"))
+            ti = tf.gettarinfo(full, arcname=rel)
+            ti.uid = ti.gid = 0
+            ti.uname = ti.gname = ""
+            ti.mtime = 0
+            ti.mode = 0o755 if rel.startswith("bin/") else 0o644
+            with open(full, "rb") as fh:
+                tf.addfile(ti, fh)
+
+    with open(out, "rb") as fh:
+        data = fh.read()
+    print(f"raw   : {len(raw):>10,} B  ({raw_bin})")
+    print(f"xz    : {len(xz):>10,} B  ({100.0 * len(xz) / len(raw):.1f}% of raw, dict={XZ_DICT // 1024} KiB)")
+    print(f"rpkg  : {len(data):>10,} B  {out}")
+    print(f"sha256: {hashlib.sha256(data).hexdigest()}")
+
+
+if __name__ == "__main__":
+    main()

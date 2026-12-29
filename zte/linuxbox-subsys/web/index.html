@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>LinuxBox 子系统</title>
+  <link rel="stylesheet" href="/api/v1/rpkg-sdk/theme.css">
+  <link rel="stylesheet" href="style.css?v=0.1.0">
+  <script src="/api/v1/rpkg-sdk/bridge.js" defer></script>
+  <script src="app.js?v=0.1.0" defer></script>
+</head>
+<body>
+  <div class="sb-wrap" id="sb-root">
+    <header class="sb-head">
+      <div class="sb-title">
+        <span class="sb-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/></svg>
+        </span>
+        <div class="sb-title-text">
+          <h1>子系统</h1>
+          <p id="sb-sub" class="sb-tagline">LinuxBox · 独立 Linux 容器</p>
+        </div>
+        <span id="sb-state" class="sb-badge sb-badge-idle">空闲</span>
+      </div>
+      <div class="sb-head-right">
+        <span id="sb-arch" class="sb-arch">—</span>
+      </div>
+    </header>
+
+    <p class="sb-intro">把 Linux 发行版安装到数据盘，独立命名空间运行，拥有自己的 IP、SSH 与 root 密码，与路由器系统互不干扰。首次使用前请确保宿主已安装 <b>ip-full</b>（支持网络命名空间）、<b>kmod-veth</b> 与 <b>udhcpc</b>。</p>
+
+    <div id="sb-notice" class="sb-notice" role="status" hidden>
+      <span id="sb-notice-text" class="sb-notice-text"></span>
+      <button id="sb-notice-x" class="sb-notice-x" type="button" aria-label="关闭提示">✕</button>
+    </div>
+
+    <div id="sb-msg" class="sb-msg" aria-live="polite"></div>
+
+    <section class="sb-card" aria-label="宿主环境">
+      <div class="sb-card-head">
+        <div class="sb-card-title">宿主环境</div>
+        <div class="sb-head-btns">
+          <button class="sb-btn sb-btn-mini" id="sb-refresh" type="button">刷新状态</button>
+        </div>
+      </div>
+      <div class="sb-host" id="sb-host"></div>
+    </section>
+
+    <div id="sb-subs" class="sb-subs"></div>
+
+    <section class="sb-card" id="sb-install-card" aria-label="安装或切换系统">
+      <div class="sb-card-head">
+        <div class="sb-card-title">安装 / 重装系统</div>
+        <div class="sb-head-btns">
+          <span class="sb-selwrap"><label class="sb-inline-label" for="sb-inst-sub">目标子系统</label><select class="sb-select sb-sel" id="sb-inst-sub" aria-label="目标子系统"></select></span>
+        </div>
+      </div>
+
+      <div class="sb-field">
+        <label class="sb-inline-label" for="sb-inst-disk">安装磁盘</label>
+        <select class="sb-select" id="sb-inst-disk" aria-label="安装磁盘"></select>
+        <div class="sb-hint" id="sb-disk-hint">正在检测可用磁盘…</div>
+      </div>
+
+      <div class="sb-card-title sb-mt">选择发行版</div>
+      <div class="sb-os-grid" id="sb-os-grid" role="listbox" aria-label="发行版"></div>
+
+      <div class="sb-os-detail" id="sb-os-detail">
+        <div class="sb-os-detail-head">
+          <div class="sb-os-name" id="sb-os-name">—</div>
+          <div class="sb-os-tags" id="sb-os-tags"></div>
+        </div>
+        <div class="sb-os-desc" id="sb-os-desc"></div>
+        <div class="sb-vers" id="sb-vers" role="radiogroup" aria-label="版本"></div>
+        <div class="sb-os-meta" id="sb-os-meta"></div>
+      </div>
+
+      <div class="sb-opts">
+        <div class="sb-opt">
+          <label class="sb-inline-label" for="sb-inst-pw">root 密码（可选）</label>
+          <input class="sb-input" id="sb-inst-pw" type="password" autocomplete="new-password" maxlength="64" placeholder="留空则同步路由器 root 密码" aria-label="root 密码">
+        </div>
+        <label class="sb-check"><input type="checkbox" id="sb-inst-reinstall"><span>覆盖重装（清空现有 rootfs 后重新写入）</span></label>
+      </div>
+      <div class="sb-hint">安装过程会下载镜像、校验 SHA256、解压到数据盘并配置软件源与 SSH；rootfs 切换前可随时停止，切换后请等待安装完成。安装完成后自动启动并获取独立 IP。</div>
+
+      <div class="sb-actions">
+        <button class="sb-btn sb-btn-primary" id="sb-install" type="button">开始安装</button>
+        <button class="sb-btn" id="sb-stop" type="button" disabled title="结束当前安装任务，已完成的步骤不受影响">停止安装</button>
+      </div>
+
+      <div class="sb-logbox" id="sb-prog" hidden>
+        <div class="sb-card-head">
+          <div class="sb-card-title" id="sb-prog-title">安装进度</div>
+          <div class="sb-ovpct" id="sb-prog-pct"></div>
+        </div>
+        <div class="sb-pbar sb-pbar-lg" id="sb-prog-wrap"><i id="sb-prog-bar"></i></div>
+        <div class="sb-ovtext" id="sb-prog-text"></div>
+        <pre class="sb-log" id="sb-prog-log" aria-label="安装日志"></pre>
+      </div>
+    </section>
+
+    <section class="sb-card" aria-label="添加子系统">
+      <div class="sb-card-title">添加子系统</div>
+      <div class="sb-addrow">
+        <input class="sb-input sb-addinput" id="sb-new-name" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="名称（最多 16 字符，如 debian）" aria-label="新子系统名称">
+        <button class="sb-btn" id="sb-add" type="button">添加子系统</button>
+      </div>
+      <div class="sb-hint">每个子系统拥有独立的数据目录、网络命名空间（前缀 lbs-）、虚拟网卡、主机名与自启项；最多可创建多个子系统并存运行。</div>
+    </section>
+
+    <footer class="sb-foot">
+      <span id="sb-foot-left">数据目录：/opt/linuxbox　·　状态目录：—</span>
+      <span class="sb-author"><a href="https://github.com/HWYWL/LinuxBox" target="_blank" rel="noreferrer">GitHub</a>　·　作者 一叶秋枫</span>
+    </footer>
+  </div>
+</body>
+</html>

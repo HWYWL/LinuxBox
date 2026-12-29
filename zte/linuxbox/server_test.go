@@ -73,7 +73,7 @@ func TestShellStaticAndRoutes(t *testing.T) {
 			t.Fatalf("壳页不应包含 %q（需适配宿主 CSP）", bad)
 		}
 	}
-	for _, tab := range []string{"lb-tab-overview", "lb-tab-files", "lb-tab-terminal", "lb-tab-jobs", "lb-tab-env"} {
+	for _, tab := range []string{"lb-tab-overview", "lb-tab-files", "lb-tab-terminal", "lb-tab-jobs", "lb-tab-env", "lb-tab-subsys"} {
 		if !strings.Contains(body, tab) {
 			t.Fatalf("壳页缺少导航标签 %s", tab)
 		}
@@ -90,7 +90,7 @@ func TestShellStaticAndRoutes(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "zteplus-rpkg-height") {
 		t.Fatalf("app.js 应包含高度同步逻辑: code=%d", rec.Code)
 	}
-	for _, tab := range []string{"key: 'overview'", "key: 'files'", "key: 'terminal'", "key: 'jobs'", "key: 'env'"} {
+	for _, tab := range []string{"key: 'overview'", "key: 'files'", "key: 'terminal'", "key: 'jobs'", "key: 'env'", "key: 'subsys'"} {
 		if !strings.Contains(rec.Body.String(), tab) {
 			t.Fatalf("app.js 应包含模块定义 %s", tab)
 		}
@@ -111,20 +111,23 @@ func TestShellStaticAndRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &hr); err != nil {
 		t.Fatalf("health json: %v", err)
 	}
-	if !hr.Ok || hr.ID != "linuxbox" || hr.Version != buildVersion || len(hr.Modules) != 5 {
+	if !hr.Ok || hr.ID != "linuxbox" || hr.Version != buildVersion || len(hr.Modules) != 6 {
 		t.Fatalf("health 响应异常: %+v", hr)
 	}
 	if hr.Ready {
 		t.Fatalf("只就绪了 2 个模块，ready 应为 false")
 	}
-	wantKeys := []string{"overview", "files", "terminal", "jobs", "env"}
+	wantKeys := []string{"overview", "files", "terminal", "jobs", "env", "subsys"}
 	for i, k := range wantKeys {
 		if hr.Modules[i].Key != k {
-			t.Fatalf("模块顺序应为 overview/files/terminal/jobs/env: %+v", hr.Modules)
+			t.Fatalf("模块顺序应为 overview/files/terminal/jobs/env/subsys: %+v", hr.Modules)
 		}
 	}
 	if hr.Modules[4].ID != "linuxbox-runtime" || hr.Modules[4].Label != "运行环境" || hr.Modules[4].Prefix != "/env/" {
 		t.Fatalf("第五个模块应为运行环境（env → linuxbox-runtime）: %+v", hr.Modules[4])
+	}
+	if hr.Modules[5].ID != "linuxbox-subsys" || hr.Modules[5].Label != "子系统" || hr.Modules[5].Prefix != "/subsys/" {
+		t.Fatalf("第六个模块应为子系统（subsys → linuxbox-subsys）: %+v", hr.Modules[5])
 	}
 	if rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("API 应 no-store")
@@ -146,8 +149,8 @@ func TestShellStaticAndRoutes(t *testing.T) {
 	if mr["pluginVersion"] != "1.0.0" {
 		t.Fatalf("pluginVersion=%v", mr["pluginVersion"])
 	}
-	if mods, ok := mr["modules"].([]any); !ok || len(mods) != 5 {
-		t.Fatalf("meta.modules 应为 5 项数组")
+	if mods, ok := mr["modules"].([]any); !ok || len(mods) != 6 {
+		t.Fatalf("meta.modules 应为 6 项数组")
 	}
 
 	rec = doReq(t, h, "GET", "/api/unknown", nil)
@@ -289,6 +292,11 @@ func TestWriteChildConfigsMapping(t *testing.T) {
 	  "env_target_dir": "/mnt/data/dev-env",
 	  "env_mirror": "https://mirror.example/releases",
 	  "env_system_links": false,
+	  "subsys_lan_if": "br-guest",
+	  "subsys_data_root": "/mnt/data/lbx",
+	  "subsys_mirror": "https://mirror.example/lbx",
+	  "subsys_dhcp_timeout": 40,
+	  "subsys_autostart": false,
 	  "unknown_key": "ignored"
 	}`
 	if err := os.WriteFile(filepath.Join(dir, "main.json"), []byte(root), 0o644); err != nil {
@@ -329,6 +337,11 @@ func TestWriteChildConfigsMapping(t *testing.T) {
 	if env["target_dir"] != "/mnt/data/dev-env" || env["mirror"] != "https://mirror.example/releases" || env["system_links"] != false || len(env) != 3 {
 		t.Fatalf("env 映射错误: %+v", env)
 	}
+	sub := read("subsys")
+	if sub["lan_if"] != "br-guest" || sub["data_root"] != "/mnt/data/lbx" || sub["mirror"] != "https://mirror.example/lbx" ||
+		sub["dhcp_timeout"] != 40.0 || sub["autostart"] != false || len(sub) != 5 {
+		t.Fatalf("subsys 映射错误: %+v", sub)
+	}
 	if _, ok := ov["unknown_key"]; ok {
 		t.Fatalf("未知键不应透传")
 	}
@@ -343,6 +356,9 @@ func TestWriteChildConfigsMapping(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "env", "main.json")); !os.IsNotExist(err) {
 		t.Fatalf("env/main.json 应被清除（根配置未含运行环境字段时由子模块默认值生效）")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "subsys", "main.json")); !os.IsNotExist(err) {
+		t.Fatalf("subsys/main.json 应被清除（根配置未含子系统字段时由子模块默认值生效）")
 	}
 	fm = read("files")
 	if len(fm) != 1 || fm["readonly"] != true {
@@ -359,6 +375,9 @@ func TestWriteChildConfigsMapping(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "env", "main.json")); !os.IsNotExist(err) {
 		t.Fatalf("根配置损坏时运行环境子配置也应被清除")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "subsys", "main.json")); !os.IsNotExist(err) {
+		t.Fatalf("根配置损坏时子系统子配置也应被清除")
 	}
 }
 
@@ -493,7 +512,7 @@ func TestEnvChildConfigOnlyBool(t *testing.T) {
 	if _, ok := env["target_dir"]; ok {
 		t.Fatalf("未设置的 target_dir 不应写入子配置")
 	}
-	for _, key := range []string{"overview", "files", "terminal", "jobs"} {
+	for _, key := range []string{"overview", "files", "terminal", "jobs", "subsys"} {
 		if _, err := os.Stat(filepath.Join(dir, key, "main.json")); !os.IsNotExist(err) {
 			t.Fatalf("%s/main.json 不应存在", key)
 		}
@@ -501,5 +520,10 @@ func TestEnvChildConfigOnlyBool(t *testing.T) {
 	if len(moduleConfigMap["env"]) != 3 || moduleConfigMap["env"]["env_target_dir"] != "target_dir" ||
 		moduleConfigMap["env"]["env_mirror"] != "mirror" || moduleConfigMap["env"]["env_system_links"] != "system_links" {
 		t.Fatalf("env 字段映射表异常: %+v", moduleConfigMap["env"])
+	}
+	sm := moduleConfigMap["subsys"]
+	if len(sm) != 5 || sm["subsys_lan_if"] != "lan_if" || sm["subsys_data_root"] != "data_root" ||
+		sm["subsys_mirror"] != "mirror" || sm["subsys_dhcp_timeout"] != "dhcp_timeout" || sm["subsys_autostart"] != "autostart" {
+		t.Fatalf("subsys 字段映射表异常: %+v", sm)
 	}
 }

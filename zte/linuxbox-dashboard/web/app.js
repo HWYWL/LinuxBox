@@ -794,7 +794,7 @@
     return { text: st || '未知', pill: 'muted', dot: '' };
   }
 
-  var FAMILY_ORDER = { 'linuxbox': 0, 'linuxbox-dashboard': 1, 'linuxbox-filemgr': 2, 'linuxbox-jobs': 3, 'linuxbox-terminal': 4, 'linuxbox-runtime': 5 };
+  var FAMILY_ORDER = { 'linuxbox': 0, 'linuxbox-dashboard': 1, 'linuxbox-filemgr': 2, 'linuxbox-jobs': 3, 'linuxbox-terminal': 4, 'linuxbox-runtime': 5, 'linuxbox-subsys': 6 };
 
   var MODE_TEXT = { bypass: '旁路模式', explicit: '显式代理', hybrid: '混合模式', tun_only: 'TUN 模式' };
 

@@ -131,6 +131,45 @@
       ]
     },
     {
+      "id": "subsys",
+      "title": "子系统",
+      "fields": [
+        {
+          "key": "subsys_lan_if",
+          "label": "接入的局域网网桥（子系统 veth 会桥接到此接口）",
+          "type": "text",
+          "default": "br-lan",
+          "placeholder": "br-lan"
+        },
+        {
+          "key": "subsys_data_root",
+          "label": "固定数据根目录（留空 = 自动选择剩余空间最多的数据盘；填写后所有子系统安装到该目录下）",
+          "type": "text",
+          "default": "",
+          "placeholder": "/mnt/data/linuxbox"
+        },
+        {
+          "key": "subsys_mirror",
+          "label": "自定义镜像源根地址（优先尝试、失败回退官方源；留空 = 使用内置源）",
+          "type": "text",
+          "default": "",
+          "placeholder": "https://mirror.example.com/linuxbox"
+        },
+        {
+          "key": "subsys_dhcp_timeout",
+          "label": "子系统 DHCP 获取地址超时（秒，5–120）",
+          "type": "integer",
+          "default": 25
+        },
+        {
+          "key": "subsys_autostart",
+          "label": "模块启动时自动拉起已启用且配置了自启项的子系统",
+          "type": "bool",
+          "default": true
+        }
+      ]
+    },
+    {
       "id": "env",
       "title": "运行环境",
       "fields": [

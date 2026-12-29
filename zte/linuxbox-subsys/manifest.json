@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "id": "linuxbox-subsys",
+  "name": "LinuxBox 子系统",
+  "version": "0.1.0",
+  "revision": 1,
+  "min_host_version": "2.1.0",
+  "description": "LinuxBox 子系统的 ZTEPlus RPKG 插件版：纯 Go 标准库实现，把 Alpine、Ubuntu、Debian、Fedora、Rocky、openEuler、Anolis、openSUSE、Arch、Void、Gentoo 等 Linux 发行版安装到数据盘，以独立网络命名空间（netns + veth + udhcpc 独立 IP）与 chroot 方式运行，内置 SSH 服务、root 密码、电源启停、宿主 dnsmasq 局域网接入、DHCP/静态/仅网关三种网络模式、cgroup v2 内存与 CPU 限制、开机自启项与常驻守护、子系统日志、多子系统管理以及快照备份与恢复。",
+  "icon": "assets/icon.svg",
+  "author": "HWYWL",
+  "homepage": "https://github.com/HWYWL/LinuxBox",
+  "arch": "arm64",
+  "kind": "service",
+  "entry": "bin/linuxbox-subsys",
+  "entry_mode": "xz_runtime",
+  "restart": "on_failure",
+  "memory_mb": 32,
+  "cpu_affinity": "auto",
+  "web_ui": {
+    "auto_port": true,
+    "path": "/",
+    "mount": "menu",
+    "title": "子系统"
+  },
+  "healthcheck": {
+    "http_path": "/api/health",
+    "interval_s": 30,
+    "timeout_s": 3,
+    "retries": 3
+  },
+  "mcp": {
+    "expose_status": true
+  }
+}
