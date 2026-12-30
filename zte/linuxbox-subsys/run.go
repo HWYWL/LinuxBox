@@ -15,6 +15,8 @@ import (
 func Serve(ctx context.Context, getenv func(string) string) error {
 	cfg := loadConfigFrom(getenv)
 	eng := newEngine(cfg)
+	// 恢复上次已安装的宿主修复（PATH 与 cgroup2 挂载不随重启保留）。
+	initHostFix(eng)
 	srv := NewServer(cfg, eng)
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),

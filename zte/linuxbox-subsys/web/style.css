@@ -144,6 +144,22 @@ html[data-embedded="1"] body { padding: 2px; }
 .sb-chip.sb-chip-ok { background: var(--sb-green-soft); color: var(--sb-green); }
 .sb-chip.sb-chip-warn { background: var(--sb-amber-soft); color: var(--sb-amber); }
 
+/* ---------- 宿主环境一键修复 ---------- */
+.sb-hostfix-prog {
+  height: 6px; margin-top: 10px; border-radius: 999px;
+  background: var(--sb-inset); overflow: hidden;
+}
+.sb-hostfix-prog > i {
+  display: block; height: 100%; width: 0; border-radius: 999px;
+  background: var(--sb-primary); transition: width .3s ease;
+}
+.sb-hostfix-text {
+  margin-top: 6px; font-size: 12px; line-height: 1.5;
+  color: var(--sb-soft); overflow-wrap: anywhere;
+}
+.sb-hostfix-text.sb-ok { color: var(--sb-green); }
+.sb-hostfix-text.sb-bad { color: var(--sb-red); }
+
 /* ---------- 表单 ---------- */
 input.sb-input, select.sb-select {
   height: 36px; max-width: 100%; padding: 0 10px; box-sizing: border-box;

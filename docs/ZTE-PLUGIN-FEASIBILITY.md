@@ -847,3 +847,68 @@
 | xz 压缩 | 5,260,676 B（39.7%） |
 | rpkg | **5,273,600 B（5.03 MiB）**（rpkg 对齐，较 §8.27 不变） |
 | sha256 | `f3df72b327c09dcf8307cf07b32702b40cbf6931b5178a2417842c60c4958823` |
+
+### 8.29 子系统：宿主环境一键修复（ip-full / udhcpc / cgroup2）、cgroup v1 回退与 `br0` 适配
+
+**背景**（2026-12-30 用户反馈 + 截图）：真机子系统页「宿主环境」chips 显示 `ip-full 缺失`、`udhcpc 缺失`（`root / veth / xz / cgroup2` 为 ✓，但 `cgroup2` 仅剩 `pids` 控制器），要求**子系统模块提供一键安装宿主环境的修复按钮**，不改只读根目录、无需重启、不让用户手工装包。
+
+**真机现状**（星云 MAX / ZXSLC SR1010，aarch64，内核 5.4.196，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000）：
+
+| 项 | 现状 |
+|---|---|
+| `/` | jffs2 只读；`/Plugin` 可写（可用约 27 MB）；`/mnt/usb1_1` ext4 59.9 GB 可写 |
+| `ip` | 宿主 `/bin/ip` 为 iproute2-ss120521，无 `netns` 子命令，也无 `RPKG` 意义上的 ip-full |
+| veth | 内核内置（`kallsyms` 有 `veth_*`；`ip link add type veth` 成功），此前因 `ip_full=false` 未探测 |
+| udhcpc / 缺 applet | 宿主无 `udhcpc`，且无 `head / od / env / modprobe / tail` 等 applet |
+| cgroup | 宿主是 cgroup v1（`/sys/fs/cgroup/{memory,cpu,...}` 已绑定），cgroup2 可挂载但仅剩 `pids` |
+| 网桥 | 真实局域网接口是 `br0`（`RPKG_LAN_BRIDGE=br0`、`RPKG_LAN_IP=192.168.5.1`），OpenWrt 式 `br-lan` 不存在 |
+
+**方案**（`zte/linuxbox-subsys/hostfix.go`，纯标准库，约 700 行；`hostfix_test.go` 10 项）：
+
+| 机制 | 行为 |
+|---|---|
+| 存放位置 | `<状态目录>/hostfix`（真机 `/Plugin/zteplus/plugins/rpkg-v1/linuxbox/data/subsys/hostfix`），不触碰只读根；`installed.json` 记录 `arch/line/installed_at/packages` |
+| 包来源 | Alpine `v3.25` main：`iproute2-minimal`、`libcap2`、`libmnl`、`libelf`、`zlib`、`zstd-libs`、`busybox-static`（7 个 apk）；镜像按清华 → 官方 dl-cdn → 阿里云顺序回退；固定文件名 404 时抓取目录页用 `hostFixVersionCmp` 选最新修订号重试；单包上限 32 MB |
+| 校验与解包 | 每个 apk 校验编译期内置 SHA256（arm64 / x86_64 两套）；apk 为「控制流 + 数据流」两个 gzip 流，`extractAPKMembers` 只接受 `TypeReg` 且要求每条成员规则命中（控制流里的软链名不会误当文件） |
+| 运行方式 | 内嵌 musl 加载器（`assets/ld-musl-{aarch64,x86_64}.so.1.gz`，414,829 / 405,468 B）解到 `lib/ld-musl-<arch>.so.1`；`bin/ip` 为 sh 包装脚本 `exec <dir>/lib/ld-musl-<arch>.so.1 --library-path <dir>/lib <dir>/libexec/ip "$@"`；`bin/udhcpc → ../libexec/busybox`；库文件放 `lib/*.so.*` |
+| ELF 校验 | `hostFixCheckELF` 区分 `needMusl`（`ip`：有 `PT_INTERP=/lib/ld-musl-<arch>.so.1` 且为对应架构）、`static`（busybox：无 `PT_INTERP`）、`any`（共享库：Alpine `libcap.so.2.78` 自身也带 musl `PT_INTERP`，只校验架构） |
+| 生效方式 | 暂存到 `hostfix.tmp` 校验通过后整体替换；`os.Setenv("PATH", ...)` 前置 `hostfix/bin`；`ensureCgroup2Mount()` 挂载 cgroup2 到 `/sys/fs/cgroup/unified`；写 `installed.json`；`capabilitiesForce()` 重新探测 |
+| 重启恢复 | 模块 `Serve` 启动时 `initHostFix(eng)`：存在标记则恢复 PATH、挂载 cgroup2、刷新能力，无需再次下载 |
+| 并发与权限 | 只在 `GOOS=linux && euid==0` 时可修复；非 root `400 bad_request`；安装任务进行中或修复进行中 `409 busy` |
+| 进度状态 | `hostFixState{Running,Stage,Pct,Message,Error,Result,UpdatedAt}`：`prepare(2%) → download(8–66%) → extract(68–88%) → apply(90%) → done(100%)/fail`；`result{Ok,Fixed,Missing,Message,ElapsedMS,Bytes}` |
+| API | `GET /api/status` 新增 `hostfix` 字段；`GET /api/hostfix` 查状态；`POST /api/hostfix` 启动（单独注册，不与 `posts` 循环的 405 路由冲突） |
+| 前端 | 「宿主环境」卡片标题右侧新增主色小按钮 `修复宿主环境`（就绪时置灰显示「宿主环境已就绪」、修复中显示「修复中 N%」并禁用）；卡片内进度条 `.sb-hostfix-prog` + 状态文字 `.sb-hostfix-text`；缺失提示追加「可点击『修复宿主环境』一键安装所需组件，无需退出重登」；点击后 600 ms 轮询 `/api/hostfix`，完成清定时器、`setFlash` 结果并 `reloadAll(true)`；刷新页面时若 `running` 自动续接轮询；页面导语改为说明可一键修复 |
+
+**同时修复的真机适配**：
+
+| 问题 | 修复 |
+|---|---|
+| cgroup2 只有 `pids`，v2 写入 `memory.max`/`cpu.max` 不存在 | `limits.go` 重写：`cgroup2LimitsUsable()` 要求 `cgroup.controllers` 同时含 `memory` 与 `cpu`；否则 `cgroupV1Available()` 时走 `applyLimitsV1`（`/sys/fs/cgroup/{memory,cpu}/linuxbox[/<id>]` 写 `memory.limit_in_bytes`、`cpu.cfs_period_us`、`cpu.cfs_quota_us` 并迁移 netns 进程与 udhcpc）；`limitsInfo` 按实际生效位置读取；`cgroup2Root()` 支持 `/sys/fs/cgroup/unified` 与 `/proc/mounts` 中任意挂载点 |
+| `lan_if=br-lan` 在真机不存在，安装网络阶段失败 | `config.go`：`hostIfaceExists` 校验失败时优先采用 `RPKG_LAN_BRIDGE`（合法且存在），其次按 `RPKG_LAN_IP` 反查承载接口（`hostIfaceByIP`）→ 真机得到 `br0` |
+| `veth` 探测依赖 ip-full | `engine.go`：`capabilities()` 改为 `if c.Root { c.Veth = vethOK() }`，root 且内核内置 veth 即报告 ✓ |
+
+**测试**：子系统 `go test ./...` **30 项 PASS**（原 20 项 + 宿主修复 10 项：`TestHostFixCatalog`、`TestPickLatestAPKName`、`TestExtractAPKMembers`、`TestPrependPathEntry`、`TestHostFixCheckELF`、`TestCgroupV1LimitsInfo`、`TestHostFixAPI`、`TestHostFixMarkerAndInit`、`TestHostFixCapReport`、`TestHostFixMemberPatterns`）；`gofmt -l` 无输出，`go vet ./...`、`GOOS=linux GOARCH=arm64 go vet ./...`、`GOOS=linux GOARCH=mipsle go build ./...` 均干净。
+
+**真机验证**（部署 sha256 `b4186496…`，统一包 6,113,280 B；模块在 `POST /api/v1/rpkg/inspect|install?storage=internal` 后重载）：
+
+| 步骤 | 结果 |
+|---|---|
+| 修复前能力 | `{root:true, ip_full:false, veth:true, cgroup2:true, udhcpc:false, xz:true, cg_controllers:["pids"]}`（`veth` 为本次新探测） |
+| 一键修复 | `POST /rpkg-ui/linuxbox/subsys/api/hostfix`（带 `Origin: http://192.168.5.1:9099`）200；轮询约 **2.9 s** 完成：`ok:true, fixed:[ip-full,veth,udhcpc,cgroup2], bytes:1840450, message:"宿主环境已就绪：ip-full / veth / udhcpc / cgroup2 全部可用"` |
+| 落盘 | `hostfix/{bin/ip(包装脚本), bin/udhcpc→../libexec/busybox, lib/ld-musl-aarch64.so.1(723408 B), lib/lib{cap.so.2,elf.so.1,mnl.so.0,z.so.1,zstd.so.1}, libexec/{ip,busybox}, installed.json}`；`/Plugin` 使用 25%→32%（剩 27,704 KB） |
+| 修复后能力 | 模块重载后 `ip_full:true, veth:true, udhcpc:true, cgroup2:true`，`hostfix.installed:true`，`lan_if=br0`（PATH 与 cgroup2 自动恢复） |
+| 终端实测 | `PATH` 含 `…/subsys/hostfix/bin`；`ip -V` → `iproute2-7.3.0`；`ip netns list`、`ip netns add lbtest1`、`ip link add lbt_h0 type veth peer name lbt_g0`、移入 netns、`ip netns exec lbtest1 ip -o link`、清理全部成功；`udhcpc --help` → BusyBox v1.38.0；`/proc/mounts` 出现 `none /sys/fs/cgroup/unified cgroup2 rw,relatime 0 0` |
+| 资源限制（v1 回退） | `POST /subsys/api/limits {sub:"linuxbox",mem_mb:256,cpu_pct:30}` 200；宿主 `/sys/fs/cgroup/memory/linuxbox/memory.limit_in_bytes=268435456`、`/sys/fs/cgroup/cpu/linuxbox/cpu.cfs_quota_us=30000`、`cpu.cfs_period_us=100000`；子系统 `udhcpc`（pid 4403）已迁入 memory/cpu 分组；`/api/info` 返回 `mem_eff_mb:256, cpu_eff_pct:30, procs:1` |
+| 子系统安装/启动 | `POST /api/install {sub:"linuxbox", os:"alpine", ver:"3.22.8", disk:"mnt:/mnt/usb1_1"}` 下载 3.8 MB 解压成功；修正 `br0` 后 `POST /api/start` 成功：「已启动『linuxbox』，IP：192.168.5.3」，`info` 显示 `running=true, ip=192.168.5.3/24, gw=192.168.5.1`（测试后已 `POST /api/stop-sub` 停止并 `rmdir` 清理 `/sys/fs/cgroup/{memory,cpu}/linuxbox`） |
+| 前端 Playwright | 真实态：按钮「宿主环境已就绪」且禁用，提示已安装路径；拦截 `/api/status` 模拟缺失：按钮「修复宿主环境」可点、提示条含一键修复文案；点击后模拟 `running 46%`：按钮「修复中 46%」禁用、进度条 46%、文字「正在下载并校验宿主组件（4/7）：libelf」；完成后结果文字绿色「宿主环境已就绪…」；390px 移动端布局无溢出；控制台 0 错误。截图 `ui-preview/zte-host-subsys-hostfix-{ready,missing,running,done,mobile}.png`（02–05 为接口拦截模拟态，01 为真机真实态） |
+
+**说明与限制**：修复方案依赖宿主可访问 Alpine 镜像（清华 / 官方 / 阿里云），离线环境无法使用；宿主内核完全没有 veth 时一键修复无法解决 veth 缺失；`hostfix` 目录占用 `/Plugin` 约 1.8 MB；模块重载已实测恢复，整机重启后的恢复依赖模块开机自启（与 §8.28 相同路径，本次未额外做整机重启）。
+
+**产物**（仅 arm64 统一包 `zte/linuxbox/dist/linuxbox-arm64.rpkg`）：
+
+| 项 | 大小 / 值 |
+|---|---|
+| 原始二进制 | 14,155,936 B（+917,504 B：`hostfix.go` 代码与内嵌两架构 musl 加载器 gzip） |
+| xz 压缩 | 6,098,200 B（43.1%） |
+| rpkg | **6,113,280 B（5.83 MiB）** |
+| sha256 | `b4186496e45e25758513018e64cff6a98427dc3ffadb179e1fec3ae0d70b8dc1` |

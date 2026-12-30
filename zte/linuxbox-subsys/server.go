@@ -85,6 +85,9 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST "+p.path, p.fn)
 		mux.HandleFunc("GET "+p.path, methodNotAllowed("POST"))
 	}
+	// 宿主环境修复：GET 查状态、POST 启动修复，路径同时支持两种方法。
+	mux.HandleFunc("GET /api/hostfix", s.handleHostFix)
+	mux.HandleFunc("POST /api/hostfix", s.handleHostFixStart)
 
 	mux.HandleFunc("GET /", s.handleStatic)
 	return s.withLogging(mux)
@@ -258,6 +261,21 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.eng.statusData())
+}
+
+// ---------- 宿主环境修复 ----------
+
+func (s *Server) handleHostFix(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "hostfix": s.eng.hostFixInfo()})
+}
+
+func (s *Server) handleHostFixStart(w http.ResponseWriter, r *http.Request) {
+	msg, err := s.eng.startHostFix()
+	if err != nil {
+		writeEngineErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg, "hostfix": s.eng.hostFixInfo()})
 }
 
 // ---------- 详情 / 任务 / 日志 ----------

@@ -100,6 +100,16 @@ func loadConfigFrom(getenv func(string) string) Config {
 	if cfg.LanIf == "" || len(cfg.LanIf) > 15 || strings.ContainsAny(cfg.LanIf, "/ \t\n") {
 		cfg.LanIf = "br-lan"
 	}
+	// 配置的网桥在宿主上不存在时（如中兴原厂固件没有 OpenWrt 的 br-lan，实际为 br0），
+	// 优先采用宿主注入的 RPKG_LAN_BRIDGE，其次按 RPKG_LAN_IP 匹配承载 LAN IP 的接口。
+	if !hostIfaceExists(cfg.LanIf) {
+		envBridge := envTrim("RPKG_LAN_BRIDGE")
+		if validIfaceName(envBridge) && hostIfaceExists(envBridge) {
+			cfg.LanIf = envBridge
+		} else if alt := hostIfaceByIP(cfg.LANIP); alt != "" {
+			cfg.LanIf = alt
+		}
+	}
 	cfg.Mirror = strings.TrimRight(strings.TrimSpace(cfg.Mirror), "/")
 	cfg.DataRoot = cleanAbsDir(cfg.DataRoot)
 	if cfg.DHCPTimeout == 0 {
@@ -135,4 +145,42 @@ func cleanAbsDir(p string) string {
 		return ""
 	}
 	return p
+}
+
+// validIfaceName 校验网络接口名（Linux IFNAMSIZ 15 字节，禁止空白与斜杠）。
+func validIfaceName(name string) bool {
+	return name != "" && len(name) <= 15 && !strings.ContainsAny(name, "/ \t\n")
+}
+
+// hostIfaceExists 判断宿主上是否存在该网络接口（非 Linux 或接口不存在返回 false）。
+func hostIfaceExists(name string) bool {
+	if !validIfaceName(name) {
+		return false
+	}
+	_, err := net.InterfaceByName(name)
+	return err == nil
+}
+
+// hostIfaceByIP 按 IP 地址反查宿主接口名（找不到返回空串）。
+func hostIfaceByIP(ip string) string {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return ""
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, ifc := range ifaces {
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.String() == ip {
+				return ifc.Name
+			}
+		}
+	}
+	return ""
 }

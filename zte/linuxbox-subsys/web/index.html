@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>LinuxBox 子系统</title>
   <link rel="stylesheet" href="/api/v1/rpkg-sdk/theme.css">
-  <link rel="stylesheet" href="style.css?v=0.1.0">
+  <link rel="stylesheet" href="style.css?v=0.2.0">
   <script src="/api/v1/rpkg-sdk/bridge.js" defer></script>
-  <script src="app.js?v=0.1.0" defer></script>
+  <script src="app.js?v=0.2.0" defer></script>
 </head>
 <body>
   <div class="sb-wrap" id="sb-root">
@@ -27,7 +27,7 @@
       </div>
     </header>
 
-    <p class="sb-intro">把 Linux 发行版安装到数据盘，独立命名空间运行，拥有自己的 IP、SSH 与 root 密码，与路由器系统互不干扰。首次使用前请确保宿主已安装 <b>ip-full</b>（支持网络命名空间）、<b>kmod-veth</b> 与 <b>udhcpc</b>。</p>
+    <p class="sb-intro">把 Linux 发行版安装到数据盘，独立命名空间运行，拥有自己的 IP、SSH 与 root 密码，与路由器系统互不干扰。若宿主缺少 <b>ip-full</b>（支持网络命名空间）、<b>udhcpc</b> 或 cgroup2，点击上方「修复宿主环境」即可一键安装，无需重启。</p>
 
     <div id="sb-notice" class="sb-notice" role="status" hidden>
       <span id="sb-notice-text" class="sb-notice-text"></span>
@@ -40,10 +40,13 @@
       <div class="sb-card-head">
         <div class="sb-card-title">宿主环境</div>
         <div class="sb-head-btns">
+          <button class="sb-btn sb-btn-mini sb-btn-primary" id="sb-hostfix-btn" type="button">修复宿主环境</button>
           <button class="sb-btn sb-btn-mini" id="sb-refresh" type="button">刷新状态</button>
         </div>
       </div>
       <div class="sb-host" id="sb-host"></div>
+      <div class="sb-hostfix-prog" id="sb-hostfix-prog" hidden><i id="sb-hostfix-bar"></i></div>
+      <div class="sb-hostfix-text" id="sb-hostfix-text" hidden></div>
     </section>
 
     <div id="sb-subs" class="sb-subs"></div>

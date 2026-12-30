@@ -37,6 +37,7 @@
     open: {},
     job: null,
     jobTimer: 0,
+    hostFixTimer: 0,
     polling: false,
     busy: false,
     noticeClosed: '',
@@ -280,6 +281,7 @@
   function loadStatus(force) {
     return api('/api/status').then(function (st) {
       state.status = st;
+      if (st.hostfix && st.hostfix.running) startHostFixPoll();
       var subs = st.subsystems || [];
       var jobs = subs.map(function (v) {
         var id = v.id;
@@ -343,6 +345,48 @@
   function reloadAll(force) {
     return Promise.all([loadStatus(force), loadDisks()]).then(function () {
       return loadJob(true);
+    });
+  }
+
+  // ---------------- 宿主环境一键修复 ----------------
+
+  function startHostFixPoll() {
+    if (state.hostFixTimer) return;
+    state.hostFixTimer = setInterval(function () {
+      api('/api/hostfix').then(function (d) {
+        var hf = (d && d.hostfix) || {};
+        if (state.status) {
+          state.status.hostfix = hf;
+          renderHeader(state.status);
+          syncHeight();
+        }
+        if (!hf.running) {
+          clearInterval(state.hostFixTimer);
+          state.hostFixTimer = 0;
+          var res = hf.result || {};
+          if (hf.error) setFlash('宿主环境修复失败：' + hf.error, true);
+          else if (res.message) setFlash(res.message, !res.ok);
+          else setFlash('宿主环境修复结束');
+          reloadAll(true);
+        }
+      }).catch(function () { /* 下一轮重试 */ });
+    }, 600);
+  }
+
+  function doHostFix() {
+    var btn = $('sb-hostfix-btn');
+    if (btn) btn.disabled = true;
+    api('/api/hostfix', { method: 'POST', body: {} }).then(function (d) {
+      setFlash((d && d.message) || '已开始修复宿主环境…');
+      if (state.status && d && d.hostfix) {
+        state.status.hostfix = d.hostfix;
+        renderHeader(state.status);
+        syncHeight();
+      }
+      startHostFixPoll();
+    }).catch(function (err) {
+      setFlash('无法开始修复：' + ((err && err.message) || '未知错误'), true);
+      loadStatus(true);
     });
   }
 
@@ -433,6 +477,7 @@
       capChip(box, 'xz', caps.xz);
       capChip(box, 'cgroup2', caps.cgroup2);
     }
+    renderHostFix(st);
 
     var missing = [];
     var caps2 = st.capabilities || {};
@@ -444,6 +489,7 @@
     if (caps2.cgroup2 === false) missing.push('cgroup v2 不可用，资源限制无法生效');
     if (missing.length) {
       var msg = '检测到宿主能力缺失：' + missing.join('；') + '。';
+      if (caps2.root !== false) msg += '可点击「修复宿主环境」一键安装所需组件，无需退出重登。';
       state.noticeSig = msg;
       showNotice(msg);
     } else {
@@ -453,6 +499,59 @@
 
     setText($('sb-foot-left'), '状态目录：' + (st.state_dir || '—') + (st.data_root ? '　·　数据根目录：' + st.data_root : ''));
     updateStateBadge();
+  }
+
+  function hostFixMissing(caps) {
+    caps = caps || {};
+    var out = [];
+    if (caps.ip_full === false) out.push('ip-full');
+    if (caps.udhcpc === false) out.push('udhcpc');
+    if (caps.cgroup2 === false) out.push('cgroup2');
+    if (caps.veth === false) out.push('veth');
+    return out;
+  }
+
+  function renderHostFix(st) {
+    var caps = (st && st.capabilities) || {};
+    var hf = (st && st.hostfix) || {};
+    var btn = $('sb-hostfix-btn');
+    var prog = $('sb-hostfix-prog'), bar = $('sb-hostfix-bar'), txt = $('sb-hostfix-text');
+    var missing = hostFixMissing(caps);
+    var running = !!hf.running;
+    var can = hf.can_fix !== false && caps.root !== false;
+    if (btn) {
+      btn.disabled = running || missing.length === 0 || !can;
+      if (running) btn.textContent = '修复中 ' + (hf.pct || 0) + '%';
+      else if (missing.length === 0) btn.textContent = '宿主环境已就绪';
+      else btn.textContent = '修复宿主环境';
+      if (running) btn.title = hf.message || '正在修复宿主环境…';
+      else if (missing.length === 0) btn.title = '宿主依赖均已满足';
+      else if (caps.root === false) btn.title = '需要 root 权限才能修复宿主环境';
+      else if (hf.can_fix === false) btn.title = '当前有安装任务进行中，请稍后再修复';
+      else btn.title = '一键下载并安装 ip-full / udhcpc / cgroup2 等宿主依赖（无需重启）';
+    }
+    if (prog && bar) {
+      prog.hidden = !running;
+      bar.style.width = running ? Math.max(2, Math.min(100, hf.pct || 0)) + '%' : '0%';
+    }
+    if (txt) {
+      var text = '', cls = 'sb-hostfix-text';
+      if (running) {
+        text = hf.message || '正在修复宿主环境…';
+      } else if (hf.error) {
+        text = '修复失败：' + hf.error;
+        cls += ' sb-bad';
+      } else if (hf.result && hf.result.message) {
+        text = hf.result.message;
+        cls += hf.result.ok ? ' sb-ok' : ' sb-bad';
+      } else if (hf.installed) {
+        text = '已安装宿主修复组件（' + (hf.dir || '') + '）';
+        cls += ' sb-ok';
+      }
+      txt.className = cls;
+      txt.hidden = !text;
+      setText(txt, text);
+    }
   }
 
   // ---------------- 磁盘选择 ----------------
@@ -1309,6 +1408,7 @@
     on('sb-refresh', 'click', function () {
       reloadAll(true).then(function () { setFlash('状态已刷新'); });
     });
+    on('sb-hostfix-btn', 'click', doHostFix);
     on('sb-install', 'click', doInstall);
     on('sb-stop', 'click', function () {
       post('/api/stop', {}, '正在停止安装任务');

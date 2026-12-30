@@ -90,23 +90,24 @@ type capsInfo struct {
 
 // statusResponse 是 GET /api/status 的响应体。
 type statusResponse struct {
-	Ok            bool      `json:"ok"`
-	Version       string    `json:"version"`
-	PluginVersion string    `json:"plugin_version"`
-	Arch          string    `json:"arch"`
-	ArchRaw       string    `json:"arch_raw"`
-	ArchLabel     string    `json:"arch_label"`
-	Now           int64     `json:"now"`
-	Host          hostInfo  `json:"host"`
-	Capabilities  capsInfo  `json:"capabilities"`
-	LanIf         string    `json:"lan_if"`
-	DataRoot      string    `json:"data_root"`
-	Mirror        string    `json:"mirror"`
-	StateDir      string    `json:"state_dir"`
-	Current       string    `json:"current"`
-	Running       bool      `json:"running"`
-	Job           *JobState `json:"job"`
-	Subsystems    []SubView `json:"subsystems"`
+	Ok            bool        `json:"ok"`
+	Version       string      `json:"version"`
+	PluginVersion string      `json:"plugin_version"`
+	Arch          string      `json:"arch"`
+	ArchRaw       string      `json:"arch_raw"`
+	ArchLabel     string      `json:"arch_label"`
+	Now           int64       `json:"now"`
+	Host          hostInfo    `json:"host"`
+	Capabilities  capsInfo    `json:"capabilities"`
+	LanIf         string      `json:"lan_if"`
+	DataRoot      string      `json:"data_root"`
+	Mirror        string      `json:"mirror"`
+	StateDir      string      `json:"state_dir"`
+	Current       string      `json:"current"`
+	Running       bool        `json:"running"`
+	Job           *JobState   `json:"job"`
+	HostFix       hostFixInfo `json:"hostfix"`
+	Subsystems    []SubView   `json:"subsystems"`
 }
 
 type sizeEntry struct {
@@ -137,6 +138,9 @@ type Engine struct {
 	capsMu sync.Mutex
 	caps   capsInfo
 	capsAt time.Time
+
+	hfMu    sync.Mutex
+	hfState hostFixState
 
 	sizeMu    sync.Mutex
 	sizeCache map[string]sizeEntry
@@ -326,11 +330,13 @@ func (e *Engine) capabilities() capsInfo {
 		Tar:     hasCmd("tar"),
 		Gzip:    hasCmd("gzip"),
 	}
-	if c.Root && c.IPFull {
+	if c.Root {
 		c.Veth = vethOK()
 	}
-	if b, err := os.ReadFile(filepath.Join(cgroup2Root, "cgroup.controllers")); err == nil {
-		c.CGControllers = strings.Fields(string(b))
+	if root := cgroup2Root(); root != "" {
+		if b, err := os.ReadFile(filepath.Join(root, "cgroup.controllers")); err == nil {
+			c.CGControllers = strings.Fields(string(b))
+		}
 	}
 	e.caps = c
 	e.capsAt = time.Now()
@@ -642,6 +648,7 @@ func (e *Engine) statusData() statusResponse {
 		Now: now, Host: readHostInfo(), Capabilities: e.capabilities(),
 		LanIf: e.cfg.LanIf, DataRoot: e.cfg.DataRoot, Mirror: e.cfg.Mirror, StateDir: e.cfg.StateDir,
 		Current: current,
+		HostFix: e.hostFixInfo(),
 	}
 	if e.cat != nil {
 		// 与原版 status 一致：arch 为 uname -m（aarch64 / x86_64），arch_label 为展示名。
