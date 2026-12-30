@@ -50,6 +50,7 @@ func rootfsFallback(mounts []mountEntry, stat statRawFunc) (diskInfo, bool) {
 	if !isWritable("/opt") {
 		return diskInfo{}, false
 	}
+	execOK, execReason := checkExecCapable("/", mounts)
 	return diskInfo{
 		Path:        "/opt",
 		AvailMB:     availMB,
@@ -59,6 +60,8 @@ func rootfsFallback(mounts []mountEntry, stat statRawFunc) (diskInfo, bool) {
 		Rootfs:      true,
 		Recommended: true,
 		Target:      filepath.Join("/opt", defaultTargetLeaf),
+		Exec:        execOK,
+		ExecReason:  execReason,
 	}, true
 }
 

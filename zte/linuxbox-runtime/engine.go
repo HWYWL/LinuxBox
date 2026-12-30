@@ -318,10 +318,11 @@ type selInfo struct {
 }
 
 type linksInfo struct {
-	Enabled  bool   `json:"enabled"`
-	Writable bool   `json:"writable"`
-	Profile  string `json:"profile"`
-	EnvSh    string `json:"env_sh"`
+	Enabled         bool   `json:"enabled"`
+	Writable        bool   `json:"writable"`
+	ProfileWritable bool   `json:"profile_writable"`
+	Profile         string `json:"profile"`
+	EnvSh           string `json:"env_sh"`
 }
 
 type statusResponse struct {
@@ -392,10 +393,11 @@ func (e *Engine) statusData() statusResponse {
 		Mode:   e.effectiveMode(s),
 		Sel:    map[string]selInfo{},
 		Links: linksInfo{
-			Enabled:  e.cfg.SystemLinks,
-			Writable: isWritable("/usr/bin"),
-			Profile:  profileSystem,
-			EnvSh:    filepath.Join(target, "env.sh"),
+			Enabled:         e.cfg.SystemLinks,
+			Writable:        isWritable("/usr/bin"),
+			ProfileWritable: isWritable("/etc"),
+			Profile:         profileSystem,
+			EnvSh:           filepath.Join(target, "env.sh"),
 		},
 	}
 	for _, comp := range e.catalog.List() {
@@ -662,6 +664,11 @@ func (e *Engine) StartJob(target string, comps []string, mode string) (string, e
 			return "", err
 		}
 	}
+	// 目标文件系统必须允许执行程序：exfat 等以 noexec / fmask=0111 挂载时，装好的运行时无法运行。
+	if ok, reason := execCapableAt(target); !ok {
+		e.mu.Unlock()
+		return "", execUnsupportedError(target, reason)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	j := &jobState{
 		done:    make(chan struct{}),
@@ -903,7 +910,7 @@ func (t *task) run() {
 		t.finalizeStop()
 		return
 	}
-	t.syncProfile()
+	profile := t.syncProfile()
 
 	t.step("全部完成")
 	t.logf("安装位置：%s", t.target)
@@ -918,10 +925,6 @@ func (t *task) run() {
 		} else {
 			t.logf("  %s -> 未完成", name)
 		}
-	}
-	profile := profileSystem
-	if !t.links {
-		profile = filepath.Join(t.target, "env.sh")
 	}
 	t.logf("重新登录 SSH 或执行 . %s 即可生效", profile)
 

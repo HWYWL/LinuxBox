@@ -7,7 +7,7 @@
 - **一套界面**：主进程内嵌壳页（`web/`）——品牌 + 版本 + 六个分段式导航标签（概览 / 文件管理 / 终端 / 定时任务 / 运行环境 / 子系统），内容区用同源 iframe 承载各子模块原有完整界面；每个子模块**首次点开才加载**，切换时保留状态（终端会话不断、文件路径不丢、概览历史继续累积、运行环境页不重载）。
 - **一份配置**：宿主仍只保存一份 `main.json`；主进程启动时把带前缀的字段拆到各子模块自己的配置目录，并按模块隔离环境变量（`RPKG_CONFIG_DIR / DATA_DIR / RUNTIME_DIR / USB_DATA_DIR`、`LBX_LISTEN` 等）。
 
-> 状态（v1.3.0，单进程合并）：统一插件 `go test ./...` 9 项、六个模块单测全部 PASS；OpenWrt aarch64 测试机 E2E **91/91** 与 Playwright 壳页/导航 UI 冒烟 **92/92** 均已通过；**尚未在真实中兴原厂固件的 ZTEPlus 宿主里安装验证**（本机无真机）。
+> 状态（v1.3.0，单进程合并）：统一插件 `go test ./...` 9 项、六个模块单测全部 PASS；OpenWrt aarch64 测试机 E2E **91/91** 与 Playwright 壳页/导航 UI 冒烟 **92/92** 均已通过；已在真实中兴 ZTEPlus 宿主（星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000）完成安装、启动、界面与核心功能联调（§8.20）。
 
 ## 目录结构
 
@@ -122,21 +122,22 @@ python build.py --arch amd64 # 仅用于本地 / 容器联调
 
 流程：`go.mod` 通过 `replace` 引用六个子模块目录 → `go build -trimpath` 交叉编译**一个**静态二进制（`CGO_ENABLED=0`，`-ldflags "-s -w -X main.buildVersion=1.3.0 -X <各模块导入路径>.buildVersion=<模块版本>"`）→ xz（`dict=2MiB, CRC32`）→ 未压缩 tar 打入 `manifest.json / ui-schema.json / assets/icon.svg / bin/linuxbox.xz`。
 
-当前产物（2026-12-30，v1.3.0 单进程，含子系统 11 个发行版 Logo 与运行环境/子系统 1G 存储下限校验）：
+当前产物（2026-12-30，v1.3.0 单进程，含子系统 11 个发行版 Logo、1G 存储下限校验与运行环境目标磁盘可执行性预检；仅交付 arm64 统一包）：
 
 | 项 | 大小 |
 |---|---|
 | 单进程原始二进制（六个模块 + 壳页 + 运行环境内嵌 glibc/LuaJIT + 子系统发行版 Logo） | 12,517,536 B |
-| xz 压缩后 | 4,750,992 B（38.0%） |
-| `linuxbox-arm64.rpkg` | **4,771,840 B（4.55 MiB）**，sha256 `0ad077cbe351fbd6e0453da8688273199a9102561d3102f1daa71e4208f5ac82` |
+| xz 压缩后 | 4,752,212 B（38.0%） |
+| `linuxbox-arm64.rpkg` | **4,771,840 B（4.55 MiB）**，sha256 `908d91480a9101047248a80ff05dc9784e43ae9ae3553984c328dac7099e3010` |
 
-> 体积变化：v1.2.0 及包体优化后为 21,073,920 B；单进程合并省去了六份重复的 Go runtime / 标准库 / net/http（此前六模块原始合计 44.4 MB，现在合并后仅 12.5 MB），并去掉了 gzip 内嵌 + 启动解压层，包体降至 **4.77 MB（−77.4%）**，常驻内存从七进程合计约 86 MB 降至单进程约 **17.1 MB**（17,476 kB）。子系统随后补入 11 个发行版 Logo 资源（§8.18），rpkg 为 4,771,840 B（合并初版 4,761,600 B，+10,240 B）；再补入运行环境/子系统的 1G 存储空间下限校验（§8.19），体积不变、哈希随重建更新。详见 `docs/ZTE-PLUGIN-FEASIBILITY.md` §8.17–§8.19。
+> 体积变化：v1.2.0 及包体优化后为 21,073,920 B；单进程合并省去了六份重复的 Go runtime / 标准库 / net/http（此前六模块原始合计 44.4 MB，现在合并后仅 12.5 MB），并去掉了 gzip 内嵌 + 启动解压层，包体降至 **4.77 MB（−77.4%）**，常驻内存从七进程合计约 86 MB 降至单进程约 **17.1 MB**（17,476 kB）。子系统随后补入 11 个发行版 Logo 资源（§8.18），rpkg 为 4,771,840 B（合并初版 4,761,600 B，+10,240 B）；再补入运行环境/子系统的 1G 存储空间下限校验（§8.19），体积不变、哈希随重建更新；再补入运行环境目标磁盘可执行性预检与环境文件回退（§8.20），原始二进制与 rpkg 大小不变，xz 变为 4,752,212 B，sha256 `908d9148…`。详见 `docs/ZTE-PLUGIN-FEASIBILITY.md` §8.17–§8.20。
 
 ## 测试与验证
 
-- **Go 单测**：`go test ./...` **9 项 PASS**（壳页静态资源/无内联脚本/CSP 安全与六标签、壳 API 与 404/405、未就绪模块 503 与网关超时、反代剥离前缀/保留查询串/重写 Host·Origin·Referer/上游 502、相对 301、根配置 → 六模块配置映射与旧配置清理、仅布尔字段时的 `env/main.json`、损坏配置忽略、模块环境覆盖表与进程环境回落、六模块入口齐全与配置目录隔离、看护协程 panic/报错后自动重启恢复且子模块 PID 为主进程 PID、端口分配、六模块元数据与顺序）；六个子模块自身单测（概览、文件管理、终端、定时任务、运行环境 20 项、子系统 20 项（Windows 跳过 Linux 专属 1 项））全部 PASS。
+- **Go 单测**：`go test ./...` **9 项 PASS**（壳页静态资源/无内联脚本/CSP 安全与六标签、壳 API 与 404/405、未就绪模块 503 与网关超时、反代剥离前缀/保留查询串/重写 Host·Origin·Referer/上游 502、相对 301、根配置 → 六模块配置映射与旧配置清理、仅布尔字段时的 `env/main.json`、损坏配置忽略、模块环境覆盖表与进程环境回落、六模块入口齐全与配置目录隔离、看护协程 panic/报错后自动重启恢复且子模块 PID 为主进程 PID、端口分配、六模块元数据与顺序）；六个子模块自身单测（概览、文件管理、终端、定时任务、运行环境 21 项、子系统 20 项（Windows 跳过 Linux 专属 1 项））全部 PASS。
 - **设备 E2E**：OpenWrt aarch64 测试机 **91/91 PASS**，约 15 秒（脚本 `Temp/lbx_suite_e2e.py`）：rpkg 成员与 manifest 契约（1.3.0）；单进程模型（启动日志 `mode=inproc`、`pidof linuxbox` 仅一个进程、六个子模块不再以独立进程运行、运行目录无解包的 `bin/`）；监听 `127.0.0.1:19100` 与 ≥7 个新增回环端口、退出后回落基线；health/meta 六模块顺序 `overview/files/terminal/jobs/env/subsys` 且全部 ready、PID 均为主进程 PID、`restarts=0`；壳页含 `lb-tab-env`、`lb-tab-subsys`、`>运行环境<`、`>子系统<`、`v1.3.0` 与六标签前端字节串；`/files`、`/env`、`/subsys` 相对 301 与 `/subsys?x=1` 带查询串 301；四个原子模块真实接口，以及 `/env/` 页面与 `/env/api/{meta,status,detect,log}`、`/subsys/` 页面（无内联）、`/subsys/app.js`（含 `{ key: 'subsys', label: '子系统' }` 且无 `innerHTML`）、`/subsys/style.css`、`/subsys/api/meta`（id `linuxbox-subsys`、pluginVersion 1.3.0、lanIf `br-lan`、dhcpTimeout 25、autostart true、stateDir 位于 `subsys/`、arch `aarch64`）、`/subsys/api/status`（各能力 true、默认子系统 `lbs-linuxbox` 未安装）、`/subsys/api/catalog`（11 个系统）、`/subsys/api/disks`（含 `/mnt/mmcblk0p6`）、`/subsys/api/list`、GET `/subsys/api/install` 405；终端 WebSocket 经反代升级并返回 `session` 首帧（外部 `Host`/`Origin` 被重写仍成功）；12 并发跨模块 200；根配置拆分出六份 `main.json` 并在各子模块生效（`subsys/main.json` 精确映射 `lan_if/data_root/mirror/dhcp_timeout/autostart`，`/subsys/api/meta` 与 `/subsys/api/status` 均反映 `lan_if=br-guest` 等改动）；重载配置后六模块就绪且共用新主进程 PID、日志逐模块记录「子模块 <key> 已就绪 pid=<主进程 PID>」；SIGTERM 后进程退出、日志含「已停止」、端口释放、无残留进程。
 - **UI 冒烟**：Playwright + msedge **92/92 PASS**（脚本 `Temp/lbx_suite_ui_test.py`；本地代理模拟宿主反代前缀、宿主 CSP、宿主三接口 mock，并透传 WebSocket；后端为测试机上的单进程真实服务）：六标签顺序/图标/ARIA、版本号来自 meta（`v1.3.0`）、首屏 `#overview` 与 iframe 懒加载；壳页按子模块高度撑开；概览 6 磁贴、历史累积、宿主/档位精简值、插件卡片只显示统一 `LinuxBox`（当前标记 / 运行中 / `linuxbox · v1.3.0 · PID 8123` / 内存 / 打开链接 / 汇总 `1 个 · 1 运行 · 内存 56/128 MB`）；文件管理加载真实根目录（`tmp`/`etc`）、面包屑与版本；终端 WebSocket 会话、提示符渲染与命令回显（`LBX42`）；定时任务页空态与「新建任务」；运行环境页 10 个运行时行、空闲徽章、磁盘列表含 `/mnt/mmcblk0p6`、运行时行横排且行高 <150px、策略单选横排、底部状态栏；子系统页 `/subsys/` iframe 加载真实页面（宿主环境 chips 全绿、默认子系统卡未安装、安装卡 11 个发行版网格（每张卡片含各自品牌 Logo 且全部加载成功）、Ubuntu 26.04.1 选中详情（头部含 Ubuntu Logo）、root 密码/覆盖重装、添加子系统入口，页面内 `.sb-sub`（子系统卡片）仅 1 个、无类名冲突，iframe 高度 500–4200px 无膨胀）；切走再回终端内容保留、回概览 Canvas 仍有绘制；暗色主题传递到概览/终端/运行环境/子系统 iframe 且 Canvas 重绘、子系统卡片背景正确；`#jobs` 直达、键盘 `→` 依次经运行环境到子系统并循环到概览、`End` 到子系统、`Home` 回概览；430×820 无横向溢出、六标签在 `.lb-nav` 内横向滚动且滚后可完整看到「子系统」、概览磁贴两列；全部请求同源审计、无 4xx/5xx、无控制台错误、无残留进程。
+- **真实中兴宿主实测**（2026-12-30，星云 MAX / ZXSLC SR1010，2 核 ZX279133 / 512 MB RAM，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000，`/api/v1/mcp` 可用）：通过 ZTEPlus 管理接口预检（`inspect` 通过，仅提示未签名）→ 安装到内部存储（`/Plugin/zteplus/plugins/rpkg-v1/linuxbox`，占用 4,759,853 B）→ 启动成功，宿主显示 `running / healthy`，PID 单进程，六个模块全部 `ready`；插件页 `打开界面` 正常嵌入（壳页 + 六个 iframe，无控制台错误、无 4xx/5xx），概览（真实 `/proc`、ZTE 133 / 5.4.196 / 446 MB RAM）、文件管理（根目录/SD 挂载/权限列，`/tmp` 上传 → 读取 → 删除通过）、终端（WebSocket 连接 BusyBox ash，输入 `echo lbx-term-ok` 回显成功）、定时任务（创建 → 立即运行 → 查看输出 `rc`/日志 → 删除；BusyBox 无 `tail` 等命令导致的 127 属宿主 busybox 差异）、运行环境（识别 `/mnt/usb1_1` exfat，可用 653 GB；因 `noexec,fmask=0111` 按 §8.20 预检拒绝并显示警告）、子系统（正确列出 `ip-full/veth/udhcpc/cgroup2` 缺失，无法创建）均按预期；宿主 MCP 暴露 `plugin_status_linuxbox` 并返回 `running / healthy / rss_bytes`；停止 → 启动后 `auto_port` 从 18101 切到 18735/19765，数据与配置保留、RSS 13.2–18.0 MB（宿主 32 MB 内存上限内），全程无崩溃、无 4xx/5xx。
 - **实测资源**（测试机 ImmortalWrt 25.12，4 核，2 GB）：单进程 VmRSS ≈ **17.1 MB**（17,476 kB，内存上限 `memory_mb: 128`）；六个模块在同一进程内，启动后全部就绪通常在 1 秒内。
 - **截图**：`ui-preview/suite-overview-light.png`、`suite-overview-dark.png`、`suite-files-light.png`、`suite-terminal-light.png`、`suite-jobs-light.png`、`suite-env-light.png`、`suite-env-dark.png`、`suite-subsys-light.png`、`suite-subsys-dark.png`、`suite-mobile.png`。
 
@@ -150,4 +151,4 @@ python build.py --arch amd64 # 仅用于本地 / 容器联调
 - 概览子模块的「LinuxBox 套件」卡片在统一插件下只显示宿主清单中的 `linuxbox` 一行（标记「当前」并给打开链接）；旧的 `linuxbox-*` 独立插件若仍安装也会一并列出。
 - 每个子模块的版本号仍是自己的（文件管理 0.3.0、运行环境 0.1.0、子系统 0.1.0 等），壳页/宿主清单统一显示 1.3.0。
 - 历史趋势、任务调度状态等仍遵循各子模块原有限制（概览历史仅内存、重启清空）。
-- 未在真实中兴原厂固件的 ZTEPlus 宿主内安装联调；未创建 tag / Release。
+- 已在真实中兴宿主（星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000）完成安装、启动、宿主反代页面、六个标签、文件上传/读取/删除、任务创建/运行/删除、终端命令回显、MCP `plugin_status_linuxbox` 与停止再启动联调；单进程 RSS 约 13–18 MB（宿主 32 MB 内存上限内）。该机 USB 为 exfat 且以 `noexec,fmask=0111` 挂载，运行环境会按 §8.20 预检直接拒绝并提示改用可执行文件系统；子系统因原厂固件缺 `ip-full`、`veth`、`udhcpc`、`cgroup2` 且无 ext4/f2fs 数据盘，页面会明确提示缺失项，无法创建子系统。未创建 tag / Release。

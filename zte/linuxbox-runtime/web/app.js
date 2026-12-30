@@ -268,7 +268,8 @@
       disks.forEach(function (d) {
         var name = d.rootfs ? ('系统分区 ' + d.path) : d.path;
         var label = name + '  ·  可用 ' + fmtGB(d.avail_mb) + ' / ' + fmtGB(d.total_mb) +
-          ' (' + d.fstype + ')' + (d.recommended ? '  ← 剩余最多' : '');
+          ' (' + d.fstype + ')' + (d.recommended ? '  ← 剩余最多' : '') +
+          (d.exec === false ? '  · 不支持执行程序' : '');
         var o = mk('option', null, label);
         o.value = d.path;
         if (d.path === want) o.selected = true;
@@ -292,7 +293,19 @@
   function updateTargetHint() {
     var el = $('rt-target');
     if (!el) return;
-    el.textContent = state.path ? ('将安装到 ' + state.path) : '未检测到可用磁盘（存储空间需大于 1G，可插入 U 盘等存储介质扩容）';
+    if (!state.path) {
+      el.textContent = '未检测到可用磁盘（存储空间需大于 1G，可插入 U 盘等存储介质扩容）';
+      return;
+    }
+    var warn = '';
+    var selEl = $('rt-disk');
+    var cur = selEl ? selEl.value : '';
+    (state.disks || []).forEach(function (d) {
+      if (d.path === cur && d.exec === false) {
+        warn = ' · 警告：该磁盘不支持执行程序（noexec 或未保留执行权限），安装后的运行时无法运行，请改用可执行的数据盘或调整挂载选项';
+      }
+    });
+    el.textContent = '将安装到 ' + state.path + warn;
   }
 
   function updateLinksHint() {
@@ -307,10 +320,18 @@
         '，环境变量写入 ' + envSh + '，不修改 /usr/bin 与系统软件包。');
       setText(foot, '命令软链：' + binDir + '　·　环境文件：' + envSh);
     } else {
-      var warn = (links.writable === false) ? '（当前 /usr/bin 不可写，软链可能失败）' : '';
-      setText(hint, '命令软链将建立到 /usr/bin，环境变量写入 ' + profile + '；安装后重新登录 SSH 或执行 . ' +
-        profile + ' 即可生效。' + warn);
-      setText(foot, '命令软链：/usr/bin　·　环境文件：' + profile);
+      var envShFallback = state.path ? (state.path + '/env.sh') : '<安装目录>/env.sh';
+      if (links.profile_writable === false) {
+        var linkWarn = (links.writable === false) ? '（当前 /usr/bin 不可写，软链会跳过）' : '';
+        setText(hint, '命令软链将建立到 /usr/bin' + linkWarn + '；/etc/profile.d 不可写，环境变量将回退写入 ' +
+          envShFallback + '，安装后执行 . ' + envShFallback + ' 即可生效。');
+        setText(foot, '命令软链：/usr/bin　·　环境文件：' + envShFallback);
+      } else {
+        var warn = (links.writable === false) ? '（当前 /usr/bin 不可写，软链可能失败）' : '';
+        setText(hint, '命令软链将建立到 /usr/bin，环境变量写入 ' + profile + '；安装后重新登录 SSH 或执行 . ' +
+          profile + ' 即可生效。' + warn);
+        setText(foot, '命令软链：/usr/bin　·　环境文件：' + profile);
+      }
     }
   }
 

@@ -503,3 +503,40 @@
 | `linuxbox-subsys-amd64.rpkg` | 2,775,040 B（raw 8,372,384 B，xz 2,763,116 B） | `017ec9faff9029dd5fd65efdaec4ad4416091c658ad89e00b86acbeb635f4caa` |
 | `linuxbox-arm64.rpkg`（统一） | **4,771,840 B（4.55 MiB）**（raw 12,517,536 B，xz 4,750,992 B 38.0%） | `0ad077cbe351fbd6e0453da8688273199a9102561d3102f1daa71e4208f5ac82` |
 | `linuxbox-amd64.rpkg`（统一） | 5,703,680 B（raw 13,848,736 B，xz 5,691,140 B 41.1%） | `8c583e1b867104d65a25ad201bc65f26c7d88ae81787263a63624cc97f70c3f5` |
+
+
+### 8.20 真实中兴 ZTEPlus 宿主联调与运行环境目标磁盘可执行性预检
+
+**真机环境**：星云 MAX / ZXSLC SR1010（ZX279133 2 核 / 512 MB RAM / 128 MB NAND），固件 `V1.0.0.2B7.8000`，ZTEPlus `2.4.0+721e4ab`，`http://192.168.5.1:9099` 与 `/api/v1/mcp`（Bearer 令牌）可用。
+
+**安装与运行结果**：
+
+| 项 | 实测结果 |
+|---|---|
+| 安装 | `POST /api/v1/rpkg/inspect?storage=internal` 通过（仅 `unsigned` 提示）；`POST /api/v1/rpkg/install?storage=internal` 成功，`storage_location=internal`，占用 4,759,853 B；宿主内部插件闪存剩余 ~31.8 MB（总 40 MB、保底 2.5 MB） |
+| 启动与看护 | `POST /api/v1/rpkg/linuxbox/start` 成功，宿主状态 `running / healthy`，`rss_bytes` 13.2–18.0 MB，`cgroup_active=true`（宿主内存上限 32 MB），单进程 PID 即所有模块 `pid`；停止/再启动后 `auto_port` 由 18101 → 18735 → 19765 变化，宿主反代路径 `/api/v1/rpkg-ui/linuxbox/` 不变，数据与配置保留；MCP 探测到新工具 `plugin_status_linuxbox`，返回运行态与日志尾部 |
+| 界面 | ZTEPlus 插件中心卡片显示 LinuxBox v1.3.0 / 运行中；`/plugins?ui=linuxbox` 嵌入壳页，六个标签全部加载成功，iframe 同源，无控制台错误、无 4xx/5xx |
+| 概览 | 真实读取 `/proc`：CPU 2 核、内存 446 MB、根 `jffs2` 只读 100%、内核 5.4.196、主机名 SR1010、LAN 192.168.5.1；无温度传感器时显示「无传感器」 |
+| 文件管理 | 根目录列表、符号链接、权限列正常；`POST /files/api/upload?path=/tmp` → `GET /files/api/read` → `POST /files/api/delete` 通过（非 GET 需带宿主同源 `Origin`，证明宿主反代的来源校验生效） |
+| 终端 | WebSocket 经宿主反代建立，BusyBox v1.17.2 ash，提示符在 `/Plugin/.../data`，发送 `echo lbx-term-ok` 回显成功（root 权限） |
+| 定时任务 | 创建「命令」任务 → 立即运行 → `runs` 返回输出/退出码/耗时 → 删除通过；宿主时区 UTC 在页面明确显示；BusyBox 缺少 `tail`、`df -m` 时按真实退出码 127 记录 |
+| 运行环境 | 识别 `/mnt/usb1_1`（exfat，931.5 GB 总量 / 653.2 GB 可用）；首次实测安装内置 LuaJIT「成功」，但直接执行返回 `Permission denied`（rc=126），见下 |
+| 子系统 | 页面与 `/subsys/api/status` 正确报告宿主能力：`root=true, xz/tar/gzip=true`，`ip_full=false, veth=false, udhcpc=false, cgroup2=false`；磁盘列表仅内部 jffs2 可选（可用 0 B），USB exfat 标记「不支持 jffs2/exfat，需 ext4 / f2fs」，无法安装/启动子系统（与原厂固件约束一致，无可用解法） |
+
+**发现的问题与修复（运行环境）**：ZTEPlus 将 USB exfat 挂载为 `rw,nosuid,nodev,noexec,noatime,nodiratime,fmask=0111,dmask=0000,...`；`fmask=0111` 使所有文件没有执行位，且 `noexec` 禁止执行。原模块在 `POST /api/install` 时只校验 1G 存储空间，因而会「安装成功」但运行时报 `Permission denied`；同时原厂 `/usr/bin` 与 `/etc` 为只读根文件系统，软链与 `/etc/profile.d/runtime-installer.sh` 写入均失败且不会生成 `env.sh` 回退。
+
+修复内容：
+
+| 文件 | 改动 |
+|---|---|
+| `linuxbox-runtime/storage.go` | 新增 `checkExecCapable` / `execCapableAt`：按 `/proc/mounts` 最长匹配目标挂载点，遇到 `noexec` 或 `fmask/umask` 含执行位掩码（如 0111）判定不可执行；`execUnsupportedError` 生成「目标磁盘以 noexec 方式挂载 / 未保留文件执行权限……安装的运行时无法执行，不能安装（目标）。请将数据盘改为允许执行（去掉 noexec，并确保文件有执行权限，或使用 ext4 等支持执行的文件系统）后重试。」`StartJob` 在 1G 校验后、建任务/写设置前拒绝（HTTP 400） |
+| `linuxbox-runtime/disks.go`、`sys_linux.go` | `mountEntry` 解析第 4 列挂载选项；`/api/detect` 每块磁盘增加 `exec / exec_reason`（`noexec` / `mask`）；自定义目标与 rootfs 回退同样计算 |
+| `linuxbox-runtime/components.go`、`engine.go` | `syncProfile` 改为按顺序尝试 `/etc/profile.d/runtime-installer.sh` → `<target>/env.sh`，系统目录不可写时回退并返回实际路径；`/api/status` 的 `links` 增加 `profile_writable`；收尾日志按实际文件提示 `source` |
+| `linuxbox-runtime/web/app.js` | 磁盘下拉标注「不支持执行程序」；目标提示显示警告；`/etc/profile.d` 不可写时明确提示将回退写入 `<target>/env.sh` |
+| `linuxbox-runtime/server_test.go` | 新增 `TestExecCapabilityGuard`：noexec / fmask=0111 / umask=0077 拒绝并校验文案，ext4、未知挂载放行，`parseProcMounts` 解析 Options（单测 20 → 21 项） |
+
+**修复后真机复验**：重建统一包并覆盖安装（`package_sha256` `908d91480a9101047248a80ff05dc9784e43ae9ae3553984c328dac7099e3010`）后启动：`/env/api/detect` 返回 `exec=false, exec_reason=noexec`；`POST /env/api/install`（LuaJIT）直接 400 并返回上述可执行挂载提示，不创建目录/不启动任务；页面显示「不支持执行程序」与环境文件回退提示（`env.sh`）；`/subsys` 仍按缺失能力给出明确提示。测试用 LuaJIT 目录与临时任务已清理，未改动宿主 USB 挂载。
+
+**已知限制（真机）**：该机原厂固件无 `ip-full`、`kmod-veth`、`udhcpc`、cgroup v2 且数据盘为 exfat，子系统无法运行；USB exfat 若要运行运行时需宿主将挂载改为允许执行（去掉 `noexec`，`fmask/dmask` 保留执行位）或改用 ext4 等文件系统。插件仅交付统一 arm64 包（`linuxbox-arm64.rpkg`，4,771,840 B，sha256 `908d91480a9101047248a80ff05dc9784e43ae9ae3553984c328dac7099e3010`，xz 4,752,212 B），独立模块包不再构建/交付。
+
+**验证**：运行环境 `go test ./...` 21 项 PASS、`go vet` 与 arm64 vet 干净；统一插件 `go test ./...` 9 项 PASS；真实 ZTE 宿主 UI 六标签无错误、核心接口与 MCP 联调通过；历史 ImmortalWrt E2E 91/91、UI 冒烟 92/92 沿用（本轮未重跑设备 E2E，因测试机当前不可达）。

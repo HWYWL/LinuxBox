@@ -1176,3 +1176,59 @@ func TestMinStorageGuard(t *testing.T) {
 		}
 	}
 }
+
+// ---------------- 目标磁盘可执行性（noexec / fmask） ----------------
+
+func TestExecCapabilityGuard(t *testing.T) {
+	mounts := []mountEntry{
+		{Mount: "/", FSType: "jffs2", Options: "ro,relatime"},
+		{Mount: "/mnt/usb1_1", FSType: "exfat", Options: "rw,nosuid,nodev,noexec,noatime,nodiratime,fmask=0111,dmask=0000,allow_utime=0022,iocharset=utf8,namecase=0,errors=remount-ro"},
+		{Mount: "/mnt/ext4", FSType: "ext4", Options: "rw,relatime"},
+		{Mount: "/mnt/vfat", FSType: "vfat", Options: "rw,noatime,fmask=0111,dmask=0000"},
+		{Mount: "/mnt/umask", FSType: "vfat", Options: "rw,noatime,umask=0077"},
+	}
+	if ok, reason := checkExecCapable("/mnt/usb1_1/dev-env", mounts); ok || reason != "noexec" {
+		t.Errorf("exfat noexec 挂载应判定不可执行：ok=%v reason=%q", ok, reason)
+	}
+	if ok, reason := checkExecCapable("/mnt/vfat/dev-env", mounts); ok || reason != "mask" {
+		t.Errorf("fmask=0111 应判定不可执行：ok=%v reason=%q", ok, reason)
+	}
+	if ok, reason := checkExecCapable("/mnt/umask/dev-env", mounts); ok || reason != "mask" {
+		t.Errorf("umask=0077 应判定不可执行：ok=%v reason=%q", ok, reason)
+	}
+	if ok, reason := checkExecCapable("/mnt/ext4/dev-env", mounts); !ok || reason != "" {
+		t.Errorf("ext4 可执行挂载应放行：ok=%v reason=%q", ok, reason)
+	}
+	if ok, reason := checkExecCapable("/opt/dev-env", mounts); !ok || reason != "" {
+		t.Errorf("根文件系统可执行时应放行：ok=%v reason=%q", ok, reason)
+	}
+	if ok, _ := checkExecCapable("/mnt/other/dev-env", nil); !ok {
+		t.Error("无法读取挂载表时应放行")
+	}
+
+	for reason, want := range map[string][]string{
+		"noexec": {"noexec", "不能安装", "允许执行", "/mnt/usb1_1/dev-env"},
+		"mask":   {"fmask/umask", "不能安装", "允许执行", "/mnt/usb1_1/dev-env"},
+	} {
+		err := execUnsupportedError("/mnt/usb1_1/dev-env", reason)
+		if err == nil {
+			t.Fatalf("reason=%s 应返回错误", reason)
+		}
+		for _, w := range want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("reason=%s 文案缺少 %q：%s", reason, w, err.Error())
+			}
+		}
+	}
+
+	parsed := parseProcMounts("devtmpfs /dev devtmpfs rw,relatime 0 0\n/dev/sda1 /mnt/usb1_1 exfat rw,noexec,fmask=0111 0 0\n")
+	if len(parsed) != 2 || parsed[1].Options != "rw,noexec,fmask=0111" {
+		t.Errorf("parseProcMounts 应解析挂载选项：%+v", parsed)
+	}
+
+	if runtime.GOOS != "linux" {
+		if ok, reason := execCapableAt("/mnt/usb1_1/dev-env"); !ok || reason != "" {
+			t.Errorf("非 Linux 下 execCapableAt 应放行：ok=%v reason=%q", ok, reason)
+		}
+	}
+}

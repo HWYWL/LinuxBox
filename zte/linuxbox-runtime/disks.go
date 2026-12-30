@@ -8,9 +8,10 @@ import (
 )
 
 type mountEntry struct {
-	Dev    string
-	Mount  string
-	FSType string
+	Dev     string
+	Mount   string
+	FSType  string
+	Options string
 }
 
 type diskInfo struct {
@@ -23,6 +24,8 @@ type diskInfo struct {
 	Recommended bool   `json:"recommended"`
 	Target      string `json:"target"`
 	Custom      bool   `json:"custom,omitempty"`
+	Exec        bool   `json:"exec"`
+	ExecReason  string `json:"exec_reason,omitempty"`
 }
 
 const (
@@ -86,6 +89,11 @@ func buildDiskList(mounts []mountEntry, stat statRawFunc) []diskInfo {
 		}
 		return list[i].Path < list[j].Path
 	})
+	for i := range list {
+		ok, reason := checkExecCapable(list[i].Path, mounts)
+		list[i].Exec = ok
+		list[i].ExecReason = reason
+	}
 	return list
 }
 
@@ -145,9 +153,11 @@ func applyCustomTarget(disks []diskInfo, customTarget string, mounts []mountEntr
 			break
 		}
 	}
+	execOK, execReason := checkExecCapable(customTarget, mounts)
 	return append(out, diskInfo{
 		Path: base, AvailMB: availMB, TotalMB: totalMB, FSType: ft,
 		Dev: "custom", Target: customTarget, Custom: true,
+		Exec: execOK, ExecReason: execReason,
 	})
 }
 
@@ -182,6 +192,12 @@ func parseProcMounts(data string) []mountEntry {
 			Dev:    unescapeMountPath(fields[0]),
 			Mount:  unescapeMountPath(fields[1]),
 			FSType: fields[2],
+			Options: func() string {
+				if len(fields) >= 4 {
+					return fields[3]
+				}
+				return ""
+			}(),
 		})
 	}
 	return out

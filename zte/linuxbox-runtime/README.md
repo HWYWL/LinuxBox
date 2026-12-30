@@ -41,7 +41,7 @@ zte/linuxbox-runtime/
 ├── download.go             # 候选地址（镜像优先 → 官方/加速源）、流式下载进度、SHA256 校验、换源重试
 ├── extract.go              # tar.gz/tar.xz/zip 解压（strip、权限、软/硬链、拒绝路径穿越）、内嵌资源解压
 ├── disks.go                # /proc/mounts 解析与候选磁盘筛选（同原版 detect.sh 规则）、自定义目标并入
-├── storage.go              # 存储空间下限（1G）校验：可用空间探测与「插入 U 盘扩容」提示文案
+├── storage.go              # 存储空间下限（1G）校验、目标磁盘可执行性（noexec / fmask）检查与提示文案
 ├── sys_linux.go / sys_other.go  # Statfs、可写判断、进程组/取消（Windows 开发占位）
 ├── run.go                  # Serve(ctx, getenv)：加载配置 → HTTP 服务 → ctx 取消时先停任务再退出（独立插件与单进程共用）
 ├── cmd/linuxbox-runtime/main.go  # 独立插件薄入口（package main：日志前缀、信号后调用 runtimeenv.Serve）
@@ -105,6 +105,7 @@ zte/linuxbox-runtime/
 - 结束时日志追加 `__RTENV_DONE__ rc=<0|1|130>`：`0` 全部完成、`1` 存在失败组件或致命错误（如空间不足）、`130` 手动停止（已完成组件保留，可续装）。
 - 任务开始前校验：目标目录合法、组件名合法且非空、**目标所在存储可用空间大于 1G**、空间 ≥ 各组件 `size_mb` 之和（不足直接 `fail`，不开始下载）；随后确保 xz 可用（缺则尝试 apk/opkg 安装 `xz`/`xz-utils`）。
 - **存储空间下限（1G）**：`POST /api/install` 启动前与任务入口各校验一次目标位置所在文件系统可用空间，小于 1G 时直接拒绝并提示「存储空间小于 1G，不能安装（<目标> 当前可用 N MB）。请插入 U 盘等存储介质扩容，或更换安装位置后重试。」——界面立即提示，不创建目录/临时文件、不启动任务、不改写设置；界面磁盘下拉为空时也提示「未检测到可用磁盘（存储空间需大于 1G，可插入 U 盘等存储介质扩容）」。非 Linux 平台无法读取 Statfs 时跳过该校验。
+- **目标磁盘可执行性**：`POST /api/install` 启动前检查目标所在挂载：`noexec` 挂载或 `fmask`/`umask` 屏蔽执行位（如中兴 ZTEPlus 把 USB exfat 以 `noexec,fmask=0111` 挂载）时直接返回 400「目标磁盘……安装的运行时无法执行，不能安装……请将数据盘改为允许执行……或使用 ext4 等支持执行的文件系统」；界面磁盘项标注「不支持执行程序」并在目标提示中给出警告；`/api/detect` 每块磁盘返回 `exec / exec_reason`。`syncProfile()` 生成环境文件时，若 `/etc/profile.d` 不可写（原厂只读根文件系统）自动回退写入 `<target>/env.sh`，日志与界面提示实际 `source` 路径。
 - 每个组件流程：步骤标题 → 跳过/切换判断（同版本且非覆盖 → `skip`；版本不同仅记录「下载成功后才删除旧目录」）→ 镜像优先的候选地址逐个下载（流式进度、SHA256 不通过或不可用则换下一个源）→ 清理旧目录（`overwrite` 模式或版本切换）→ 解压 → 配置（pip.conf / npmrc / go env / rust 配置 / php.ini 与包装脚本）→ 自检 → 标记 `.rtenv-version` → 建软链。
 - 收尾 `ensureLinks()` 补齐缺失的软链（Rust 额外检查 `rust-lld`；`links=true` 且无 `cc` 时提供 `/usr/libexec/runtime-installer/cc` 垫片仅用于 rustc 链接，不覆盖真实编译器）与 `syncProfile()` 生成环境文件（PATH 顺序与原版一致：zig → php → luajit → bun → deno → java → cargo → go-path → go → nodejs → python；`links=false` 时 `<target>/bin` 在最前，并追加 `GOROOT/GOPATH/GOENV/RUSTUP_HOME/CARGO_HOME/JAVA_HOME/ZIG_GLOBAL_CACHE_DIR/DENO_DIR/BUN_INSTALL/PHPRC`）。
 - 停止：`context.Cancel` + 杀进程组（含 `rustup-init`、`xz` 等子进程），删除 `<target>/.rtdl` 临时目录。
@@ -131,6 +132,8 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 
 流程：`CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X github.com/HWYWL/LinuxBox/zte/linuxbox-runtime.buildVersion=<version>" ./cmd/linuxbox-runtime` → xz（`--lzma2=dict=2MiB --check=crc32`）→ 未压缩 USTAR tar 打入 `manifest.json / ui-schema.json / assets/icon.svg / bin/linuxbox-runtime.xz`。
 
+> 说明：独立 `linuxbox-runtime-*.rpkg` 自 2026-12-30 起不再交付（仅交付统一插件 `zte/linuxbox/dist/linuxbox-arm64.rpkg`），下列独立包体积/哈希为最后一次独立构建记录。
+
 ### 当前产物（arm64）
 
 | 项 | 大小 |
@@ -144,7 +147,7 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 
 ## 测试与验证
 
-- **Go 单测**（`go test ./...`，**20 项 PASS**，`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净）：清单/顺序/默认版本/`Pick` 回退、版本清单归档、各组件各架构候选地址规则（镜像优先、gh-proxy、rsproxy）、目标目录校验、单位换算、日志尾部截取与进度字段清洗、`/proc/mounts` 解析与磁盘筛选/排序/自定义目标并入、`settings.json` 读写与损坏忽略、tar 解压 strip/权限/路径穿越拒绝、内嵌资源完整性与按架构裁剪（arm64 只含 aarch64 归档且不含 x86_64、x86_64 含 libgcc_s，归档可读可解）、php.ini 与包装脚本、环境文件与分组卸载、Rust 辅助函数（`isHex64`/`findRustToolchain`）、API（health/meta/detect/status/log、version/mirror 持久化联动、install 参数与目标校验、405/Allow、409 already_running/busy/not_running、并发、静态资源与前端 CSP 约束）、存储空间下限（<1G 拒绝且文案含「存储空间小于 1G / 不能安装 / 当前可用 N MB / U 盘 / 扩容」，恰好 1G 与 >1G 放行，无法获取空间时放行）。
+- **Go 单测**（`go test ./...`，**21 项 PASS**，`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净）：清单/顺序/默认版本/`Pick` 回退、版本清单归档、各组件各架构候选地址规则（镜像优先、gh-proxy、rsproxy）、目标目录校验、单位换算、日志尾部截取与进度字段清洗、`/proc/mounts` 解析与磁盘筛选/排序/自定义目标并入、`settings.json` 读写与损坏忽略、tar 解压 strip/权限/路径穿越拒绝、内嵌资源完整性与按架构裁剪（arm64 只含 aarch64 归档且不含 x86_64、x86_64 含 libgcc_s，归档可读可解）、php.ini 与包装脚本、环境文件与分组卸载、Rust 辅助函数（`isHex64`/`findRustToolchain`）、API（health/meta/detect/status/log、version/mirror 持久化联动、install 参数与目标校验、405/Allow、409 already_running/busy/not_running、并发、静态资源与前端 CSP 约束）、存储空间下限（<1G 拒绝且文案含「存储空间小于 1G / 不能安装 / 当前可用 N MB / U 盘 / 扩容」，恰好 1G 与 >1G 放行，无法获取空间时放行）、目标磁盘可执行性（noexec 挂载与 fmask/umask 屏蔽执行位拒绝且文案含 noexec / fmask/umask / 不能安装 / 允许执行 / 目标目录，ext4 与未知挂载放行，`parseProcMounts` 解析 Options）。
 - **设备 E2E**（`Temp/lbx_rt_e2e.py`，ImmortalWrt 25.12 aarch64，隔离目录 `/mnt/mmcblk0p6/lbx-rt-e2e`，**168/168 PASS**，总耗时 **241.9 s**）：
 
 | 范围 | 实测内容 |
@@ -159,6 +162,7 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 | 系统接入模式 | `system_links:true` + 另一目标目录：LuaJIT 安装写入 `/etc/profile.d/runtime-installer.sh`、`/usr/bin/luajit` 指向目标目录、全局命令可执行；卸载后 `/usr/bin/luajit` 移除、环境文件重写为 `PATH="$PATH"` |
 | 清理 | 结束后恢复 `/etc/profile.d/runtime-installer.sh` 备份、删除测试目录与临时文件；`/usr/bin` 软链、`/etc/pip.conf` 与快照一致，无残留进程/监听 |
 
+- **真实中兴宿主实测**（2026-12-30，星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000，USB exfat）：统一插件内运行环境页正常识别 `/mnt/usb1_1`（exfat，可用约 653 GB）；未加保护前安装内置 LuaJIT 显示成功但执行返回 `Permission denied`（rc=126，根因 `noexec` + `fmask=0111` 使文件无执行位），且 `/usr/bin`、`/etc` 只读导致软链与环境文件写入失败；补齐保护后 `/env/api/install` 直接 400 并提示允许执行或改用 ext4，页面磁盘项显示「不支持执行程序」与目标警告，`links` 返回 `profile_writable=false` 并提示回退 `<target>/env.sh`；未改动宿主挂载。子系统页正确报告缺少 `ip-full / veth / udhcpc / cgroup2` 且无 ext4/f2fs 可写数据盘，无法创建子系统。
 - **内存**：独立运行 VmRSS **< 30 MB**（单测断言；清单 `memory_mb: 24`）；统一插件 v1.3.0 单进程内六个模块共用一份运行时，整进程 VmRSS 约 17.1 MB（17,476 kB）。
 - **统一插件**：`zte/linuxbox` v1.3.0 将本模块作为第五个标签「运行环境」以库包方式链接进单进程集成，单测、设备 E2E（91/91）与 UI 冒烟（92/92）结果见 `zte/linuxbox/README.md`。
 
@@ -166,6 +170,7 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 
 - 与原版一致：`go` / `rust` / `zig` 只看标记文件不比对版本；`overwrite` 模式才会覆盖重装同版本组件。
 - Rust 工具链（约 400 MB）走 rsproxy / 官方源；镜像不自带 rustup 分发树时无法走镜像。PHP 8.6 走 GitHub Release（优先 gh-proxy 加速）。这些大/慢源在网络受限环境下可能耗时较长，支持随时停止（rc=130）后续装。
+- 目标盘必须支持执行程序：USB exfat 若以 `noexec` 或 `fmask=0111` 挂载（中兴 ZTEPlus 默认）会拒绝安装并提示改用可执行文件系统或调整挂载；只读根文件系统下 `/usr/bin` 软链与 `/etc/profile.d` 系统环境文件会跳过并回退 `<target>/env.sh`。
 - `deno` 依赖内嵌 glibc 兼容层在 musl 系统上运行官方 glibc 二进制；极少数依赖系统 NSS/ dlopen 的场景可能受限（与原版一致）。
 - 卸载 `python`（`links=true`）会删除 `/etc/pip.conf`；`links=false` 时只删自身目录，不触碰系统文件。
 - 安装到内置存储（overlay 仅 25 MB 可用）不在默认候选内（`/`、`/rom`、`/overlay`、`/tmp` 等被排除），候选需 ≥ 2048 MB 可用空间。

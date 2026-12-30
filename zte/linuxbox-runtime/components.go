@@ -1200,8 +1200,9 @@ func (t *task) installCCShim() {
 	t.logf("已提供 cc 链接垫片：rustc 直接编译可用（仅链接 Rust 产物，不提供 C 编译）")
 }
 
-// syncProfile 生成统一的 PATH / 环境文件（默认 /etc/profile.d/runtime-installer.sh）。
-func (t *task) syncProfile() {
+// syncProfile 生成统一的 PATH / 环境文件：默认写 /etc/profile.d/runtime-installer.sh，
+// 若系统目录不可写（如原厂只读根文件系统）则回退写入 <target>/env.sh；返回实际写入的路径。
+func (t *task) syncProfile() string {
 	target := t.target
 	p := ""
 	if dirExists(filepath.Join(target, "python", "bin")) {
@@ -1269,16 +1270,27 @@ func (t *task) syncProfile() {
 		fmt.Fprintf(&b, "export PHPRC=\"%s/php/etc\"\n", target)
 	}
 
-	path := profileSystem
-	if !t.links {
-		path = filepath.Join(target, "env.sh")
+	content := b.String()
+	fallback := filepath.Join(target, "env.sh")
+	candidates := []string{}
+	if t.links {
+		candidates = append(candidates, profileSystem)
 	}
-	if err := writeTextFile(path, b.String(), 0o644); err != nil {
-		t.warnf("写入 %s 失败：%v", path, err)
-		return
+	candidates = append(candidates, fallback)
+	for _, path := range candidates {
+		if err := writeTextFile(path, content, 0o644); err != nil {
+			if path == profileSystem {
+				t.warnf("写入 %s 失败：%v，改用 %s", path, err, fallback)
+			} else {
+				t.warnf("写入 %s 失败：%v", path, err)
+			}
+			continue
+		}
+		_ = os.Chmod(path, 0o644)
+		t.logf("已写入 %s", path)
+		return path
 	}
-	_ = os.Chmod(path, 0o644)
-	t.logf("已写入 %s", path)
+	return fallback
 }
 
 // ---------- 卸载 ----------
