@@ -1598,3 +1598,43 @@ func TestStorageTooSmallGuard(t *testing.T) {
 		t.Errorf("已挂载分区可用空间异常：(%d, %v)", kb, ok)
 	}
 }
+
+func TestHostRootShadowHash(t *testing.T) {
+	dir := t.TempDir()
+	pwd := filepath.Join(dir, "passwd")
+	shadow := filepath.Join(dir, "shadow")
+	writeBoth := func(p, s string) {
+		if err := os.WriteFile(pwd, []byte(p), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(shadow, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 原厂固件：root 被改名为 Z500_w9bZ（UID 0），shadow 里没有 root 行
+	writeBoth("Z500_w9bZ:x:0:0:root:/root:/bin/sh\nnobody:x:99:99:Nobody:/:/sbin/nologin\n",
+		"Z500_w9bZ:$5$qGmabc$hashvalue:19000:0:99999:7:::\nnobody:*:19000:0:99999:7:::\n")
+	if got := hostRootShadowHash(pwd, shadow); got != "$5$qGmabc$hashvalue" {
+		t.Errorf("UID 0 改名账户：got %q", got)
+	}
+	// 普通宿主：root 行直接命中，忽略非 UID 0 的 root 名账户
+	writeBoth("root:x:0:0:root:/root:/bin/sh\n",
+		"root:$6$salt$hash:19000:0:99999:7:::\n")
+	if got := hostRootShadowHash(pwd, shadow); got != "$6$salt$hash" {
+		t.Errorf("root 行：got %q", got)
+	}
+	// UID 0 账户无哈希时回退到 root 行
+	writeBoth("admin:x:0:0:admin:/:/bin/sh\nroot:x:0:0:root:/root:/bin/sh\n",
+		"admin:!:19000::::::\nroot:$1$s$h:19000::::::\n")
+	if got := hostRootShadowHash(pwd, shadow); got != "$1$s$h" {
+		t.Errorf("回退 root：got %q", got)
+	}
+	// 都缺失
+	writeBoth("nobody:x:99:99:Nobody:/:/sbin/nologin\n", "nobody:*:19000::::::\n")
+	if got := hostRootShadowHash(pwd, shadow); got != "" {
+		t.Errorf("缺失应返回空，got %q", got)
+	}
+	if got := hostRootShadowHash(filepath.Join(dir, "nope"), filepath.Join(dir, "nope")); got != "" {
+		t.Errorf("文件不存在应返回空，got %q", got)
+	}
+}

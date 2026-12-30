@@ -469,6 +469,7 @@ func (t *installTask) run() error {
 		return err
 	}
 	customPW := false
+	pwSynced := false
 	if t.req.Password != "" {
 		if !setGuestPassword(t.rootfs, t.req.Password) {
 			return errors.New("设置 root 密码失败（密码可能包含不支持的字符）")
@@ -476,9 +477,10 @@ func (t *installTask) run() error {
 		customPW = true
 		t.logf("已设置自定义 root 密码")
 	} else if t.syncRootPassword() {
+		pwSynced = true
 		t.logf("root 密码已同步为宿主 root 密码")
 	} else {
-		t.logf("未同步宿主 root 密码（宿主未设置密码或哈希格式不受支持），可在页面修改 root 密码")
+		t.logf("未同步宿主 root 密码（宿主未设置密码或哈希格式不受支持），请在子系统卡片「root 密码与主机名」中设置 root 密码后再 SSH 登录")
 	}
 	sub.CustomPassword = customPW
 	if _, err := e.mutateSub(sub.ID, func(s *Sub) error { s.CustomPassword = customPW; return nil }); err != nil {
@@ -524,7 +526,11 @@ func (t *installTask) run() error {
 	t.logf("数据目录：%s", sub.DataDir)
 	t.logf("SSH 登录：ssh root@%s", ip)
 	if !customPW {
-		t.logf("root 密码：与宿主 root 密码一致（如未登录成功，请在此页面修改 root 密码）")
+		if pwSynced {
+			t.logf("root 密码：与宿主 root 密码一致（如未登录成功，请在本页面修改 root 密码）")
+		} else {
+			t.logf("root 密码：未设置（宿主 root 密码无法同步），请在本页面「root 密码与主机名」设置后再 SSH 登录")
+		}
 	}
 	return nil
 }
@@ -1614,22 +1620,42 @@ func (t *installTask) configureSSH(rootfs string) error {
 	return os.WriteFile(mainPath, append([]byte(incLine+"\n"), raw...), 0o644)
 }
 
-// syncRootPassword 把宿主 /etc/shadow 的 root 密码哈希同步到子系统（仅支持常见 crypt 格式）。
-func (t *installTask) syncRootPassword() bool {
-	raw, err := os.ReadFile("/etc/shadow")
-	if err != nil {
-		return false
-	}
-	hash := ""
-	for _, ln := range strings.Split(string(raw), "\n") {
-		if strings.HasPrefix(ln, "root:") {
-			f := strings.SplitN(ln, ":", 3)
-			if len(f) >= 2 {
-				hash = f[1]
+// hostRootShadowHash 返回宿主 UID 0 账户在 /etc/shadow 中的密码哈希。
+// 原厂固件会把 root 账户改名（如 Z500_w9bZ），/etc/shadow 里没有 root 行，
+// 因此先按 /etc/passwd 中 UID 0 的用户名查找，再回退到 root。
+func hostRootShadowHash(passwdPath, shadowPath string) string {
+	var names []string
+	if pwd, err := os.ReadFile(passwdPath); err == nil {
+		for _, ln := range strings.Split(string(pwd), "\n") {
+			f := strings.Split(ln, ":")
+			if len(f) >= 4 && f[0] != "" && f[2] == "0" && f[3] == "0" {
+				names = append(names, f[0])
+				break
 			}
-			break
 		}
 	}
+	names = append(names, "root")
+	raw, err := os.ReadFile(shadowPath)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(string(raw), "\n")
+	for _, name := range names {
+		for _, ln := range lines {
+			if strings.HasPrefix(ln, name+":") {
+				f := strings.SplitN(ln, ":", 3)
+				if len(f) >= 2 && f[1] != "" && f[1] != "*" && !strings.HasPrefix(f[1], "!") {
+					return f[1]
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// syncRootPassword 把宿主 UID 0 账户的密码哈希同步到子系统 root（仅支持常见 crypt 格式）。
+func (t *installTask) syncRootPassword() bool {
+	hash := hostRootShadowHash("/etc/passwd", "/etc/shadow")
 	if hash == "" {
 		return false
 	}

@@ -2,7 +2,7 @@
 
 把原版 LinuxBox（`main` 分支）的「子系统」能力——`usr/sbin/linuxbox` + `usr/libexec/linuxbox/install.sh` + LuCI 子系统页面——按 ZTEPlus 插件生态重写：**纯 Go 标准库零第三方依赖**的后端负责发行版下载校验、解压切换 rootfs、`netns + veth + udhcpc` 独立 IP、SSH/密码/主机名、cgroup v2 资源限制、开机自启项、快照备份与多子系统管理，内嵌原生前端（无外部资源、无内联脚本），打成 RPKG 插件包。**不依赖 LuCI / uci / opkg（同时兼容 apk 与 opkg）**。在统一插件 `linuxbox` 中作为第六个标签「子系统」（key = `subsys`）运行，也可独立安装。
 
-> 状态：Go 单测（`go test ./...` **30 项**，Windows 跳过 Linux 专属 1 项）与 OpenWrt aarch64 测试机设备 E2E（192/192）、存储空间下限设备验证（5/5）、统一插件（v1.3.0 单进程）E2E（91/91）与 Playwright UI 冒烟（92/92）均已通过；并已在中兴星云 MAX（ZXSLC SR1010，aarch64 内核 5.4.196，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000）真实宿主上验证**宿主环境一键修复**（ip-full / veth / udhcpc / cgroup2）、cgroup v1 回退资源限制、`br0` 网桥自动适配以及 Alpine 3.22.8 子系统安装与启动。
+> 状态：Go 单测（`go test ./...` **31 项**，Windows 跳过 Linux 专属 1 项）与 OpenWrt aarch64 测试机设备 E2E（192/192）、存储空间下限设备验证（5/5）、统一插件（v1.3.0 单进程）E2E（91/91）与 Playwright UI 冒烟（92/92）均已通过；并已在中兴星云 MAX（ZXSLC SR1010，aarch64 内核 5.4.196，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000）真实宿主上验证**宿主环境一键修复**（ip-full / veth / udhcpc / cgroup2）、cgroup v1 回退资源限制、`br0` 网桥自动适配以及 Alpine 3.22.8 子系统安装与启动；并修正宿主 root 账户被改名时留空密码同步失败的问题（按 UID 0 账户取哈希，同步失败日志明确提示）。
 
 ## 功能一览
 
@@ -170,13 +170,13 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 | 项 | 大小 |
 |---|---|
 | 原始二进制（内嵌前端、11 个发行版 Logo、图标、udhcpc 脚本、镜像目录与 musl 加载器） | 8,847,520 B |
-| xz 压缩后 | 3,236,044 B（36.6%） |
-| `linuxbox-subsys-arm64.rpkg` | **3,246,080 B**，sha256 `7f3026f5898a74f41d167637e5f593a21ce226aaa02c9572915fcef2cd063b3a` |
-| `linuxbox-subsys-amd64.rpkg` | 3,676,160 B（原始 9,470,112 B，xz 3,664,564 B 38.7%），sha256 `d3884ebf06d3e118a7a40e7999743beab5d3601414a6288f13e5f8d5a7ca6138`，仅用于本地/容器联调（x86_64 musl 加载器随包内嵌） |
+| xz 压缩后 | 3,235,164 B（36.6%） |
+| `linuxbox-subsys-arm64.rpkg` | **3,246,080 B**，sha256 `dcd4eabba776ae61335f3ffb0df36c8ffab6e8759e305bf781690502efa20139` |
+| `linuxbox-subsys-amd64.rpkg` | 3,676,160 B（原始 9,474,208 B，xz 3,665,740 B 38.7%），sha256 `91147295d5588ac179de60b4ccb451008d62f1929e0d96d62ea0baef9ae7155f`，仅用于本地/容器联调（x86_64 musl 加载器随包内嵌） |
 
 ## 测试与验证
 
-- **Go 单测**（`go test ./...`，**30 项**（`TestHTTPJobRunningConflict` 为 Linux 专属，Windows 上自动跳过，其余 29 项 PASS），`go vet`、`GOOS=linux GOARCH=arm64 go vet` 与 `GOOS=linux GOARCH=mipsle go build` 均干净）：镜像目录完整性（11 系统 / 23 镜像 / 默认系统 / 架构映射）、命名规则（子系统 ID/名称/主机名/命名空间 `lbs-` 冲突截断/veth 名 ≤15/主机名校验）、网络辅助（IPv4 校验、静态 IP 解析、DNS 列表、MAC 派生正则、resolv.conf 写入）、状态存储（注册表读写清洗/损坏容错/原子写/租约与状态文件/深拷贝）、配置加载（环境变量覆盖、main.json 覆盖、网桥回落、超时钳制）、解压安全（路径穿越/软链父目录攻击/魔数识别）、Docker/OCI 分层与 whiteout、`os-release` 解析与系统检测、SSH 配置（Include 置顶去重、10-linuxbox.conf、密钥目录、root 哈希同步、apt 镜像替换）、任务状态机（阶段持久化、日志尾部、异常退出收尾）、HTTP 全路由矩阵（405/404/409/参数校验、备份名白名单、日志源路径穿越拒绝、中文名转 ID、自启项规范化与非法矩阵、网络/限制/密码/主机名校验、并发安装冲突、前端 CSP 约束与静态资源）、发行版 Logo（11 个系统均返回 200 `image/svg+xml` 且为有效 SVG，未知 ID 返回 404）、存储空间下限（<1G 拒绝并按 `bad_request` 映射 400，文案含「存储空间小于 1G / 不能安装 / 当前可用 N MB / U 盘 / 扩容」且无错误码前缀；恰好 1G 与 >1G 放行，无法获取空间时放行；`diskAvailKB` 未挂载取总容量、已挂载取剩余、nil 安全）、`vethOK` 探测命名与清理；**宿主修复 10 项**：`TestHostFixCatalog`（7 个 apk 名/成员规则/架构/SHA256 齐全）、`TestPickLatestAPKName`（目录页选最新 `r` 修订号）、`TestExtractAPKMembers`（构造双 gzip 流 apk 验证控制流软链名被跳过、数据流真实文件被解出）、`TestPrependPathEntry`（PATH 前置去重与空值）、`TestHostFixCheckELF`（手工拼 64 位 ELF 头 + `PT_INTERP`：`needMusl`/`static`/`any` 判定与架构不符拒绝）、`TestCgroupV1LimitsInfo`（覆盖 `cgroupV1Base` 到临时目录读回限值）、`TestHostFixAPI`（非 root 400 / 安装中 409 busy / 成功结果与 `status.hostfix` 字段）、`TestHostFixMarkerAndInit`（`installed.json` 标记读写与重启恢复）、`TestHostFixCapReport`（缺失项报告）、`TestHostFixMemberPatterns`（真实文件名匹配，`libmnl.so.0` 等软链名不匹配）。
+- **Go 单测**（`go test ./...`，**31 项**（`TestHTTPJobRunningConflict` 为 Linux 专属，Windows 上自动跳过，其余 30 项 PASS），`go vet`、`GOOS=linux GOARCH=arm64 go vet` 与 `GOOS=linux GOARCH=mipsle go build` 均干净）：镜像目录完整性（11 系统 / 23 镜像 / 默认系统 / 架构映射）、命名规则（子系统 ID/名称/主机名/命名空间 `lbs-` 冲突截断/veth 名 ≤15/主机名校验）、网络辅助（IPv4 校验、静态 IP 解析、DNS 列表、MAC 派生正则、resolv.conf 写入）、状态存储（注册表读写清洗/损坏容错/原子写/租约与状态文件/深拷贝）、配置加载（环境变量覆盖、main.json 覆盖、网桥回落、超时钳制）、解压安全（路径穿越/软链父目录攻击/魔数识别）、Docker/OCI 分层与 whiteout、`os-release` 解析与系统检测、SSH 配置（Include 置顶去重、10-linuxbox.conf、密钥目录、root 哈希同步、apt 镜像替换）、任务状态机（阶段持久化、日志尾部、异常退出收尾）、HTTP 全路由矩阵（405/404/409/参数校验、备份名白名单、日志源路径穿越拒绝、中文名转 ID、自启项规范化与非法矩阵、网络/限制/密码/主机名校验、并发安装冲突、前端 CSP 约束与静态资源）、发行版 Logo（11 个系统均返回 200 `image/svg+xml` 且为有效 SVG，未知 ID 返回 404）、存储空间下限（<1G 拒绝并按 `bad_request` 映射 400，文案含「存储空间小于 1G / 不能安装 / 当前可用 N MB / U 盘 / 扩容」且无错误码前缀；恰好 1G 与 >1G 放行，无法获取空间时放行；`diskAvailKB` 未挂载取总容量、已挂载取剩余、nil 安全）、`vethOK` 探测命名与清理；**宿主修复 10 项**：`TestHostFixCatalog`（7 个 apk 名/成员规则/架构/SHA256 齐全）、`TestPickLatestAPKName`（目录页选最新 `r` 修订号）、`TestExtractAPKMembers`（构造双 gzip 流 apk 验证控制流软链名被跳过、数据流真实文件被解出）、`TestPrependPathEntry`（PATH 前置去重与空值）、`TestHostFixCheckELF`（手工拼 64 位 ELF 头 + `PT_INTERP`：`needMusl`/`static`/`any` 判定与架构不符拒绝）、`TestCgroupV1LimitsInfo`（覆盖 `cgroupV1Base` 到临时目录读回限值）、`TestHostFixAPI`（非 root 400 / 安装中 409 busy / 成功结果与 `status.hostfix` 字段）、`TestHostFixMarkerAndInit`（`installed.json` 标记读写与重启恢复）、`TestHostFixCapReport`（缺失项报告）、`TestHostFixMemberPatterns`（真实文件名匹配，`libmnl.so.0` 等软链名不匹配）；**密码同步 1 项**：`TestHostRootShadowHash`（宿主 root 被改名为 `Z500_w9bZ` 时按 `/etc/passwd` 中 UID 0 账户取 `/etc/shadow` 哈希、锁定哈希 `!`/`*` 跳过、回退 `root` 行、缺失返回空）。
 - **真机验证（中兴星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0）**：修复前能力 `ip_full=false / udhcpc=false / cgroup2` 仅 `pids`；`POST /api/hostfix` 实测约 **2.9 s** 完成，`result={ok:true, fixed:[ip-full,veth,udhcpc,cgroup2], bytes:1840450}`，`hostfix/` 落盘约 1.8 MB（`bin/ip` 包装脚本、`bin/udhcpc→../libexec/busybox`、`lib/ld-musl-aarch64.so.1` 723,408 B、5 个 `.so`、`libexec/{ip,busybox}`、`installed.json`）；修复后终端 `PATH` 含 `hostfix/bin`，`ip -V`→`iproute2-7.3.0`，`ip netns add` / `ip link add type veth` / `ip netns exec ... ip -o link` 全部成功，`udhcpc --help`→BusyBox v1.38.0，`/proc/mounts` 出现 `none /sys/fs/cgroup/unified cgroup2`；模块重载后能力与 `hostfix.installed=true` 自动恢复。资源限制回退 v1 实测：`mem 256 / cpu 30` → `/sys/fs/cgroup/memory/linuxbox/memory.limit_in_bytes=268435456`、`cpu.cfs_quota_us=30000`、`cpu.cfs_period_us=100000`，子系统 udhcpc 已迁入分组；`lan_if` 自动取 `br0`，`POST /api/install` 安装 Alpine 3.22.8 并 `POST /api/start` 成功获取 `192.168.5.3/24`；Playwright 截图验证「已就绪 / 缺失可点 / 修复中 46% 进度条 / 完成结果」四态与移动端布局，控制台无报错。
 - **设备 E2E**（`Temp/lbx_subsys_e2e.py`，ImmortalWrt 25.12 aarch64 内核 6.12.116，隔离目录 `/mnt/mmcblk0p6/lbx-subsys-e2e`、状态目录独立、端口 19170，**192/192 PASS**，耗时约 **2 分 11 秒**；测试不改动测试机遗留的 `linuxbox/lbx-*` 命名空间、`/mnt/mmcblk0p6/linuxbox`、`/tmp/run/linuxbox`、`/opt/linuxbox` 与 uci 配置，结束后全部核对恢复）：
 
@@ -199,7 +199,7 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 
 - **统一插件**：`zte/linuxbox` v1.3.0 将本模块作为第六个标签「子系统」以库包方式链接进单进程集成（`linuxbox/README.md` 记录统一插件 E2E 91/91、UI 冒烟 92/92，整进程 RSS 约 17.1 MB）。独立运行 VmRSS 实测约 9.5 MB（`memory_mb: 32` 为上限预算）。
 - **存储空间下限设备验证**（`Temp/lbx_subsys_1g_check.py`，arm64 测试机，端口 19171）：`LBX_SUBSYS_DATA_ROOT` 指向 `/tmp`（tmpfs，可用约 950 MB）时 `POST /api/install` 返回 400、文案含「存储空间小于 1G / 不能安装 / U 盘 / 扩容」，未创建数据目录、无安装任务、未写 `job.log`；数据根改到 `/mnt/mmcblk0p6`（100+ GB 可用）后同一请求 200 并启动任务；共 **5/5 PASS**。
-- **amd64 产物**：`python build.py --arch amd64` 构建通过（9,470,112 B → xz 3,664,564 B → rpkg 3,676,160 B），未在 amd64 设备实机联调。
+- **amd64 产物**：`python build.py --arch amd64` 构建通过（9,474,208 B → xz 3,665,740 B → rpkg 3,676,160 B），未在 amd64 设备实机联调。
 
 ## 已知限制
 
@@ -210,4 +210,5 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 - 宿主无 `tar` 的 `--xattrs/--posix` 支持不保证保留扩展属性；备份排除 `proc/sys/dev/run/tmp` 与包管理器缓存索引。
 - 删除子系统会强制停止其进程并卸载 rootfs；运行中备份要求系统处于运行状态以保证一致性；恢复会覆盖当前 rootfs（先校验 `/bin/sh`，失败自动回滚）。
 - 与 `lan_if` 同网段的其它设备可能通过 DHCP 池分配到子系统地址之外的地址；请勿把同一静态 IP 分配给多个子系统。
+- 留空 root 密码时安装任务按宿主 `/etc/passwd` 中 **UID 0 账户** 的 `/etc/shadow` 哈希同步（原厂固件 root 已被改名为 `Z500_w9bZ`，不存在 `root` 行）；仅支持 `$1$/$5$/$6$/$y$/$2a$/$2b$/$2y$` 格式，同步失败（如宿主 UID 0 账户被锁定）时安装日志明确提示「未同步宿主 root 密码…请在子系统卡片『root 密码与主机名』中设置后再 SSH 登录」，此时 root 处于未设密码状态无法 SSH 登录。
 - 未在真实中兴原厂固件的 ZTEPlus 宿主内联调；未创建 tag / Release。

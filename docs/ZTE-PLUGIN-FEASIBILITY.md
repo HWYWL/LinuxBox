@@ -912,3 +912,34 @@
 | xz 压缩 | 6,098,200 B（43.1%） |
 | rpkg | **6,113,280 B（5.83 MiB）** |
 | sha256 | `b4186496e45e25758513018e64cff6a98427dc3ffadb179e1fec3ae0d70b8dc1` |
+
+### 8.30 留空 root 密码无法 SSH 登录：原厂固件 root 账户被改名导致密码同步失败
+
+**现象**（2026-12-30 用户反馈）：在子系统页安装 Ubuntu 26.04.1 时 root 密码留空（提示「留空则同步路由器 root 密码」），安装完成、页面显示运行中且 `sshd=true`，但用路由器密码 `18819478773` 与 ZTEPlus 密码 `123456yi` SSH 登录均失败。
+
+**排查**：
+
+| 检查项 | 结果 |
+|---|---|
+| 子系统状态 | `running=true, ip=192.168.5.3, sshd=true, custom_password=false`；宿主进程表有 `sshd`，22 端口可达 |
+| 安装日志 | `[94%] 设置 root 密码 ...` → **「未同步宿主 root 密码（宿主未设置密码或哈希格式不受支持）」**；但结束日志又打印「root 密码：与宿主 root 密码一致」（误导） |
+| 宿主 `/etc/passwd` | 仅两行：`Z500_w9bZ:x:0:0:root:/root:/bin/sh` 与 `nobody:...`——**原厂固件把 UID 0 账户改名为 `Z500_w9bZ`，不存在 `root` 用户** |
+| 宿主 `/etc/shadow` | 仅 `Z500_w9bZ:$5$qGm…`（SHA-256 crypt，55 字符）与 `nobody:*`——无 `root:` 行，旧逻辑只按 `root:` 前缀匹配，必然取不到哈希 |
+| 子系统 `/etc/shadow` | `root:*:…`（锁定、无密码），因此任何密码都无法登录（sshd 配置 `PermitRootLogin yes` 正常） |
+
+**修复**（`zte/linuxbox-subsys/install.go`）：
+
+- 新增 `hostRootShadowHash(passwdPath, shadowPath)`：先读 `/etc/passwd` 找 **UID 0 / GID 0** 账户名（原厂为 `Z500_w9bZ`），再回退 `root`；按候选名在 `/etc/shadow` 取哈希，跳过空值、`*` 与 `!` 开头的锁定哈希。`syncRootPassword` 改用它（`$1$/$5$/$6$/$y$/$2a$/$2b$/$2y$` 格式校验与写回逻辑不变）。
+- 同步失败时结束日志改为明确指引：「root 密码：未设置（宿主 root 密码无法同步），请在本页面『root 密码与主机名』设置后再 SSH 登录」，不再误报与宿主一致。
+- 新增单测 `TestHostRootShadowHash`（改名账户取哈希、普通 root、锁定哈希跳过回退、缺失返回空、文件不存在），子系统单测 31 项。
+
+**处理与验证**：
+
+| 步骤 | 结果 |
+|---|---|
+| 现有子系统应急处理 | `POST /subsys/api/passwd {sub:"linuxbox", password:"18819478773"}` → 200「root 密码已更新，SSH 登录：ssh root@192.168.5.3」 |
+| SSH 实测 | paramiko 登录 `root@192.168.5.3` 成功：`uid=0(root)`、`Ubuntu 26.04.1 LTS`，内核 5.4.196（宿主内核） |
+| 部署修复版 | sha256 `cc335cac…`（rpkg 6,113,280 B，raw 14,221,472 B，xz 6,098,528 B 42.9%）；模块重载后子系统继续运行、`plugin_version=1.3.0`、`hostfix.installed=true`，SSH 仍可登录 |
+| 后续安装 | 留空密码时将同步宿主 UID 0 账户（`Z500_w9bZ`）的 `$5$` 哈希到子系统 root，无需再手工设置；若宿主 UID 0 被锁定则在日志明确提示到页面设置 |
+
+**产物**（arm64 统一包 `zte/linuxbox/dist/linuxbox-arm64.rpkg`）：rpkg **6,113,280 B（5.83 MiB）**，sha256 `cc335cac483a0ed219801d14a76d52bf833973417a0d714ceb669af1ab837689`；独立子系统包重建（arm64 sha256 `dcd4eabb…`，amd64 sha256 `91147295…`）。
