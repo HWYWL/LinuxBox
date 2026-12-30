@@ -3,7 +3,7 @@
 LinuxBox「概览」按 ZTEPlus 插件生态重写的版本（分支 `zte`，`v0.1.0`）：
 纯 Go 标准库零第三方依赖的后端直接读取 `/proc` 与 `/sys`，内嵌原生前端（无外部资源、无内联脚本），打成 RPKG 插件包，由 ZTEPlus 宿主负责安装、验签、守护、开机自启与反代；**不依赖 LuCI / Python / ttyd / uci / opkg**。嵌入宿主时通过同源接口（`ZTEPlusSDK` / `/api/v1/*`）汇聚 LinuxBox 套件插件状态与宿主运行概览，独立运行时自动降级为本地指标面板。
 
-> 状态：后端、历史趋势、配置、存储挂载全量展示与 U 盘 ext4 格式化、设备 E2E 与 Playwright UI 冒烟均已在 OpenWrt aarch64 测试机 / Chromium 上通过；并已在真实中兴 ZTEPlus 宿主（星云 MAX / ZXSLC SR1010，固件 V1.0.0.2B7.8000）安装联调（挂载列表 7 项、`/Plugin` 40 MB 闪存可见、U 盘格式化确认面板与接口安全校验均实测）。
+> 状态：后端、历史趋势、配置、存储挂载全量展示与 U 盘 ext4 格式化、设备 E2E 与 Playwright UI 冒烟均已在 OpenWrt aarch64 测试机 / Chromium 上通过；并已在真实中兴 ZTEPlus 宿主（星云 MAX / ZXSLC SR1010，固件 V1.0.0.2B7.8000）安装联调（挂载列表 7 项、`/Plugin` 40 MB 闪存可见、U 盘格式化确认面板与接口安全校验均实测；「存储空间」磁贴新增外置存储列表，已列出 `/mnt/usb1_1` U 盘的 ext4 用量）。
 
 ## 目录结构
 
@@ -59,7 +59,7 @@ zte/linuxbox-dashboard/
 | 区域 | 内容 |
 |---|---|
 | 顶部 | 标题/副标题（`主机名 · LinuxBox 概览 · v版本`）、`linux/arm64` 徽标、更新时间（时钟 + 相对秒数）、立即刷新按钮（`POST /api/refresh`，加载态旋转禁用） |
-| 指标磁贴（6 张） | CPU 使用率（负载、迷你趋势）、内存使用（已用/总量/交换、迷你趋势）、存储空间（根分区可写时看根分区，否则选剩余最多的可写闪存分区如 `/Plugin`，避免只读根分区 100% 误导；进度条、文件系统/挂载点、可用空间）、温度（最高传感器、迷你趋势）、网络吞吐（↓/↑ 速率、累计流量、双线迷你趋势）、系统运行（时长、进程数、宿主插件运行比、内核/架构芯片） |
+| 指标磁贴（6 张） | CPU 使用率（负载、迷你趋势）、内存使用（已用/总量/交换、迷你趋势）、存储空间（根分区可写时看根分区，否则选剩余最多的可写闪存分区如 `/Plugin`，避免只读根分区 100% 误导；进度条、文件系统/挂载点、可用空间；**磁贴下半部列出 `/mnt` 下的外置存储（U 盘 / 移动硬盘）**：`U 盘` 标签 + 挂载点、文件系统与使用率、迷你进度条、已用/总量/可用，多块逐条列出，无外置存储时隐藏）、温度（最高传感器、迷你趋势）、网络吞吐（↓/↑ 速率、累计流量、双线迷你趋势）、系统运行（时长、进程数、宿主插件运行比、内核/架构芯片） |
 | 资源趋势 | 双 Canvas 图：CPU/内存（%，0–100 固定刻度）与网络吞吐（自动 nice 上限，KB/s–MB/s 自适应刻度），带网格、首尾时间轴、面积填充与末端圆点，长度/采样间隔/覆盖时长实时显示 |
 | 系统信息 | 16 项键值：主机名、设备型号、操作系统、内核、架构、处理器、CPU 核心、系统运行、平均负载、内存、交换分区、进程数、LAN 地址、宿主/硬件档/存储档、插件版本、采样间隔 |
 | 存储挂载 / 温度传感器 | 逐挂载点展示文件系统、使用率、进度条与已用/总量/可用；可格式化的 USB 挂载点带「格式化为 ext4」按钮，点击展开内联确认面板（危险提示 + 勾选确认 + 进度/错误）；逐传感器展示温度条与读数（≥阈值为琥珀/红） |
@@ -131,8 +131,8 @@ python build.py --arch amd64 # 仅用于本地 / 容器联调
 - **设备 E2E**：OpenWrt aarch64 测试机 **51/51 PASS**（真实 `/proc` + `/sys` + `statfs`：仅监听 `127.0.0.1:19150`、启动日志、health/meta 字段、真实 CPU/内存/磁盘/网络/温度/进程与 Top 10、2 秒间隔历史累积与均值间隔、`points` 截断、`POST /api/refresh` 即时采样且不挤密历史、405、12 并发、静态资源无内联脚本、路径穿越、VmRSS、`main.json` 生效（1 s / 20 点 / 88 °C / 全部插件）与夹紧（10 s / 20 点 / 110 °C）、损坏配置回退并记日志、SIGTERM 优雅退出且无残留进程 / 端口释放）。
 - **UI 冒烟**：Playwright + msedge **85/85 PASS**（本地代理模拟 ZTEPlus 反代前缀、`Origin`/`Host` 重写、宿主 CSP 与宿主 `status`/`rpkg`/`context` 同源接口 mock，后端为测试机真实 arm64 插件；覆盖 6 张磁贴文本/胶囊/Canvas 绘制、双重趋势图与持续采样、16 项系统信息、挂载/传感器/进程行、插件过滤与排序/当前标记/内存/打开链接、宿主概览字段与 2 条告警、刷新按钮、overview 中断后的错误提示与自愈、深色主题与 Canvas 重绘、移动端 430×820 无横向溢出与两列磁贴、请求同源审计、宿主 401 独立模式降级、无控制台错误）。
 - **实测资源**：测试机（ImmortalWrt 25.12、4 核、2 GB 内存、约 150 进程）上插件进程 VmRSS ≈ **9.1 MB**（9,336 kB，清单 `memory_mb: 16`）；全程只读 `/proc`、`/sys` 与配置，不写数据目录。
-- **真机验证（星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，2026-12-30）**：存储挂载返回 7 项：`/`（jffs2 23.5 MB 只读）、`/Plugin`（jffs2 40 MB，已用 24.2%，可用 30.3 MB）、`/defcfg`（2 MB）、`/usercfg`（2 MB）、`/tmp`、`/mnt`、`/mnt/usb1_1`（exfat 29.9%，`formattable=true`）；存储磁贴显示 `/Plugin` 24.2%「充足」；接口安全校验：`/`、`/Plugin`、`/mnt` 与不存在的挂载点均 400，非 ext4 400，`GET /api/format` 405；UI 点击「格式化为 ext4」弹出确认面板（危险文案 + 数据量 278 GB/931 GB），未勾选时确认按钮禁用，勾选后启用，定时刷新不会重置勾选，取消不发送任何 `/api/format` 请求，无控制台错误/4xx；宿主 `/bin/mkfs.ext4`（e2fsprogs 1.46.5）与 ext4 内核挂载能力已在 `/tmp` 的 8 MB 临时镜像上离线验证（`mkfs.ext4 -F -q -L LBXTEST` + `mount -t ext4 -o loop` 成功读写并清理）。**未对真机实有 278 GB 数据的 U 盘执行真实格式化**。
-- **截图**：`ui-preview/zte-dash-light.png`、`zte-dash-dark.png`、`zte-dash-mobile.png`、`zte-dash-standalone.png`；真机截图 `ui-preview/zte-host-overview.png`（7 个挂载 + 存储磁贴 `/Plugin`）、`zte-host-format-confirm.png`、`zte-host-format-checked.png`。
+- **真机验证（星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，2026-12-30）**：存储挂载返回 7 项：`/`（jffs2 23.5 MB 只读）、`/Plugin`（jffs2 40 MB，已用 24.2%，可用 30.3 MB）、`/defcfg`（2 MB）、`/usercfg`（2 MB）、`/tmp`、`/mnt`、`/mnt/usb1_1`（exfat 29.9%，`formattable=true`；用户后续已格式化为 ext4，0.0%，已用 440 MB / 共 916 GB）；存储磁贴显示 `/Plugin` 24.2%「充足」；**U 盘格式化为 ext4 后（升级到 sha256 `a2245dcc…`）磁贴列出外置存储**：`U 盘 | /mnt/usb1_1 | ext4 · 0.0% | 已用 440 MB / 共 916 GB | 可用 915 GB`，下方「存储挂载」仍为 7 项，桌面 1440×1000 与 430px 移动视口渲染正常，无控制台错误 / 4xx；接口安全校验：`/`、`/Plugin`、`/mnt` 与不存在的挂载点均 400，非 ext4 400，`GET /api/format` 405；UI 点击「格式化为 ext4」弹出确认面板（危险文案 + 数据量 278 GB/931 GB），未勾选时确认按钮禁用，勾选后启用，定时刷新不会重置勾选，取消不发送任何 `/api/format` 请求，无控制台错误/4xx；宿主 `/bin/mkfs.ext4`（e2fsprogs 1.46.5）与 ext4 内核挂载能力已在 `/tmp` 的 8 MB 临时镜像上离线验证（`mkfs.ext4 -F -q -L LBXTEST` + `mount -t ext4 -o loop` 成功读写并清理）。**未对真机实有 278 GB 数据的 U 盘执行真实格式化**。
+- **截图**：`ui-preview/zte-dash-light.png`、`zte-dash-dark.png`、`zte-dash-mobile.png`、`zte-dash-standalone.png`；真机截图 `ui-preview/zte-host-overview.png`（7 个挂载 + 存储磁贴 `/Plugin`）、`zte-host-format-confirm.png`、`zte-host-format-checked.png`、`zte-host-disk-tile-usb.png`（存储磁贴列出 U 盘）、`zte-host-overview-usb.png`（整页）。
 
 ## 已知限制
 

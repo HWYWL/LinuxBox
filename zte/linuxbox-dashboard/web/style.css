@@ -184,6 +184,32 @@ html[data-embedded="1"] body { padding: 2px; }
 }
 .db-tile-note span { overflow: hidden; text-overflow: ellipsis; }
 
+/* 存储空间磁贴内的外置存储（U 盘）条目 */
+.db-disk-ext {
+  display: flex; flex-direction: column; gap: 8px;
+  margin-top: 9px; padding-top: 9px;
+  border-top: 1px dashed var(--db-line);
+  min-width: 0;
+}
+.db-disk-ext-item { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.db-disk-ext-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.db-disk-ext-name { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.db-disk-ext-name b {
+  flex: none; padding: 1px 6px; border-radius: 6px;
+  background: var(--db-primary-soft); color: var(--db-primary-text);
+  font-size: 11px; font-weight: 600; line-height: 1.5;
+}
+.db-disk-ext-mount {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  font-family: var(--db-mono); font-size: 11.5px; color: var(--db-text);
+}
+.db-disk-ext-meta {
+  flex: none; font-size: 11px; color: var(--db-muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.db-disk-ext-bar { height: 5px; }
+.db-disk-ext-note { margin-top: 0; min-height: 0; }
+
 .db-net-rows { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; }
 .db-net-row {
   display: flex; align-items: baseline; gap: 5px;

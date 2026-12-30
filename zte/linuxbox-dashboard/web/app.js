@@ -532,6 +532,7 @@
       setPill('db-disk-pill', 'muted', '无数据'); setTileLevel('tile-disk', '');
       if (fill) { fill.style.width = '0'; fill.className = ''; }
     }
+    renderDiskExt(disks, th);
 
     // 温度
     var sensors = (snap.temp && Array.isArray(snap.temp.sensors)) ? snap.temp.sensors : [];
@@ -679,6 +680,45 @@
       badge.textContent = (meta.goos || 'linux') + '/' + (meta.goarch || '—');
       badge.className = 'badge ' + (meta.supported === false ? 'amber' : 'muted') + ' db-info-badge';
     }
+  }
+
+  // renderDiskExt 在「存储空间」磁贴中列出外置存储（/mnt 下的 U 盘 / 移动硬盘），
+  // 避免磁贴主数字只反映闪存（/Plugin）而看不到已插入的 U 盘。
+  function renderDiskExt(disks, th) {
+    var box = $('db-disk-ext');
+    if (!box) return;
+    clearNode(box);
+    var ext = [];
+    for (var i = 0; i < disks.length; i++) {
+      var d = disks[i];
+      if (!d || !/^\/mnt\/.+/.test(d.mount || '')) continue;
+      if (!(Number(d.totalBytes) > 0)) continue;
+      ext.push(d);
+    }
+    if (!ext.length) { box.hidden = true; return; }
+    box.hidden = false;
+    ext.forEach(function (d) {
+      var pct = Number(d.usedPct) || 0;
+      var lv = levelOf(pct, th.diskWarnPct, 75);
+      var item = mk('div', 'db-disk-ext-item');
+      var head = mk('div', 'db-disk-ext-head');
+      var name = mk('span', 'db-disk-ext-name');
+      name.appendChild(mk('b', '', 'U 盘'));
+      name.appendChild(mk('span', 'db-disk-ext-mount', d.mount));
+      head.appendChild(name);
+      head.appendChild(mk('span', 'db-disk-ext-meta', (d.fsType || '未知') + ' · ' + pct.toFixed(1) + '%' + (d.readOnly ? ' · 只读' : '')));
+      item.appendChild(head);
+      var bar = mk('div', 'db-bar db-disk-ext-bar');
+      var f = mk('i', lv === 'ok' ? '' : lv, '');
+      f.style.width = Math.max(0, Math.min(100, pct)) + '%';
+      bar.appendChild(f);
+      item.appendChild(bar);
+      var val = mk('div', 'db-tile-note db-disk-ext-note');
+      val.appendChild(mk('span', '', '已用 ' + fmtBytes(d.usedBytes) + ' / 共 ' + fmtBytes(d.totalBytes)));
+      val.appendChild(mk('span', '', '可用 ' + fmtBytes(d.availBytes)));
+      item.appendChild(val);
+      box.appendChild(item);
+    });
   }
 
   // ---------------- 渲染：存储挂载 ----------------

@@ -656,3 +656,38 @@
 | sha256 | `05851f14790a4aa9e652a78792442638e35e05097c58779c250d432a4fb5c20b` |
 
 已通过 `POST /api/v1/rpkg/inspect?storage=internal` 预检并 `POST /api/v1/rpkg/install?storage=internal` 覆盖安装到真机，`state=running`，`package_sha256` 与上表一致。
+
+
+### 8.24 概览「存储空间」磁贴列出 U 盘等外置存储
+
+**背景**（2026-12-30 用户反馈）：概览页顶部「存储空间」磁贴只显示闪存 `jffs2 · /Plugin`（25.3%），看不到已插入的 U 盘，要求 U 盘也列出来。实际接口 `/overview/api/overview` 与页面下方「存储挂载」卡片都已返回 `/mnt/usb1_1`（7 个挂载），只是磁贴主数字按 §8.21 设计只选取闪存主分区（避免只读根分区 100% 误导），未展示外置存储。
+
+**改动**：
+
+| 文件 | 改动 |
+|---|---|
+| `web/index.html` | 「存储空间」磁贴 `.db-tile-note` 之后新增 `<div id="db-disk-ext" class="db-disk-ext" hidden></div>` |
+| `web/app.js` | 新增 `renderDiskExt(disks, th)`（在磁贴渲染段末尾调用）：从 `snap.disks` 筛选挂载点匹配 `/mnt/...` 且 `totalBytes > 0` 的外置存储，逐项渲染 `U 盘` 标签 + 等宽挂载点、`文件系统 · 使用率[ · 只读]`、迷你进度条（`levelOf` 阈值与主条一致）、`已用 / 共` 与 `可用`；无外置存储时 `hidden` 不占位，多块 U 盘/移动硬盘逐条列出 |
+| `web/style.css` | 新增 `.db-disk-ext*` 样式：虚线分隔、主色浅底 `U 盘` 标签、11.5px 等宽挂载点、5px 细进度条，全部使用 `--db-*` 主题变量，深色主题与移动端自适应 |
+
+**真机验证**（星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，U 盘 `/mnt/usb1_1` 已为 ext4；升级至 sha256 `a2245dcc…`，`state=running`，PID 9363）：
+
+| 项 | 结果 |
+|---|---|
+| 存储磁贴 | `存储空间 \| 充足 \| 25.3% \| 已用 10.1 MB / 共 40.0 MB \| jffs2 · /Plugin \| 可用 29.9 MB \| U 盘 \| /mnt/usb1_1 \| ext4 · 0.0% \| 已用 440 MB / 共 916 GB \| 可用 915 GB`；外置条目 1 个 |
+| 存储挂载卡片 | 仍为 7 项（`/`、`/Plugin`、`/defcfg`、`/usercfg`、`/tmp`、`/mnt`、`/mnt/usb1_1`），`/mnt/usb1_1` 带「格式化为 ext4」按钮 |
+| 视口 | 1440×1000 桌面与 430px 移动视口渲染正常无横向溢出；无控制台错误、无 4xx/5xx |
+| 截图 | `ui-preview/zte-host-disk-tile-usb.png`、`ui-preview/zte-host-overview-usb.png` |
+
+**测试**：概览 `go test ./...` 27 项 PASS；`node --check web/app.js` 语法通过。
+
+**产物**（仅 arm64 统一包 `zte/linuxbox/dist/linuxbox-arm64.rpkg`）：
+
+| 项 | 大小 / 值 |
+|---|---|
+| 原始二进制 | 13,172,896 B |
+| xz 压缩 | 5,231,876 B（39.7%） |
+| rpkg | **5,253,120 B（5.01 MiB）** |
+| sha256 | `a2245dcc2bf50173c74dcd1c3d86b75a9616166f412331aa2ef6625ec0c75fc1` |
+
+已通过 `POST /api/v1/rpkg/inspect?storage=internal` 预检并 `POST /api/v1/rpkg/install?storage=internal` 覆盖安装到真机，`state=running`，`package_sha256` 与上表一致。
