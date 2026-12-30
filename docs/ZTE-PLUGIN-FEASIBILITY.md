@@ -439,14 +439,15 @@
 |---|---|---|---|
 | 统一 `linuxbox-arm64.rpkg` | 21,073,920 B | **4,771,840 B（4.55 MiB）**¹ | **−16,302,080 B（−77.4%）** |
 | 主进程原始二进制 | 25,886,880 B（含六模块 gzip 内嵌） | **12,517,536 B** | −51.6% |
-| xz 压缩后 | 21,054,192 B（81.3%） | **4,749,876 B（37.9%）** | −77.5% |
+| xz 压缩后 | 21,054,192 B（81.3%） | **4,750,992 B（38.0%）**² | −77.4% |
 | 装包后磁盘占用 | 主进程 + 六个解压出的子模块二进制（约 44 MB，位于 tmpfs 运行目录） | 仅一个二进制（解压后约 12.5 MB） | 消除约 44 MB 运行目录写入与解压耗时 |
 | 常驻内存（VmRSS） | 87,940 kB（七进程合计） | **17,476 kB（单进程，≈17.1 MB）** | **−70,464 kB（−80.1%）** |
 | 启动耗时（至全部就绪） | 需解压 44 MB + 逐个拉起/健康检查 | 直接监听 + 六个回环健康检查 | 设备 E2E 全流程由约 1–2 分钟降到约 15 秒（含测试断言本身） |
 | 回环监听端口 | 7 个（主进程 + 六个子进程） | 7 个（同一进程内主服务 + 六个模块服务） | 不变，对外仍只暴露主端口 |
-| 版本 sha256 | `e9948d8f…9f4ed` | `8906ec3879fb5f3b04d976fb1c22eb9f3f3c15b782fb41279b83ce23a6bdc977` | — |
+| 版本 sha256 | `e9948d8f…9f4ed` | `0ad077cbe351fbd6e0453da8688273199a9102561d3102f1daa71e4208f5ac82`² | — |
 
 > ¹ 单进程合并完成时为 4,761,600 B（sha256 `9c237153…`）；随后子系统补入 11 个发行版 Logo 矢量资源并重建，统一包体 +10,240 B 为 4,771,840 B（详见 §8.18）。
+> ² 再补入运行环境/子系统的 1G 存储空间下限校验（§8.19）后重建：原始二进制与 rpkg 大小不变，xz 体积与 sha256 随代码更新（原 xz 4,749,876 B / sha256 `8906ec38…`）。
 
 **代价与取舍**：单进程后六个模块共享同一个 Go 运行时/堆，进程级致命错误（OOM、runtime fatal、被 `kill -9`）会影响全部模块，由宿主的 `restart: on_failure` 兜底；模块级 `panic` 由 `watch` 中的 `recover` 隔离并自动重启该模块（重启期间该模块返回 503/502，约 1–2 秒恢复）。模块 `Serve` 重启会重置该模块的内存态（终端会话关闭、概览历史清空、安装任务停止并写回状态），与原多进程模式下子进程重启一致。模块内部派生外部命令（Shell、任务命令、安装器、`udhcpc`）继承主进程环境而非模块覆盖表，模块专属路径通过参数/模块配置显式传递。
 
@@ -470,3 +471,35 @@
 **体积**：子系统独立包 arm64 原始二进制不变（7,733,408 B），xz 2,340,088 → **2,346,156 B**（+6,068 B），rpkg **2,355,200 B**（sha256 `0baa3eaa34437a9de9c5124092fe544e93c0e14c602ce1a4199c6864ec56a43`）；amd64 原始 8,351,904 → 8,368,288 B、xz **2,761,652 B**、rpkg **2,775,040 B**（sha256 `d094f0804885256a22bb5857f68720998bafab0d9452bfc2c4152f7d1da42000`）。统一插件 arm64 原始二进制 12,517,536 B 不变，xz **4,749,876 B**，rpkg **4,771,840 B（+10,240 B）**（sha256 `8906ec3879fb5f3b04d976fb1c22eb9f3f3c15b782fb41279b83ce23a6bdc977`）；amd64 rpkg **5,703,680 B**（sha256 `29950d059c09d89d3c9b8827cab58d2469a78b02b7dc51e9c83313c866eeb98d`）。
 
 **验证**：子系统 `go test ./...` **19 项 PASS**（Windows 跳过 Linux 专属 1 项；`go vet` 与 arm64 `go vet` 干净）；统一插件 `go test ./...` 9 项 PASS；测试机（ImmortalWrt 25.12 aarch64）统一插件设备 E2E **91/91 PASS**；Playwright UI 冒烟 **92/92 PASS**（真实宿主主题下 11 个发行版 Logo 与详情头部 Logo 全部加载，页面所有请求同源、无 4xx/5xx、无控制台错误；`suite-subsys-light.png` / `suite-subsys-dark.png` 已更新）；本地 Windows 实跑子系统页面确认 11 个 Logo `naturalWidth > 0` 且浅色/深色下均清晰可辨。
+
+
+### 8.19 运行环境与子系统：1G 存储空间下限提示
+
+**背景**：此前运行环境要在任务启动后按各组件 `size_mb` 之和判断空间是否足够，子系统在内置小闪存（overlay 仅几十 MB 空闲）上也会先建任务、到 `disk` 阶段才报「磁盘空间不足」。按要求在**安装时**先判断是否有大于 1G 的存储空间，不足则明确提示不能安装，并引导插入 U 盘等存储介质扩容。
+
+**改动**：
+
+| 模块 | 改动 |
+|---|---|
+| 运行环境 | 新增 `storage.go`：`minStorageKB = 1 GiB`、`storageTooSmallError`、`checkMinStorage`、`availKBAtPath`（沿目标路径向上找第一个可 `Statfs` 的文件系统）。`Engine.StartJob` 在确认无并发任务后、创建任务/落盘设置前校验目标可用空间，小于 1G 返回 `存储空间小于 1G，不能安装（<目标> 当前可用 N MB）。请插入 U 盘等存储介质扩容，或更换安装位置后重试。`（HTTP 400 `bad_request`，前端显示为「启动失败：…」）；任务 `run()` 入口在创建目标目录与 `.rtdl` 前再校验一次，避免启动后空间才变小。前端下拉无可用磁盘时的选项与提示改为「未检测到可用磁盘（存储空间需大于 1G，可插入 U 盘等存储介质扩容）」。非 Linux 无法 `Statfs` 时自动跳过。 |
+| 子系统 | `fs_space_linux.go` 新增 `fsAvailKB`（目标不存在时沿父目录探测；非 Linux stub 返回 `ok=false`）；新增 `storage.go`：`minStorageKB = 1 GiB`、`storageTooSmallError`（`Unwrap() → errBadRequest`，HTTP 400 但 `message` 保持纯文案，不带 `bad_request:` 前缀）、`checkMinStorage`、`diskAvailKB`（已挂载/内置盘优先实时 `Statfs`，未挂载分区退回总容量）、`Engine.targetAvailKB`（按 `data_root` → 所选磁盘 → 已绑定磁盘 → 子模块自定义数据目录 → `bestDisk` 估算，与 `resolveTarget` 规则一致且无挂载/建目录副作用）。`StartInstall` 在宿主依赖校验之后、创建任务之前校验，小于 1G 返回 `存储空间小于 1G，不能安装（当前可用 N MB）。请插入 U 盘等存储介质扩容，或更换安装位置后重试。`；`checkSpace` 在计算 `need` 前也先以 `<1G` 拒绝作为任务内兜底（>1G 但不足预计占用时仍用原「磁盘空间不足：至少需要 X MB 可用，当前仅 Y MB」）。非 Linux 自动跳过。 |
+
+**测试**：
+
+| 层 | 新增/更新 |
+|---|---|
+| 单测 | 运行环境 `server_test.go` 新增 `TestMinStorageGuard`：300 MB 拒绝且文案含「存储空间小于 1G / 不能安装 / 300 MB / U 盘 / 扩容」与目标目录，恰好 1G 与 >1G 放行，无法获取空间放行，0 可用拒绝并提示 0 MB，非 Linux `availKBAtPath` 返回 `ok=false`（单测 **19 → 20 项 PASS**）。子系统新增 `TestStorageTooSmallGuard`：512 MB 拒绝、`errors.Is(err, errBadRequest)`、文案无错误码前缀、边界与未知空间放行、0 可用拒绝、`diskAvailKB` 未挂载取总容量 / 已挂载回退 `FreeKB` / `nil` 安全（单测 **19 → 20 项**，Windows 跳过 Linux 专属 1 项）。 |
+| 运行环境设备 E2E | `Temp/lbx_rt_e2e.py` Job 13 改为：挂 300 MB tmpfs 作为目标盘后 `POST /api/install`（`rust,zig,go`）直接 400 `bad_request`，文案含「存储空间小于 1G / 不能安装 / 300 MB / U 盘 / 扩容」；被拒后未创建 `.rtdl`、未写安装日志、无运行中任务、`settings.json` 的 `last_target` 未被改写；整套 **168/168 PASS**（239.0 s）。 |
+| 子系统设备验证 | 新增 `Temp/lbx_subsys_1g_check.py`（arm64 测试机端口 19171）：`LBX_SUBSYS_DATA_ROOT=/tmp/...`（tmpfs 可用约 950 MB）时 `POST /api/install` → 400 且文案含关键片段，未创建数据目录 / 无安装任务 / `job.log` 为空；数据根换到 `/mnt/mmcblk0p6`（100+ GB 可用）后同一请求 200 并启动任务（随后停止并清理）；**5/5 PASS**。 |
+| 回归 | 运行环境、子系统、统一插件 `go test ./...` 全 PASS（20 / 20（Windows 19 PASS + 1 skip）/ 9），`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净；统一插件设备 E2E **91/91 PASS**；Playwright UI 冒烟 **92/92 PASS**。 |
+
+**产物**（arm64 原始二进制不变；运行环境压缩包因新增逻辑微增 10 KB，其余包体大小不变、哈希随重建更新）：
+
+| 包 | 大小 | sha256 |
+|---|---|---|
+| `linuxbox-runtime-arm64.rpkg` | **3,788,800 B**（raw 8,913,056 B，xz 3,773,816 B） | `8e1bc4a6e7097640461be2e4ae1f44a476cb72eca22d9d508df42ea206b96381` |
+| `linuxbox-runtime-amd64.rpkg` | 4,556,800 B（raw 9,941,152 B，xz 4,549,832 B） | `42fc35084b801c56f2649c3be3dcbf19c1fe2a3b602a3539efdc0543f658e2f2` |
+| `linuxbox-subsys-arm64.rpkg` | **2,355,200 B**（raw 7,733,408 B，xz 2,347,032 B） | `60635a0cf924e4dcf83226fca477fbfccac030a081d059575b216b4294ff0573` |
+| `linuxbox-subsys-amd64.rpkg` | 2,775,040 B（raw 8,372,384 B，xz 2,763,116 B） | `017ec9faff9029dd5fd65efdaec4ad4416091c658ad89e00b86acbeb635f4caa` |
+| `linuxbox-arm64.rpkg`（统一） | **4,771,840 B（4.55 MiB）**（raw 12,517,536 B，xz 4,750,992 B 38.0%） | `0ad077cbe351fbd6e0453da8688273199a9102561d3102f1daa71e4208f5ac82` |
+| `linuxbox-amd64.rpkg`（统一） | 5,703,680 B（raw 13,848,736 B，xz 5,691,140 B 41.1%） | `8c583e1b867104d65a25ad201bc65f26c7d88ae81787263a63624cc97f70c3f5` |

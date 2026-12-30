@@ -1142,3 +1142,37 @@ func TestAPIStaticAndFrontendCSP(t *testing.T) {
 		t.Errorf("未知静态文件状态码=%d want 404", rec.Code)
 	}
 }
+
+// ---------------- 存储空间下限（1G） ----------------
+
+func TestMinStorageGuard(t *testing.T) {
+	err := checkMinStorage("/mnt/usb/dev-env", 300*1024, true)
+	if err == nil {
+		t.Fatal("可用空间 300 MB 应被拒绝安装")
+	}
+	for _, want := range []string{"存储空间小于 1G", "不能安装", "300 MB", "U 盘", "扩容"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("提示文案缺少 %q：%s", want, err.Error())
+		}
+	}
+	if !strings.Contains(err.Error(), "/mnt/usb/dev-env") {
+		t.Errorf("提示文案应包含安装目录：%s", err.Error())
+	}
+	if err := checkMinStorage("/mnt/usb/dev-env", minStorageKB, true); err != nil {
+		t.Errorf("恰好 1G 应放行：%v", err)
+	}
+	if err := checkMinStorage("/mnt/usb/dev-env", minStorageKB*2, true); err != nil {
+		t.Errorf("大于 1G 应放行：%v", err)
+	}
+	if err := checkMinStorage("/mnt/usb/dev-env", 0, false); err != nil {
+		t.Errorf("无法获取空间信息时应放行：%v", err)
+	}
+	if err := checkMinStorage("/mnt/usb/dev-env", 0, true); err == nil || !strings.Contains(err.Error(), "0 MB") {
+		t.Errorf("0 可用应拒绝并提示 0 MB：%v", err)
+	}
+	if runtime.GOOS != "linux" {
+		if kb, ok := availKBAtPath("/opt/dev-env"); ok || kb != 0 {
+			t.Errorf("非 Linux 下 availKBAtPath = (%d, %v)，应为 (0, false)", kb, ok)
+		}
+	}
+}

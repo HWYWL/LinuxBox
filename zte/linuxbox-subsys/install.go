@@ -111,6 +111,12 @@ func (e *Engine) StartInstall(req InstallRequest) (string, error) {
 	if !hasCmd("udhcpc") {
 		return "", errors.New("缺少 udhcpc（busybox 应自带），无法为子系统获取独立 IP")
 	}
+	// 安装前先确认目标存储可用空间大于 1G，不足则直接拒绝并提示扩容（如插入 U 盘）。
+	if availKB, ok := e.targetAvailKB(req, sub); ok {
+		if err := checkMinStorage(availKB, true); err != nil {
+			return "", err
+		}
+	}
 
 	now := time.Now().Unix()
 	j := &Job{
@@ -666,6 +672,10 @@ func (t *installTask) checkSpace() error {
 	_, freeKB := fsSpaceKB(t.dataDir)
 	if freeKB < 0 {
 		freeKB = 0
+	}
+	// 小于 1G 时按统一文案拒绝安装（提示可插入 U 盘等存储介质扩容）。
+	if err := checkMinStorage(freeKB, true); err != nil {
+		return err
 	}
 	oldMB := int64(0)
 	if isExecutable(filepath.Join(t.rootfs, "bin", "sh")) {

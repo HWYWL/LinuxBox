@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1552,5 +1553,48 @@ func TestHTTPJobRunningConflict(t *testing.T) {
 	code, m, _ := doReq(t, srv.Handler(), "POST", "/api/install", map[string]any{"os": "alpine", "ver": "3.22.8"})
 	if code != 409 || m["error"] != "already_running" {
 		t.Errorf("并发安装 = %d %v", code, m)
+	}
+}
+
+// ---------------- 存储空间下限（1G） ----------------
+
+func TestStorageTooSmallGuard(t *testing.T) {
+	err := checkMinStorage(512*1024, true)
+	if err == nil {
+		t.Fatal("可用空间 512 MB 应被拒绝安装")
+	}
+	if !errors.Is(err, errBadRequest) {
+		t.Errorf("错误应映射为 400 bad_request：%v", err)
+	}
+	for _, want := range []string{"存储空间小于 1G", "不能安装", "512 MB", "U 盘", "扩容"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("提示文案缺少 %q：%s", want, err.Error())
+		}
+	}
+	if strings.HasPrefix(err.Error(), "bad_request") {
+		t.Errorf("展示文案不应带错误码前缀：%s", err.Error())
+	}
+	if err := checkMinStorage(minStorageKB, true); err != nil {
+		t.Errorf("恰好 1G 应放行：%v", err)
+	}
+	if err := checkMinStorage(minStorageKB*4, true); err != nil {
+		t.Errorf("大于 1G 应放行：%v", err)
+	}
+	if err := checkMinStorage(0, false); err != nil {
+		t.Errorf("无法获取空间信息时应放行：%v", err)
+	}
+	if err := checkMinStorage(0, true); err == nil || !strings.Contains(err.Error(), "0 MB") {
+		t.Errorf("0 可用应拒绝并提示 0 MB：%v", err)
+	}
+
+	// diskAvailKB：未挂载分区用总容量，已挂载分区优先实时剩余空间（非 Linux 回退 FreeKB），nil 安全
+	if _, ok := diskAvailKB(nil); ok {
+		t.Error("nil 磁盘不应给出可用空间")
+	}
+	if kb, ok := diskAvailKB(&Disk{Kind: "unmounted", SizeKB: 300 * 1024, FreeKB: -1}); !ok || kb != 300*1024 {
+		t.Errorf("未挂载分区应取总容量：(%d, %v)", kb, ok)
+	}
+	if kb, ok := diskAvailKB(&Disk{Kind: "mounted", Mount: "/mnt/nonexistent-lbx", FreeKB: 2048 * 1024}); !ok || kb < 2048*1024 {
+		t.Errorf("已挂载分区可用空间异常：(%d, %v)", kb, ok)
 	}
 }

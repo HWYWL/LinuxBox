@@ -41,6 +41,7 @@ zte/linuxbox-runtime/
 ├── download.go             # 候选地址（镜像优先 → 官方/加速源）、流式下载进度、SHA256 校验、换源重试
 ├── extract.go              # tar.gz/tar.xz/zip 解压（strip、权限、软/硬链、拒绝路径穿越）、内嵌资源解压
 ├── disks.go                # /proc/mounts 解析与候选磁盘筛选（同原版 detect.sh 规则）、自定义目标并入
+├── storage.go              # 存储空间下限（1G）校验：可用空间探测与「插入 U 盘扩容」提示文案
 ├── sys_linux.go / sys_other.go  # Statfs、可写判断、进程组/取消（Windows 开发占位）
 ├── run.go                  # Serve(ctx, getenv)：加载配置 → HTTP 服务 → ctx 取消时先停任务再退出（独立插件与单进程共用）
 ├── cmd/linuxbox-runtime/main.go  # 独立插件薄入口（package main：日志前缀、信号后调用 runtimeenv.Serve）
@@ -102,7 +103,8 @@ zte/linuxbox-runtime/
 
 - 日志文件 `${状态目录}/install.log`（每任务截断重写），进度文件 `${状态目录}/progress.json`（原子重命名写入）：`{running,comp,stage,pct,bytes,detail,idx,total,overall,done,failed,list}`，`overall = ((idx-1)+pct/100)/total*100`。阶段：`prep / download / verify / extract / config / toolchain / link / skip / done / fail / stop`。
 - 结束时日志追加 `__RTENV_DONE__ rc=<0|1|130>`：`0` 全部完成、`1` 存在失败组件或致命错误（如空间不足）、`130` 手动停止（已完成组件保留，可续装）。
-- 任务开始前校验：目标目录合法、组件名合法且非空、空间 ≥ 各组件 `size_mb` 之和（不足直接 `fail`，不开始下载）；随后确保 xz 可用（缺则尝试 apk/opkg 安装 `xz`/`xz-utils`）。
+- 任务开始前校验：目标目录合法、组件名合法且非空、**目标所在存储可用空间大于 1G**、空间 ≥ 各组件 `size_mb` 之和（不足直接 `fail`，不开始下载）；随后确保 xz 可用（缺则尝试 apk/opkg 安装 `xz`/`xz-utils`）。
+- **存储空间下限（1G）**：`POST /api/install` 启动前与任务入口各校验一次目标位置所在文件系统可用空间，小于 1G 时直接拒绝并提示「存储空间小于 1G，不能安装（<目标> 当前可用 N MB）。请插入 U 盘等存储介质扩容，或更换安装位置后重试。」——界面立即提示，不创建目录/临时文件、不启动任务、不改写设置；界面磁盘下拉为空时也提示「未检测到可用磁盘（存储空间需大于 1G，可插入 U 盘等存储介质扩容）」。非 Linux 平台无法读取 Statfs 时跳过该校验。
 - 每个组件流程：步骤标题 → 跳过/切换判断（同版本且非覆盖 → `skip`；版本不同仅记录「下载成功后才删除旧目录」）→ 镜像优先的候选地址逐个下载（流式进度、SHA256 不通过或不可用则换下一个源）→ 清理旧目录（`overwrite` 模式或版本切换）→ 解压 → 配置（pip.conf / npmrc / go env / rust 配置 / php.ini 与包装脚本）→ 自检 → 标记 `.rtenv-version` → 建软链。
 - 收尾 `ensureLinks()` 补齐缺失的软链（Rust 额外检查 `rust-lld`；`links=true` 且无 `cc` 时提供 `/usr/libexec/runtime-installer/cc` 垫片仅用于 rustc 链接，不覆盖真实编译器）与 `syncProfile()` 生成环境文件（PATH 顺序与原版一致：zig → php → luajit → bun → deno → java → cargo → go-path → go → nodejs → python；`links=false` 时 `<target>/bin` 在最前，并追加 `GOROOT/GOPATH/GOENV/RUSTUP_HOME/CARGO_HOME/JAVA_HOME/ZIG_GLOBAL_CACHE_DIR/DENO_DIR/BUN_INSTALL/PHPRC`）。
 - 停止：`context.Cancel` + 杀进程组（含 `rustup-init`、`xz` 等子进程），删除 `<target>/.rtdl` 临时目录。
@@ -134,15 +136,15 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 | 项 | 大小 |
 |---|---|
 | 原始二进制（内嵌本架构 glibc 兼容层与 LuaJIT、web 与图标；arm64 仅含 aarch64 资源） | 8,913,056 B |
-| xz 压缩后 | 3,772,332 B（42.3%） |
-| `linuxbox-runtime-arm64.rpkg` | **3,778,560 B**，sha256 `87bf9d01e1e3bea1f9f86736bd9c9b6b2fdcfcdae7d0f3ca7f60e8a5bd07928f` |
-| `linuxbox-runtime-amd64.rpkg`（仅内嵌 x86_64 资源，amd64 本地联调用） | 4,556,800 B（原始 9,941,152 B，xz 4,549,324 B 45.8%），sha256 `b40de86abbca3be00082d1022fdf57383f57a828f064cebf4d06e0d02c3b6372` |
+| xz 压缩后 | 3,773,816 B（42.3%） |
+| `linuxbox-runtime-arm64.rpkg` | **3,788,800 B**，sha256 `8e1bc4a6e7097640461be2e4ae1f44a476cb72eca22d9d508df42ea206b96381` |
+| `linuxbox-runtime-amd64.rpkg`（仅内嵌 x86_64 资源，amd64 本地联调用） | 4,556,800 B（原始 9,941,152 B，xz 4,549,832 B 45.8%），sha256 `42fc35084b801c56f2649c3be3dcbf19c1fe2a3b602a3539efdc0543f658e2f2` |
 
 > 相比原版（shell 脚本 + 外部下载 glibc/luajit 包），插件把 LuaJIT（约 0.5 MB）与 Deno 的 glibc 兼容层（约 3.3 MB）直接内嵌，离线即可装 LuaJIT、Deno 只差官方二进制本身。内嵌资源按构建目标架构裁剪（`assets_linux_<arch>.go`）：arm64 包不再携带 x86_64 的 glibc/LuaJIT/libgcc_s（原始二进制 −2,031,616 B，rpkg −1,904,640 B）。
 
 ## 测试与验证
 
-- **Go 单测**（`go test ./...`，**19 项 PASS**，`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净）：清单/顺序/默认版本/`Pick` 回退、版本清单归档、各组件各架构候选地址规则（镜像优先、gh-proxy、rsproxy）、目标目录校验、单位换算、日志尾部截取与进度字段清洗、`/proc/mounts` 解析与磁盘筛选/排序/自定义目标并入、`settings.json` 读写与损坏忽略、tar 解压 strip/权限/路径穿越拒绝、内嵌资源完整性与按架构裁剪（arm64 只含 aarch64 归档且不含 x86_64、x86_64 含 libgcc_s，归档可读可解）、php.ini 与包装脚本、环境文件与分组卸载、Rust 辅助函数（`isHex64`/`findRustToolchain`）、API（health/meta/detect/status/log、version/mirror 持久化联动、install 参数与目标校验、405/Allow、409 already_running/busy/not_running、并发、静态资源与前端 CSP 约束）。
+- **Go 单测**（`go test ./...`，**20 项 PASS**，`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净）：清单/顺序/默认版本/`Pick` 回退、版本清单归档、各组件各架构候选地址规则（镜像优先、gh-proxy、rsproxy）、目标目录校验、单位换算、日志尾部截取与进度字段清洗、`/proc/mounts` 解析与磁盘筛选/排序/自定义目标并入、`settings.json` 读写与损坏忽略、tar 解压 strip/权限/路径穿越拒绝、内嵌资源完整性与按架构裁剪（arm64 只含 aarch64 归档且不含 x86_64、x86_64 含 libgcc_s，归档可读可解）、php.ini 与包装脚本、环境文件与分组卸载、Rust 辅助函数（`isHex64`/`findRustToolchain`）、API（health/meta/detect/status/log、version/mirror 持久化联动、install 参数与目标校验、405/Allow、409 already_running/busy/not_running、并发、静态资源与前端 CSP 约束）、存储空间下限（<1G 拒绝且文案含「存储空间小于 1G / 不能安装 / 当前可用 N MB / U 盘 / 扩容」，恰好 1G 与 >1G 放行，无法获取空间时放行）。
 - **设备 E2E**（`Temp/lbx_rt_e2e.py`，ImmortalWrt 25.12 aarch64，隔离目录 `/mnt/mmcblk0p6/lbx-rt-e2e`，**168/168 PASS**，总耗时 **241.9 s**）：
 
 | 范围 | 实测内容 |
@@ -152,7 +154,7 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 | 内置与隔离模式 | `LBX_RUNTIME_TARGET=env` + `system_links:false`：自定义目录并入候选；LuaJIT 内置包安装（`luajit -e "print(6*7)"`=42、包装脚本带自带 `libluajit`、软链落 `<target>/bin`、`env.sh` 首行 PATH 前缀正确）；不触碰 `/etc/profile.d`、`/etc/pip.conf`、`/root/.cargo|.rustup` |
 | 真实下载安装 | PHP 8.5.8（官方源，自检 `php -r`，`PHPRC` 包装与 `php.ini`）；Python 3.13.18（进度采样 `download/extract`、修正 5 个含 `realpath` 包装脚本、`pip.conf` 阿里源、四个软链、`pip3 --version`）；Node v26.14.0（`node -e` 计算、`npmrc` npmmirror、`npm --version`）；Go 1.27.4（`go env` 落盘 GOPATH/GOCACHE/GOPROXY 等 6 项、`env.sh` 导出 `GOROOT/GOPATH/GOENV`）；Deno 2.9.8（走本地 HTTP 镜像 + 内置 glibc 兼容层真实执行 `deno eval`）；Bun 1.4.5（镜像 + `bun --version` + `BUN_INSTALL`）；Java 8（镜像缺包自动回退 Azul 官方源，`java -version` 含 `1.8.0_514`，切到 25 后 `match=false`、切回 8 恢复）；PHP 8.2.32（镜像包校验不符 → 换源成功，版本切换 `8.5.8→8.2.32` 且日志含切换提示，`status` 版本/`latest`/`match` 一致，再切回 8.5） |
 | 策略与卸载 | `skip` 跳过已装同版本并计入完成、`overwrite` 清旧目录重装；卸载 `php/bun/luajit` 后目录、软链、`env.sh` 均清理；卸载后 `/usr/bin` 快照恢复 |
-| 长任务与异常 | Rust 任务进入 `toolchain` 阶段后 `POST /api/stop`：日志 `rc=130`、`任务已手动停止（rc=130）`、`progress.stage=stop`、`rustup-init` 无残留、`.rtdl` 已清理；运行中并发 `install` 返回 409 `already_running`、`uninstall` 返回 409 `busy`；300 MB tmpfs 目标空间不足：安装 `rust,zig,go` 直接 `rc=1`，日志「空间不足：需要 1562 MB」，不进入下载；卸载 `rust` |
+| 长任务与异常 | Rust 任务进入 `toolchain` 阶段后 `POST /api/stop`：日志 `rc=130`、`任务已手动停止（rc=130）`、`progress.stage=stop`、`rustup-init` 无残留、`.rtdl` 已清理；运行中并发 `install` 返回 409 `already_running`、`uninstall` 返回 409 `busy`；300 MB tmpfs 目标盘（可用 <1G）：安装 `rust,zig,go` 时 `POST /api/install` 直接返回 400「存储空间小于 1G，不能安装（<目标> 当前可用约 299 MB）。请插入 U 盘等存储介质扩容…」，不创建 `.rtdl`、不写安装日志、不启动任务、不改写 `last_target`；卸载 `rust` |
 | 持久化与重载 | `POST /api/mirror` 保存（去尾斜杠）、`settings.json` 仅写显式改动项（`java_ver/php_ver/mode/last_target`），清除镜像后 `mirror` 键移除；SIGTERM 重启后重载 `sel`（java=8/php=85）、已装状态与 `links:false`，并可直接运行已装 Python/Node |
 | 系统接入模式 | `system_links:true` + 另一目标目录：LuaJIT 安装写入 `/etc/profile.d/runtime-installer.sh`、`/usr/bin/luajit` 指向目标目录、全局命令可执行；卸载后 `/usr/bin/luajit` 移除、环境文件重写为 `PATH="$PATH"` |
 | 清理 | 结束后恢复 `/etc/profile.d/runtime-installer.sh` 备份、删除测试目录与临时文件；`/usr/bin` 软链、`/etc/pip.conf` 与快照一致，无残留进程/监听 |

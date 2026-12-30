@@ -279,7 +279,7 @@
       state.path = diskTarget(want);
     } else {
       clearNode(selEl);
-      var o2 = mk('option', null, '未检测到可用磁盘');
+      var o2 = mk('option', null, '未检测到可用磁盘（存储空间需大于 1G，可插入 U 盘等存储介质扩容）');
       o2.value = '';
       selEl.appendChild(o2);
       selEl.disabled = true;
@@ -292,7 +292,7 @@
   function updateTargetHint() {
     var el = $('rt-target');
     if (!el) return;
-    el.textContent = state.path ? ('将安装到 ' + state.path) : '未检测到可用磁盘';
+    el.textContent = state.path ? ('将安装到 ' + state.path) : '未检测到可用磁盘（存储空间需大于 1G，可插入 U 盘等存储介质扩容）';
   }
 
   function updateLinksHint() {

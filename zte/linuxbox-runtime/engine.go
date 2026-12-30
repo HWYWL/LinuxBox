@@ -655,6 +655,13 @@ func (e *Engine) StartJob(target string, comps []string, mode string) (string, e
 		e.mu.Unlock()
 		return "", errAlreadyRunning
 	}
+	// 安装前先确认目标位置所在存储介质可用空间大于 1G，不足则直接拒绝并提示扩容。
+	if availKB, ok := availKBAtPath(target); ok {
+		if err := checkMinStorage(target, availKB, true); err != nil {
+			e.mu.Unlock()
+			return "", err
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	j := &jobState{
 		done:    make(chan struct{}),
@@ -813,6 +820,13 @@ func (t *task) run() {
 	if t.ctx.Err() != nil {
 		t.finalizeStop()
 		return
+	}
+	// 存储空间小于 1G 时不能安装（如安装位置刚被写满或挂载了更小的分区），提示扩容方式后直接结束。
+	if availKB, ok := availKBAtPath(t.target); ok {
+		if err := checkMinStorage(t.target, availKB, true); err != nil {
+			t.finalizeFatal(err.Error())
+			return
+		}
 	}
 	if err := os.MkdirAll(t.target, 0o755); err != nil {
 		t.finalizeFatal("无法创建目录：" + t.target + " (" + err.Error() + ")")
