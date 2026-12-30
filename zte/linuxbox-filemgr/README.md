@@ -12,7 +12,8 @@ zte/linuxbox-filemgr/
 ├── manifest.json        # RPKG 清单（id=linuxbox-filemgr，arch=arm64，entry_mode=xz_runtime，web_ui.auto_port）
 ├── ui-schema.json       # 宿主配置表单（start_path / show_hidden / max_edit_kb / readonly）
 ├── assets/icon.svg      # 插件图标
-├── main.go              # 进程入口、信号处理、优雅退出
+├── run.go               # Serve(ctx, getenv)：服务入口（加载配置 / HTTP 服务 / 优雅退出），独立插件与单进程共用
+├── cmd/linuxbox-filemgr/main.go  # 独立插件薄入口（package main：日志前缀、信号后调用 filemgr.Serve）
 ├── config.go            # RPKG_* 环境变量 + ${RPKG_CONFIG_DIR}/main.json
 ├── server.go            # HTTP 路由、JSON API、上传/下载、静态前端
 ├── search.go            # 递归文件名搜索（子串/通配符、扫描/超时上限、跳过虚拟文件系统）
@@ -89,7 +90,7 @@ python build.py --arch amd64 # 仅用于本地/容器联调
 
 ```bash
 # 1) 直接跑（Windows/Linux 均可，仅调试；Linux 上才有 statfs 容量）
-go run .            # 默认 127.0.0.1:19120
+go run ./cmd/linuxbox-filemgr   # 默认 127.0.0.1:19120
 # 可用环境变量：LBX_LISTEN / LBX_START_PATH / LBX_MAX_EDIT_KB / RPKG_ADMIN_PORT / RPKG_USB_DATA_DIR ...
 
 # 2) 模拟 ZTEPlus 宿主：解包 .rpkg，设 RPKG_* 环境变量后启动解出的二进制
@@ -102,7 +103,7 @@ RPKG_ADMIN_PORT=19120 RPKG_PKG_DIR=$PWD/pkg RPKG_CONFIG_DIR=$PWD/cfg RPKG_USB_DA
 - **Go 测试**：`go test ./...`（保护规则、上传文件名清洗、目录排序分页、配置解析、全部 HTTP 接口的增删改查/冲突/只读/二进制/超大文件，以及搜索命中/通配符/截断、ZIP 与 tar.gz 生成与内容、批量下载、解压、恶意 zip 路径穿越跳过、大小与条目上限；v0.3.0 新增 chmod 解析/往返/接口与保护、图片预览白名单/头/CSP/超大、7z 与 RAR4/RAR5 解压/加密/损坏用例）。
 - **设备 E2E**（2026-12-29，ImmortalWrt 25.12 aarch64 测试机，`/tmp/lbx-fm` 模拟宿主）：**104/104 PASS** —— 包括 `.rpkg` 经 BusyBox `tar -xf` 解包、`xz -t` 校验、二进制独立启动监听 `127.0.0.1:19120`、全部接口、搜索（递归/通配符/截断/错误分支）、ZIP 与 tar.gz 压缩产物校验、解压（默认目录/覆盖冲突/tar.gz/恶意 zip 路径穿越跳过/415/403）、批量下载流式 ZIP 内容校验、只读模式下 archive/extract 拒绝与只读下预览仍可用、`main.json` 生效；v0.3.0 新增 `/api/preview`（200 + sha256 一致 + `inline` + `nosniff` + CSP sandbox、415/404/400）、`/api/chmod`（`modeNum` 回读、`600`/数字 `755`/目录 `0750` 经 `ls -l` 校验、`999`→400 `bad_mode`、`/etc`→403、符号链接→400 `unsupported`、只读→403）、7z / RAR4 / RAR5 解压产物与空目录校验、4 个加密包→415 `encrypted`、损坏 7z/RAR→415 `bad_archive`。
 - **前端 UI 冒烟**（Playwright + Edge，模拟 `/api/v1/rpkg-ui/linuxbox-filemgr/` 反代前缀并接入真实 `theme.css`/`bridge.js`）：**102/102 PASS**，覆盖进入目录、新建/编辑/保存、脏数据拦截、重命名冲突、多文件上传与覆盖确认、选择条不引起列表位移、批量删除、搜索（结果相对路径、打开编辑、无匹配、返回目录）、压缩所选、批量下载 ZIP、解压与覆盖确认、亮/暗主题；v0.3.0 新增权限弹窗（复选框与八进制联动、非法输入拦截、保存后列表刷新）、图片预览（`naturalWidth×naturalHeight` 与 `360×180` 信息、经反代前缀加载、Esc/按钮关闭）、7z 与 RAR 行内解压。
-- 实测：`linuxbox-filemgr-arm64.rpkg` **2,519,040 B**（未压缩 tar；原始二进制 8,192,160 B，xz 后 2,509,436 B，30.6%；相比 v0.2.0 的 2.10 MB 增加约 0.42 MB，来自 7z/RAR 解码依赖）；全量接口压测后 VmRSS ≈ **14.0 MB**（`memory_mb: 32` 余量充足）。
+- 实测：`linuxbox-filemgr-arm64.rpkg` **2,519,040 B**（未压缩 tar；原始二进制 8,257,696 B，xz 后 2,512,224 B，30.4%，sha256 `c52fd1125b33fd484f33f23286c2e7e770b0610295dfeb7b54ecf75f632c6812`；（v0.3.0 单进程改造后重测）相比 v0.2.0 的 2.10 MB 增加约 0.42 MB，来自 7z/RAR 解码依赖）；全量接口压测后 VmRSS ≈ **14.0 MB**（`memory_mb: 32` 余量充足）。
 
 ## 尚未包含（后续迭代）
 

@@ -28,7 +28,6 @@ type Config struct {
 	StorageTier string // RPKG_STORAGE_TIER
 	HostVersion string // RPKG_HOST_VERSION
 	PluginVer   string // RPKG_VERSION（ZTEPlus 注入）
-	BinDir      string // LBX_SUITE_BIN_DIR：本地联调覆盖，直接使用该目录下的子模块二进制
 }
 
 func envTrim(k string) string { return strings.TrimSpace(os.Getenv(k)) }
@@ -55,7 +54,6 @@ func loadConfig() Config {
 		StorageTier: envTrim("RPKG_STORAGE_TIER"),
 		HostVersion: envTrim("RPKG_HOST_VERSION"),
 		PluginVer:   firstNonEmpty(envTrim("RPKG_VERSION"), buildVersion),
-		BinDir:      envTrim("LBX_SUITE_BIN_DIR"),
 	}
 
 	// 宿主经 web_ui.auto_port 注入 RPKG_ADMIN_PORT；本地调试可用 LBX_LISTEN 覆盖。

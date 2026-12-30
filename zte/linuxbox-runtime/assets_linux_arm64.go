@@ -1,6 +1,6 @@
 //go:build linux && arm64
 
-package main
+package runtimeenv
 
 import "embed"
 

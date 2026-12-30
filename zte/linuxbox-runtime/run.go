@@ -1,25 +1,19 @@
-package main
+package runtimeenv
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 )
 
-// buildVersion 由构建脚本通过 -ldflags "-X main.buildVersion=..." 注入。
-var buildVersion = "0.1.0"
-
-func main() {
-	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
-	log.SetPrefix("[" + pluginID + "] ")
-
-	cfg := loadConfig()
+// Serve 启动运行环境模块的 HTTP 服务，并阻塞直到 ctx 取消或服务异常退出。
+// getenv 用于读取宿主环境：独立运行时传 os.Getenv；单进程合并模式由主插件按模块注入隔离的环境。
+func Serve(ctx context.Context, getenv func(string) string) error {
+	cfg := loadConfigFrom(getenv)
 	eng := newEngine(cfg)
 	srv := NewServer(cfg, eng)
 	httpSrv := &http.Server{
@@ -27,26 +21,30 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
-		log.Fatalf("监听 %s 失败: %v", cfg.Listen, err)
+		return fmt.Errorf("监听 %s 失败: %w", cfg.Listen, err)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	log.Printf("已启动 version=%s listen=%s arch=%s links=%v target=%q state=%s",
 		buildVersion, cfg.Listen, eng.arch, cfg.SystemLinks, cfg.TargetDir, eng.stateDir)
 
+	serveErr := make(chan error, 1)
 	go func() {
-		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		err := httpSrv.Serve(ln)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("HTTP 服务异常退出: %v", err)
-			stop()
+			serveErr <- err
+			return
 		}
+		serveErr <- nil
 	}()
 
-	<-ctx.Done()
+	var runErr error
+	select {
+	case <-ctx.Done():
+	case runErr = <-serveErr:
+	}
 	// 先中止可能仍在运行的安装任务（杀掉子进程组并写回 stop 状态），再关闭 HTTP。
 	if eng.running() {
 		if msg, err := eng.StopJob(); err == nil {
@@ -56,5 +54,5 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
-	log.Printf("已停止")
+	return runErr
 }

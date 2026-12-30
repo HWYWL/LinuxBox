@@ -1,4 +1,4 @@
-package main
+package filemgr
 
 import (
 	"encoding/json"
@@ -47,8 +47,6 @@ type mainJSON struct {
 	ReadOnly   *bool   `json:"readonly"`
 }
 
-func envTrim(k string) string { return strings.TrimSpace(os.Getenv(k)) }
-
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if v != "" {
@@ -58,7 +56,11 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func loadConfig() (Config, error) {
+func loadConfig() (Config, error) { return loadConfigFrom(os.Getenv) }
+
+// loadConfigFrom 与 loadConfig 相同，但从传入的 getenv 读取环境变量（单进程合并模式下按模块隔离宿主环境）。
+func loadConfigFrom(getenv func(string) string) (Config, error) {
+	envTrim := func(k string) string { return strings.TrimSpace(getenv(k)) }
 	cfg := Config{
 		PkgDir:      envTrim("RPKG_PKG_DIR"),
 		ConfigDir:   envTrim("RPKG_CONFIG_DIR"),

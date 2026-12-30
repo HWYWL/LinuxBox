@@ -1,27 +1,21 @@
-package main
+package terminal
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 )
 
-// buildVersion 由构建脚本通过 -ldflags "-X main.buildVersion=..." 注入。
-var buildVersion = "0.1.0"
-
-func main() {
-	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
-	log.SetPrefix("[" + pluginID + "] ")
-
-	cfg, err := loadConfig()
+// Serve 启动终端模块的 HTTP/WebSocket 服务与空闲清理器，并阻塞直到 ctx 取消或服务异常退出。
+// getenv 用于读取宿主环境：独立运行时传 os.Getenv；单进程合并模式由主插件按模块注入隔离的环境。
+func Serve(ctx context.Context, getenv func(string) string) error {
+	cfg, err := loadConfigFrom(getenv)
 	if err != nil {
-		log.Fatalf("配置加载失败: %v", err)
+		return fmt.Errorf("配置加载失败: %w", err)
 	}
 
 	mgr := NewManager(cfg)
@@ -32,28 +26,32 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
-		log.Fatalf("监听 %s 失败: %v", cfg.Listen, err)
+		return fmt.Errorf("监听 %s 失败: %w", cfg.Listen, err)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	log.Printf("已启动 version=%s listen=%s enabled=%v pty=%v shells=%v default_shell=%q max_sessions=%d idle_timeout=%ds font=%d scrollback=%d",
 		buildVersion, cfg.Listen, cfg.Enabled, ptySupported(), srv.shells, srv.defaultShell,
 		cfg.MaxSessions, cfg.IdleTimeoutS, cfg.FontSize, cfg.Scrollback)
 
 	go mgr.RunJanitor(ctx)
+	serveErr := make(chan error, 1)
 	go func() {
-		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		err := httpSrv.Serve(ln)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("HTTP 服务异常退出: %v", err)
-			stop()
+			serveErr <- err
+			return
 		}
+		serveErr <- nil
 	}()
 
-	<-ctx.Done()
+	var runErr error
+	select {
+	case <-ctx.Done():
+	case runErr = <-serveErr:
+	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	closed := make(chan struct{})
@@ -66,5 +64,5 @@ func main() {
 	case <-closed:
 	case <-time.After(4 * time.Second):
 	}
-	log.Printf("已停止")
+	return runErr
 }

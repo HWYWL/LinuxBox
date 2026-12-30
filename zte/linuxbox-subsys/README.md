@@ -2,7 +2,7 @@
 
 把原版 LinuxBox（`main` 分支）的「子系统」能力——`usr/sbin/linuxbox` + `usr/libexec/linuxbox/install.sh` + LuCI 子系统页面——按 ZTEPlus 插件生态重写：**纯 Go 标准库零第三方依赖**的后端负责发行版下载校验、解压切换 rootfs、`netns + veth + udhcpc` 独立 IP、SSH/密码/主机名、cgroup v2 资源限制、开机自启项、快照备份与多子系统管理，内嵌原生前端（无外部资源、无内联脚本），打成 RPKG 插件包。**不依赖 LuCI / uci / opkg（同时兼容 apk 与 opkg）**。在统一插件 `linuxbox` 中作为第六个标签「子系统」（key = `subsys`）运行，也可独立安装。
 
-> 状态：Go 单测（`go test ./...` 17 项全过）与 OpenWrt aarch64 测试机设备 E2E（192/192）、统一插件 E2E（88/88）与 Playwright UI 冒烟（92/92）均已通过；尚未在真实中兴原厂固件的 ZTEPlus 宿主里安装验证（本机无真机）。
+> 状态：Go 单测（`go test ./...` 17 项全过）与 OpenWrt aarch64 测试机设备 E2E（192/192）、统一插件（v1.3.0 单进程）E2E（91/91）与 Playwright UI 冒烟（92/92）均已通过；尚未在真实中兴原厂固件的 ZTEPlus 宿主里安装验证（本机无真机）。
 
 ## 功能一览
 
@@ -40,7 +40,8 @@ zte/linuxbox-subsys/
 ├── autostart.go            # 自启项增删改查、依赖等待、顺序执行与常驻守护循环、自启日志
 ├── limits.go               # cgroup v2 资源限制创建与生效值读取
 ├── job.go                  # 安装任务状态机、日志与持久化（job.json / job.log）
-├── main.go                 # 入口：加载配置 → HTTP 服务 → 开机自启 → SIGINT/SIGTERM 优雅退出
+├── run.go                  # Serve(ctx, getenv)：加载配置 → HTTP 服务 → 开机自启 → ctx 取消时停任务并退出（独立插件与单进程共用）
+├── cmd/linuxbox-subsys/main.go  # 独立插件薄入口（package main：日志前缀、信号后调用 subsys.Serve）
 ├── server.go               # API 路由、参数校验、静态资源（内嵌 web）
 ├── server_test.go          # Go 单测（17 项）
 ├── web/                    # 内嵌前端：index.html / style.css / app.js（无 innerHTML、无内联脚本）
@@ -149,16 +150,16 @@ python build.py              # 默认 arm64 → dist/linuxbox-subsys-arm64.rpkg
 python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器联调）
 ```
 
-流程：`CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.buildVersion=<version>"` → xz（`--lzma2=dict=2MiB --check=crc32`）→ 未压缩 USTAR tar 打入 `manifest.json / ui-schema.json / assets/icon.svg / bin/linuxbox-subsys.xz`。
+流程：`CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X github.com/HWYWL/LinuxBox/zte/linuxbox-subsys.buildVersion=<version>" ./cmd/linuxbox-subsys` → xz（`--lzma2=dict=2MiB --check=crc32`）→ 未压缩 USTAR tar 打入 `manifest.json / ui-schema.json / assets/icon.svg / bin/linuxbox-subsys.xz`。
 
 ### 当前产物（arm64）
 
 | 项 | 大小 |
 |---|---|
 | 原始二进制（内嵌前端、图标、udhcpc 脚本与镜像目录） | 7,733,408 B |
-| xz 压缩后 | 2,338,000 B（30.2%） |
-| `linuxbox-subsys-arm64.rpkg` | **2,344,960 B**，sha256 `9c1a6ef73d3a3b7f96440c8808eecd9fc565c1e1e24e67eb701f4efa04b497c2` |
-| `linuxbox-subsys-amd64.rpkg` | 2,764,800 B（原始 8,327,328 B，xz 2,753,352 B 33.1%），sha256 `f24a8ac5f93bb25de86d6e1a4472783fde2f824e1959d0eb7d7ca9c826e383ec`，仅用于本地/容器联调 |
+| xz 压缩后 | 2,340,088 B（30.3%） |
+| `linuxbox-subsys-arm64.rpkg` | **2,355,200 B**，sha256 `013f04f3e550b39a51beb69ead7cc2f9595b301c1e1886036d819b8b697b6282` |
+| `linuxbox-subsys-amd64.rpkg` | 2,764,800 B（原始 8,351,904 B，xz 2,753,052 B 33.0%），sha256 `f1b460f5f7e7283e2949b1f3bebe7e3c9eb3fe28fc904b8c12cf30c01ebf4db1`，仅用于本地/容器联调 |
 
 ## 测试与验证
 
@@ -182,8 +183,8 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 | 模块重启与自启 | `SIGTERM` 后日志含「已停止」且 rootfs 数据保留；以 `autostart=true` 重启后 35 s 内自动拉起子系统、IP 可用、自启项执行、日志含「开机自启：拉起子系统 linuxbox」、`job.json` 恢复 `done/ok`；再次 `SIGTERM` 后子系统独立存活（netns 与 SSH 仍可用）；第三次启动识别到运行中实例并跳过重复启动 |
 | 清理核对 | 测试后 netns 列表、uci 校验和、原版目录与 `/opt/linuxbox` 列表与快照一致；无残留 `linuxbox-subsys` 进程与 `lbs-*` veth；测试目录已删除；cgroup 限制已全部取消 |
 
-- **统一插件**：`zte/linuxbox` v1.2.0 将本模块作为第六个标签「子系统」集成（`linuxbox/README.md` 记录统一插件 E2E 88/88、UI 冒烟 92/92，六模块合计 RSS 约 89 MB）。独立运行 VmRSS 实测约 9.5 MB（`memory_mb: 32` 为上限预算）。
-- **amd64 产物**：`python build.py --arch amd64` 构建通过（8,327,328 B → xz 2,753,352 B → rpkg 2,764,800 B），未在 amd64 设备实机联调。
+- **统一插件**：`zte/linuxbox` v1.3.0 将本模块作为第六个标签「子系统」以库包方式链接进单进程集成（`linuxbox/README.md` 记录统一插件 E2E 91/91、UI 冒烟 92/92，整进程 RSS 约 17.1 MB）。独立运行 VmRSS 实测约 9.5 MB（`memory_mb: 32` 为上限预算）。
+- **amd64 产物**：`python build.py --arch amd64` 构建通过（8,351,904 B → xz 2,753,052 B → rpkg 2,764,800 B），未在 amd64 设备实机联调。
 
 ## 已知限制
 

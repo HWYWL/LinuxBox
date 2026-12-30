@@ -419,3 +419,35 @@
 **评估过但未采用的方案**：① 内嵌改用 xz——实测六模块 raw 拼接 xz 后 16.54 MB（gzip 20.87 MB，理论可再省约 4.3 MB），但主进程需在路由器上自行解压 xz：Go 标准库无 xz 解码器，第三方纯 Go 解码器在 Cortex-A53 上解压 46 MB 预计需数十秒（拖慢启动且破坏主进程零依赖）；调用外部 `xz` 命令则要求宿主/固件必然带 xz，风险高；② 六个子模块合并为单一进程——可省去 5 份 Go runtime 与标准库（粗估再省 8–10 MB），但属架构级重写，会失去故障隔离、独立打包与现有测试资产，暂不做；③ 运行环境的内置 `tar.gz` 改 `tar.xz`——内置 LuaJIT/glibc 的卖点是离线且不依赖外部工具，改 xz 就要依赖系统的 xz；④ zopfli 等更强 deflate 编码——构建机无该工具、收益约 3–5% 且构建时间显著变长，暂不做。
 
 **验证**（均为裁剪后重新构建的产物）：`zte/linuxbox-runtime` `go test ./...` 19 项 PASS、`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净；`zte/linuxbox` `go test ./...` PASS；统一插件设备 E2E **88/88 PASS**；Playwright UI 冒烟 **92/92 PASS**；运行环境设备 E2E **168/168 PASS**（含内置 LuaJIT 安装执行 `print(6*7)`、Deno 经内置 glibc 兼容层真实执行）。
+
+### 8.17 架构优化：六模块合并为单进程（v1.3.0，2026-12-30）
+
+**背景**。v1.2.0 采用「主进程 + 六个子模块可执行文件」：子模块交叉编译后 gzip 内嵌进主进程（共 20.87 MB 已压缩数据，外层 xz 无法再压），启动时逐个解压到运行目录并派生六个 Go 子进程（七进程 VmRSS 合计约 86–89 MB，rpkg 21.07 MB）。原型测算表明：六份二进制合计 44.43 MB，其中绝大部分是重复的 Go runtime、标准库、net/http 与 crypto/tls；链接进同一二进制后重复部分共享，原始体积可降到约 12 MB。
+
+**改造内容**。
+
+| 层 | 改动 |
+|---|---|
+| 六个子模块 | 由 `package main` 改为库包（`dashboard / filemgr / terminal / jobs / runtimeenv / subsys`）；原 `main()` 逻辑迁入 `run.go` 的 `Serve(ctx context.Context, getenv func(string) string) error`，返回错误而非 `log.Fatalf/os.Exit`，ctx 取消时自行完成优雅退出（终端关闭全部会话、运行环境/子系统先停安装任务、任务模块等待后台收尾）；`config.go` 改为 `loadConfig()`（包 `os.Getenv`，兼容现有单测）→ `loadConfigFrom(getenv)`；新增 `version.go` 保留 `buildVersion`（ldflags 注入路径变为 `<模块导入路径>.buildVersion`）；`cmd/<模块 id>/main.go` 保留 15 行的独立入口（日志前缀、信号、调用 `Serve`），独立 rpkg 形态与全部原单测/E2E 保留 |
+| 统一插件 `zte/linuxbox` | `go.mod` 升级到 `go 1.26.0`，通过 `replace` 引用 `../linuxbox-{dashboard,filemgr,terminal,jobs,runtime,subsys}`（仅 filemgr 的 7z/RAR 依赖成为间接依赖）。`supervisor.go` 重写：`defaultModuleRunners` 把六个 `Serve` 映射为进程内入口；`Suite.Prepare` 不再解包子模块，只建目录、拆分配置、分配回环端口与反代；`Suite.watch` 在 goroutine 中调用 `Serve(runCtx, s.moduleEnv(m))`，对 panic 做 recover，异常退出/返回错误按 0.5s→5s 指数退避重启并重新轮询 `/api/health` 标记就绪；`moduleEnvMap` + `moduleEnv(m)` 以「覆盖表优先、进程环境回落」实现单进程内的按模块环境隔离（`RPKG_CONFIG_DIR/DATA_DIR/RUNTIME_DIR/USB_DATA_DIR`、`LBX_LISTEN`、`RPKG_ADMIN_PORT`、宿主透传字段），模块 `Serve` 只通过注入的 `getenv` 读配置；`/api/meta` 的模块 `pid` 在就绪时返回主进程 PID。删除 `proc_unix.go/proc_windows.go`、`embed/`、gzip 解包与 `LBX_SUITE_BIN_DIR` 覆盖。`main.go` 日志改为 `mode=inproc` |
+| 版本 | 统一插件与壳页资源版本升至 **1.3.0**；六个子模块版本号不变（0.1.0 / 文件管理 0.3.0）；`build.py` 用 `-X <各模块导入路径>.buildVersion=<模块版本>` 为每个链接进来的模块注入版本 |
+| 构建 | `zte/linuxbox/build.py` 只 `go build .` 一次（不再编译/压缩六个子模块），xz（dict=2MiB, CRC32）后打入 USTAR tar；各模块 `build.py` 改为构建 `./cmd/<模块 id>` 并更新 `-X` 路径 |
+
+**收益**。
+
+| 项 | v1.2.0（多进程） | v1.3.0（单进程） | 变化 |
+|---|---|---|---|
+| 统一 `linuxbox-arm64.rpkg` | 21,073,920 B | **4,761,600 B（4.54 MiB）** | **−16,312,320 B（−77.4%）** |
+| 主进程原始二进制 | 25,886,880 B（含六模块 gzip 内嵌） | **12,517,536 B** | −51.6% |
+| xz 压缩后 | 21,054,192 B（81.3%） | **4,742,324 B（37.9%）** | −77.5% |
+| 装包后磁盘占用 | 主进程 + 六个解压出的子模块二进制（约 44 MB，位于 tmpfs 运行目录） | 仅一个二进制（解压后约 12.5 MB） | 消除约 44 MB 运行目录写入与解压耗时 |
+| 常驻内存（VmRSS） | 87,940 kB（七进程合计） | **17,476 kB（单进程，≈17.1 MB）** | **−70,464 kB（−80.1%）** |
+| 启动耗时（至全部就绪） | 需解压 44 MB + 逐个拉起/健康检查 | 直接监听 + 六个回环健康检查 | 设备 E2E 全流程由约 1–2 分钟降到约 15 秒（含测试断言本身） |
+| 回环监听端口 | 7 个（主进程 + 六个子进程） | 7 个（同一进程内主服务 + 六个模块服务） | 不变，对外仍只暴露主端口 |
+| 版本 sha256 | `e9948d8f…9f4ed` | `9c2371531ea5dfcfb3a3edd4f5b6e69a78a7ac23b5129037ffec394c7d52fbb4` | — |
+
+**代价与取舍**：单进程后六个模块共享同一个 Go 运行时/堆，进程级致命错误（OOM、runtime fatal、被 `kill -9`）会影响全部模块，由宿主的 `restart: on_failure` 兜底；模块级 `panic` 由 `watch` 中的 `recover` 隔离并自动重启该模块（重启期间该模块返回 503/502，约 1–2 秒恢复）。模块 `Serve` 重启会重置该模块的内存态（终端会话关闭、概览历史清空、安装任务停止并写回状态），与原多进程模式下子进程重启一致。模块内部派生外部命令（Shell、任务命令、安装器、`udhcpc`）继承主进程环境而非模块覆盖表，模块专属路径通过参数/模块配置显式传递。
+
+**独立模块回归**：因六个模块由 `main` 改为库包，重新构建了全部独立 rpkg（尺寸基本不变，哈希变化）：dashboard 1,945,600 B（sha256 `598c4617…`）、filemgr 2,519,040 B（`c52fd112…`）、terminal 2,037,760 B（`e164443d…`）、jobs 2,048,000 B（`7b1d50a4…`）、runtime 3,778,560 B（`87bf9d01…`）、subsys 2,355,200 B（`013f04f3…`，原始不变、xz 略增约 10 KB）；并逐一重跑六个模块的设备 E2E 与单测确认独立形态无回归。
+
+**验证**（均为 v1.3.0 最终产物）：统一插件 `go test ./...` 9 项 PASS（新增环境覆盖表/回落测试 `TestModuleEnvAndDefaults`、看护 panic+报错自动重启测试 `TestWatchRestartsAndRecovers`）；六个模块 `go test ./...` 全部 PASS、`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净；设备 E2E **91/91 PASS**（约 15 秒，覆盖单进程模型/无子进程/无解包 `bin/`、六模块 PID 均为主进程 PID、全部模块接口与配置生效、重载后 PID 一致、SIGTERM 无残留）；Playwright UI 冒烟 **92/92 PASS**（约 19 秒，六标签与六个子模块真实页面、WebSocket、主题、键盘与移动端，无 4xx/5xx、无控制台错误）；六个独立模块 E2E 回归通过（结果见各模块 README）。

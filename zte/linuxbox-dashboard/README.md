@@ -12,7 +12,8 @@ zte/linuxbox-dashboard/
 ├── manifest.json         # RPKG 清单（id=linuxbox-dashboard，arch=arm64，entry_mode=xz_runtime，web_ui.auto_port，memory_mb=16）
 ├── ui-schema.json        # 宿主配置表单（refresh_interval_s / history_points / temp_warn_c / show_all_plugins）
 ├── assets/icon.svg       # 插件图标（蓝底四宫格 + 仪表）
-├── main.go               # 进程入口、信号处理、优雅退出
+├── run.go                # Serve(ctx, getenv)：服务入口（加载配置 / HTTP 服务 / 优雅退出），独立插件与单进程共用
+├── cmd/linuxbox-dashboard/main.go  # 独立插件薄入口（package main：日志前缀、信号后调用 dashboard.Serve）
 ├── config.go             # RPKG_* 环境变量 + ${RPKG_CONFIG_DIR}/main.json，默认值与区间夹紧
 ├── metrics.go            # 快照/历史数据结构 + 纯解析函数（/proc/stat、meminfo、loadavg、net/dev、mounts、pid/stat、温度）
 ├── collector.go          # 采样器：区间 CPU/网络/进程速率、历史环形缓冲、首次快照等待
@@ -116,7 +117,7 @@ python build.py              # 默认 arm64 → dist/linuxbox-dashboard-arm64.rp
 python build.py --arch amd64 # 仅用于本地 / 容器联调
 ```
 
-需要本机有 Go（≥ 1.23，`go.mod` 无第三方依赖）与 Python 3（标准库 `lzma`/`tarfile`）。产物为**未压缩 tar**（RPKG 约定 `.rpkg`），成员顺序：`manifest.json`、`ui-schema.json`、`assets/icon.svg`、`bin/linuxbox-dashboard.xz`（`xz --lzma2=dict=2MiB --check=crc32`）。当前产物：**1,945,600 B**（原始二进制 6,291,616 B → xz 1,934,184 B，30.7%）。
+需要本机有 Go（≥ 1.23，`go.mod` 无第三方依赖）与 Python 3（标准库 `lzma`/`tarfile`）。产物为**未压缩 tar**（RPKG 约定 `.rpkg`），成员顺序：`manifest.json`、`ui-schema.json`、`assets/icon.svg`、`bin/linuxbox-dashboard.xz`（`xz --lzma2=dict=2MiB --check=crc32`）。当前产物：**1,945,600 B**（原始二进制 6,291,616 B → xz 1,934,672 B，30.8%，rpkg 1,945,600 B，sha256 `598c46177bee426a73eff56fa31ccbc174113ece741c4eb37d68e9f18c5a92c2`）。本模块源码为库包 `package dashboard`（入口 `Serve(ctx, getenv)`，配置读取支持注入 `getenv`），`cmd/linuxbox-dashboard` 为独立插件薄入口；统一插件 `zte/linuxbox` 直接链接该包复用同一份代码。
 
 ## 测试与验证
 

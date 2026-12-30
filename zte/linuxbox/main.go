@@ -13,7 +13,7 @@ import (
 )
 
 // buildVersion 由构建脚本通过 -ldflags "-X main.buildVersion=..." 注入。
-var buildVersion = "1.2.0"
+var buildVersion = "1.3.0"
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
@@ -36,8 +36,8 @@ func main() {
 		log.Fatalf("监听 %s 失败: %v", cfg.Listen, err)
 	}
 
-	log.Printf("已启动 version=%s listen=%s modules=%d bin=%s config=%q data=%q",
-		buildVersion, cfg.Listen, len(suite.mods), suite.binDir, cfg.ConfigDir, cfg.DataDir)
+	log.Printf("已启动 version=%s listen=%s modules=%d mode=inproc config=%q data=%q",
+		buildVersion, cfg.Listen, len(suite.mods), cfg.ConfigDir, cfg.DataDir)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -12,7 +12,8 @@ zte/linuxbox-jobs/
 ├── manifest.json        # RPKG 清单（id=linuxbox-jobs，arch=arm64，entry_mode=xz_runtime，web_ui.auto_port，memory_mb=16）
 ├── ui-schema.json       # 宿主配置表单（enabled / default_timeout_s / backup_dir）
 ├── assets/icon.svg      # 插件图标
-├── main.go              # 进程入口、信号处理、优雅退出
+├── run.go               # Serve(ctx, getenv)：服务入口（加载配置 / HTTP 服务 / 调度器 / 优雅退出），独立插件与单进程共用
+├── cmd/linuxbox-jobs/main.go     # 独立插件薄入口（package main：日志前缀、信号后调用 jobs.Serve）
 ├── config.go            # RPKG_* 环境变量 + ${RPKG_CONFIG_DIR}/main.json，默认备份目录推导
 ├── cron.go              # 5 段 Cron 解析、6 种调度类型校验/下次触发时间/中文描述
 ├── store.go             # 任务与运行记录模型、jobs.json/runs.json 原子持久化、调度循环、并发控制
@@ -92,7 +93,7 @@ python build.py --arch amd64 # 仅用于本地/容器联调
 
 ```bash
 # 1) 直接跑（Windows/Linux 均可；Windows 上命令由 cmd /C 执行）
-go run .            # 默认 127.0.0.1:19130
+go run ./cmd/linuxbox-jobs      # 默认 127.0.0.1:19130
 # 可用环境变量：LBX_LISTEN / LBX_DATA_DIR / LBX_BACKUP_DIR / RPKG_ADMIN_PORT / RPKG_USB_DATA_DIR ...
 
 # 2) 模拟 ZTEPlus 宿主：解包 .rpkg，设 RPKG_* 环境变量后启动解出的二进制
@@ -105,7 +106,7 @@ RPKG_ADMIN_PORT=19130 RPKG_PKG_DIR=$PWD/pkg RPKG_DATA_DIR=$PWD/data RPKG_CONFIG_
 - **Go 测试**：`go test ./...`（12 组：Cron 解析与下次触发、6 种调度规范化/描述/`nextRun`、动作校验、清理目录保护、`main.json` 与默认目录推导、任务 CRUD/运行/记录 API、持久化与损坏文件、命令成功/失败/环境变量/输出截断、进程组超时终止、备份 tar.gz 内容/保留份数/自包含/默认目录/缺失源、清理演练/递归/通配符/异常、调度循环 boot 与 interval、并发冲突、运行中删除）。Linux 专属用例（清理目录保护、进程组超时、并发窗口）在 Windows 上自动跳过。
 - **设备 E2E**（2026-12-29，ImmortalWrt 25.12 aarch64 测试机，`/tmp/lbx-jobs` 模拟宿主）：**96/96 PASS** —— `.rpkg` 经 BusyBox `tar -xf` 解包、`xz -t`、独立启动监听 `127.0.0.1:19130`、meta/静态资源/14 组非法创建校验、任务创建/更新/删除与 404、命令成功/失败退出码/5 秒超时（子进程随进程组终止无残留）、备份（归档内容、跳过符号链接、保留份数清理、默认 USB 目录、缺失源）、清理（演练/实际/递归/通配符保护 `/etc` `/proc` `/` `/Plugin`）、boot 任务由调度器自动触发一次后 `nextRunAt` 清空、运行中再次运行 409、`jobs.json`/`runs.json` 落盘与无 `.tmp` 残留、重启后状态恢复、`main.json`（`enabled=false` 不自动触发但可手动、默认超时 30、自定义 `backup_dir`）、`jobs.json` 损坏回退并保留 `.corrupt`、SIGTERM 优雅退出。
 - **前端 UI 冒烟**（Playwright + Edge，模拟 `/api/v1/rpkg-ui/linuxbox-jobs/` 反代前缀并接入真实 `theme.css`/`bridge.js`）：**81/81 PASS**，覆盖初始空态、新建每天任务、空名称/每周未选日拦截、服务端通配符错误回显、立即运行与完成提示、运行记录弹窗（成功/手动/退出码/输出）、编辑为 Cron、备份任务（默认目录 placeholder、保留份数摘要、归档落盘）、清理演练任务（开机后延迟、演练输出、文件未被删）、编辑回填、停用、删除确认（取消/确认）、刷新提示、全部请求走相对路径、亮/暗主题与无控制台错误。
-- 实测：`linuxbox-jobs-arm64.rpkg` **2,048,000 B**（原始二进制 6,684,832 B，xz 后 2,038,264 B，30.5%）；全量接口压测后 VmRSS ≈ **10.3 MB**（`memory_mb: 16` 余量充足）。
+- 实测：`linuxbox-jobs-arm64.rpkg` **2,048,000 B**（原始二进制 6,684,832 B，xz 后 2,038,384 B，30.5%，sha256 `7b1d50a434ec2805d5d7d8d98913dd6ff68d4be47309301d3f9475c5aab0172a`；单进程改造后重测）；全量接口压测后 VmRSS ≈ **10.3 MB**（`memory_mb: 16` 余量充足）。
 
 ## 尚未包含（后续迭代）
 

@@ -1,4 +1,4 @@
-package main
+package filemgr
 
 import (
 	"archive/tar"

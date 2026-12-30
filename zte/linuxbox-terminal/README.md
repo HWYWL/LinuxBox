@@ -12,7 +12,8 @@ zte/linuxbox-terminal/
 ├── manifest.json        # RPKG 清单（id=linuxbox-terminal，arch=arm64，entry_mode=xz_runtime，web_ui.auto_port，memory_mb=24）
 ├── ui-schema.json       # 宿主配置表单（enabled / default_shell / max_sessions / idle_timeout_s / font_size / scrollback）
 ├── assets/icon.svg      # 插件图标
-├── main.go              # 进程入口、信号处理、优雅退出（CloseAll → http.Server.Shutdown）
+├── run.go               # Serve(ctx, getenv)：服务入口（HTTP 服务 → ctx 取消时 CloseAll 会话 → Shutdown），独立插件与单进程共用
+├── cmd/linuxbox-terminal/main.go  # 独立插件薄入口（package main：日志前缀、信号后调用 terminal.Serve）
 ├── config.go            # RPKG_* 环境变量 + ${RPKG_CONFIG_DIR}/main.json，Shell 候选表与可执行性校验，数值夹紧
 ├── hostinfo.go          # hostname / pid / uid 小包装
 ├── pty_linux.go         # 纯 Go PTY：/dev/ptmx ioctl(TIOCSPTLCK/TIOCGPTN/TIOCSWINSZ) + Setsid/Setctty + 会话进程清理
@@ -107,7 +108,7 @@ python build.py --arch amd64 # 仅用于本地 / 容器联调
 
 ```bash
 # 1) 直接跑（Windows / Linux 均可；Windows 上无 PTY，/api/meta 的 pty=false、/api/ws 返回 501，可用于前端静态与接口联调）
-go run .            # 默认监听 127.0.0.1:19140
+go run ./cmd/linuxbox-terminal  # 默认监听 127.0.0.1:19140
 # 常用环境变量：LBX_LISTEN=127.0.0.1:19140 / RPKG_ADMIN_PORT=19140 / RPKG_CONFIG_DIR=./cfg / LBX_IDLE_TIMEOUT_S=60
 
 # 2) 模拟 ZTEPlus 宿主：解包 .rpkg，设 RPKG_* 环境变量后启动解出的二进制（需 Linux / arm64 设备）
@@ -120,7 +121,7 @@ RPKG_ADMIN_PORT=19140 RPKG_PKG_DIR=$PWD/pkg RPKG_CONFIG_DIR=$PWD/cfg RPKG_RUNTIM
 - **Go 测试**：`go test ./...`（**17 PASS**）——WS 握手 Accept 计算、帧读写/分片/ping-pong/close 幂等、协议错误（未掩码/RSV/超限）、`main.json` 默认值/夹紧/环境变量覆盖/`default_shell` 可执行性、Shell 匹配与默认选择、`buildEnv` 环境去重与 `LANG` 保留、`homeDir`、`Origin` 同源判断、`querySize` 夹紧、health/meta/sessions 接口、静态资源与路径穿越（`no-cache`、`nosniff`、`/api/` 404）、WS 各拒绝码、退出码/信号解析；Linux 专属（真实 PTY 启停/尺寸/退出、`net.Pipe` 驱动的创建/输入/`resize`/`ping`/`exit`/`too_many`/`killed`）在 Windows 上自动跳过。
 - **设备 E2E**（2026-12-29，ImmortalWrt 25.12 aarch64 测试机，`/tmp/lbx-term` 模拟宿主）：**100/100 PASS** —— `.rpkg` 经 BusyBox `tar -xf` 解包与 `xz -t`、仅监听 `127.0.0.1:19140`、静态资源/`health`/`meta`、握手校验（未升级 400、跨站 Origin 403、版本 426、缺 Key 400、非法 shell 400、`enabled=false` 503、非 GET 405）、同源与无 Origin 握手、真实登录 Shell 输出、`stty size` 与 `resize`（越界夹紧 500×1）、环境变量/`$HOME`/TTY、UTF-8 中文、多帧拼接输入、JSON ping/pong、Ctrl-C 中断、200 KB 大输出、1200 字符输入 + Ctrl-D、`?shell=sh|bash`、3 会话并发上限与名额释放、`DELETE` 终止（`closed` + 4002 + 进程回收）、`exit 7`、`kill -9`（137/SIGKILL）、`exec sh -c kill -TERM`（143/SIGTERM）、交互式 ash 忽略 SIGTERM、带后台作业的 `exit 0`（不依赖 EOF 的退出检测 + 同会话后台 `sleep` 被清理）、`main.json` 生效/夹紧/无效 `default_shell` 回退/损坏回退、空闲超时 5 秒自动断开（close 4001）与输入重置计时、SIGTERM 优雅退出（`closed/shutdown` + 1001 + Shell 回收 + 日志「已停止」）、结束后无残留进程。
 - **前端 UI 冒烟**（Playwright + Edge，经本地代理模拟 `/api/v1/rpkg-ui/linuxbox-terminal/` 反代前缀、反代头重写、WebSocket 原始字节透传与宿主 CSP，后端为测试机上的真实 arm64 插件）：**55/55 PASS** —— 首屏自动连接、身份/Shell 选择器/标签标题、xterm 渲染提示符、键盘输入与 UTF-8 往返、`^C` 辅助键、多标签（选择 `/bin/sh` 新建、切换保留内容）、窗口缩放触发 `resize` 并同步后端、字号 `A±` 与 `localStorage` 恢复、`exit 7` 退出态与「重新连接」、并发上限 3 禁用新建与关闭标签释放名额、`↑` 历史、移动端视口（430×820 无横向溢出、辅助键可见）、深色主题（背景 `#0f1115`）、全部请求走相对路径、无控制台/页面错误（含 CSP）；截图见 `ui-preview/zte-term-*.png`。
-- 实测：`linuxbox-terminal-arm64.rpkg` **2,037,760 B**（原始二进制 6,684,832 B，xz 后 2,024,460 B，30.3%）；3 个并发会话（3 个 bash/ash 进程 + xterm 前端由浏览器承载）时插件进程 VmRSS ≈ **9.5 MB**（`memory_mb: 24` 余量充足）。
+- 实测：`linuxbox-terminal-arm64.rpkg` **2,037,760 B**（原始二进制 6,750,368 B，xz 后 2,024,192 B，30.0%，sha256 `e164443df6b5061dac895a541ecfa72c0b3d6588040791d123f252593019a0d9`；单进程改造后重测）；3 个并发会话（3 个 bash/ash 进程 + xterm 前端由浏览器承载）时插件进程 VmRSS ≈ **9.5 MB**（`memory_mb: 24` 余量充足）。
 
 ## 已知限制与后续迭代
 

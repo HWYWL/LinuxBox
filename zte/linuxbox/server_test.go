@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -381,7 +384,7 @@ func TestWriteChildConfigsMapping(t *testing.T) {
 	}
 }
 
-func TestMergeEnvAndChildEnv(t *testing.T) {
+func TestModuleEnvAndDefaults(t *testing.T) {
 	t.Setenv("LBX_LISTEN", "")
 	t.Setenv("RPKG_DATA_DIR", "/data/root")
 	t.Setenv("RPKG_USB_DATA_DIR", "/usb/root")
@@ -412,18 +415,9 @@ func TestMergeEnvAndChildEnv(t *testing.T) {
 	})
 	m := s.byKey["jobs"]
 	m.port = 19199
-	env := s.childEnv(m)
-	envMap := map[string]string{}
-	counts := map[string]int{}
-	for _, kv := range env {
-		if i := strings.IndexByte(kv, '='); i >= 0 {
-			k := kv[:i]
-			envMap[k] = kv[i+1:]
-			counts[k]++
-		}
-	}
-	if counts["LBX_LISTEN"] != 1 || envMap["LBX_LISTEN"] != "127.0.0.1:19199" {
-		t.Fatalf("LBX_LISTEN 应只出现一次且为子模块端口: count=%d val=%q", counts["LBX_LISTEN"], envMap["LBX_LISTEN"])
+	envMap := s.moduleEnvMap(m)
+	if envMap["LBX_LISTEN"] != "127.0.0.1:19199" {
+		t.Fatalf("LBX_LISTEN 应为子模块端口: %q", envMap["LBX_LISTEN"])
 	}
 	if envMap["RPKG_ADMIN_PORT"] != "19199" {
 		t.Fatalf("RPKG_ADMIN_PORT=%q", envMap["RPKG_ADMIN_PORT"])
@@ -441,21 +435,104 @@ func TestMergeEnvAndChildEnv(t *testing.T) {
 		t.Fatalf("宿主环境透传异常: %v", envMap)
 	}
 
+	// 模块 getenv 优先取覆盖表（即使进程环境有同名变量），未覆盖的键回落到进程环境。
+	t.Setenv("LBX_LISTEN", "127.0.0.1:1")
+	t.Setenv("LBX_FALLBACK_TEST", "fallback")
+	t.Setenv("LBX_DATA_DIR", "/override/jobs")
+	getenv := s.moduleEnv(m)
+	if got := getenv("LBX_LISTEN"); got != "127.0.0.1:19199" {
+		t.Fatalf("覆盖表应优先于进程环境: %q", got)
+	}
+	if got := getenv("LBX_FALLBACK_TEST"); got != "fallback" {
+		t.Fatalf("未覆盖的键应回落到进程环境: %q", got)
+	}
+	if got := getenv("LBX_DATA_DIR"); got != "/override/jobs" {
+		t.Fatalf("模块本地调试变量应透传进程环境: %q", got)
+	}
+
+	// 六个模块在进程内都有入口，且子模块配置目录相互隔离。
+	if len(defaultModuleRunners) != len(moduleDefs) {
+		t.Fatalf("模块入口数量应与模块定义一致: %d != %d", len(defaultModuleRunners), len(moduleDefs))
+	}
+	for _, d := range moduleDefs {
+		if defaultModuleRunners[d.Key] == nil {
+			t.Fatalf("模块 %s 缺少进程内入口", d.Key)
+		}
+		mm := s.byKey[d.Key]
+		mm.port = 20000
+		dirs := map[string]bool{}
+		for _, k := range []string{"overview", "files", "terminal", "jobs", "env", "subsys"} {
+			dirs[s.moduleEnvMap(s.byKey[k])["RPKG_CONFIG_DIR"]] = true
+		}
+		if len(dirs) != 6 {
+			t.Fatalf("各模块配置目录应相互隔离: %v", dirs)
+		}
+	}
+
 	// subDir 空基目录
 	if got := subDir("", "jobs"); got != "" {
 		t.Fatalf("空基目录应返回空串: %q", got)
 	}
 }
 
-func TestLineLoggerSplitsLines(t *testing.T) {
-	ll := &lineLogger{prefix: "[p] "}
-	msg := "hello\r\nworld\npart"
-	n, err := ll.Write([]byte(msg))
-	if err != nil || n != len(msg) {
-		t.Fatalf("Write 返回 n=%d err=%v", n, err)
+// TestWatchRestartsAndRecovers 验证进程内看护：模块 panic / 返回错误后按退避重启并恢复就绪，
+// 恢复后子模块状态报告的 PID 为主进程 PID，Stop 后回到非就绪。
+func TestWatchRestartsAndRecovers(t *testing.T) {
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/health" {
+			writeJSON(w, 200, map[string]any{"ok": true})
+			return
+		}
+		writeErr(w, 404, "not_found", "x")
+	}))
+	defer hs.Close()
+	u, _ := url.Parse(hs.URL)
+	port, _ := strconv.Atoi(u.Port())
+
+	s := NewSuite(Config{})
+	m := s.byKey["jobs"]
+	m.port = port
+	var calls atomic.Int32
+	for _, d := range moduleDefs {
+		if d.Key == "jobs" {
+			continue
+		}
+		s.runners[d.Key] = func(ctx context.Context, getenv func(string) string) error {
+			<-ctx.Done()
+			return nil
+		}
 	}
-	if strings.TrimSpace(string(ll.buf)) != "part" {
-		t.Fatalf("残留缓冲应为未换行的 part: %q", string(ll.buf))
+	s.runners["jobs"] = func(ctx context.Context, getenv func(string) string) error {
+		switch calls.Add(1) {
+		case 1:
+			panic("boom")
+		case 2:
+			return errors.New("boom-err")
+		}
+		<-ctx.Done()
+		return nil
+	}
+	s.Run(context.Background())
+
+	deadline := time.Now().Add(8 * time.Second)
+	var st moduleStatus
+	for time.Now().Before(deadline) {
+		st = m.moduleStatus()
+		if st.Ready && st.Restarts >= 2 && calls.Load() >= 3 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !st.Ready || st.Restarts < 2 || calls.Load() < 3 {
+		t.Fatalf("模块 panic/报错后应自动重启并恢复就绪: status=%+v calls=%d", st, calls.Load())
+	}
+	if st.PID != os.Getpid() {
+		t.Fatalf("单进程下子模块 PID 应为主进程 PID: %d != %d", st.PID, os.Getpid())
+	}
+	s.Stop()
+	st = m.moduleStatus()
+	if st.Ready || st.PID != 0 {
+		t.Fatalf("Stop 后模块应非就绪且 PID 归零: %+v", st)
 	}
 }
 

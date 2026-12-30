@@ -42,7 +42,8 @@ zte/linuxbox-runtime/
 ├── extract.go              # tar.gz/tar.xz/zip 解压（strip、权限、软/硬链、拒绝路径穿越）、内嵌资源解压
 ├── disks.go                # /proc/mounts 解析与候选磁盘筛选（同原版 detect.sh 规则）、自定义目标并入
 ├── sys_linux.go / sys_other.go  # Statfs、可写判断、进程组/取消（Windows 开发占位）
-├── main.go                 # 入口：加载配置 → HTTP 服务 → SIGINT/SIGTERM 先停任务再退出
+├── run.go                  # Serve(ctx, getenv)：加载配置 → HTTP 服务 → ctx 取消时先停任务再退出（独立插件与单进程共用）
+├── cmd/linuxbox-runtime/main.go  # 独立插件薄入口（package main：日志前缀、信号后调用 runtimeenv.Serve）
 ├── server.go               # API 路由、参数校验、静态资源（内嵌 web）
 ├── server_test.go          # Go 单测
 ├── web/                    # 内嵌前端：index.html / style.css / app.js（无 innerHTML、无内联脚本）
@@ -126,16 +127,16 @@ python build.py              # 默认 arm64 → dist/linuxbox-runtime-arm64.rpkg
 python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器联调）
 ```
 
-流程：`CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.buildVersion=<version>"` → xz（`--lzma2=dict=2MiB --check=crc32`）→ 未压缩 USTAR tar 打入 `manifest.json / ui-schema.json / assets/icon.svg / bin/linuxbox-runtime.xz`。
+流程：`CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X github.com/HWYWL/LinuxBox/zte/linuxbox-runtime.buildVersion=<version>" ./cmd/linuxbox-runtime` → xz（`--lzma2=dict=2MiB --check=crc32`）→ 未压缩 USTAR tar 打入 `manifest.json / ui-schema.json / assets/icon.svg / bin/linuxbox-runtime.xz`。
 
 ### 当前产物（arm64）
 
 | 项 | 大小 |
 |---|---|
-| 原始二进制（内嵌本架构 glibc 兼容层与 LuaJIT、web 与图标；arm64 仅含 aarch64 资源） | 8,847,520 B |
-| xz 压缩后 | 3,772,520 B（42.6%） |
-| `linuxbox-runtime-arm64.rpkg` | **3,788,800 B**，sha256 `a4fb2ebf3da323097e742d2add6c55f206a6e94e1628fe63992e9fceb16a18dc` |
-| `linuxbox-runtime-amd64.rpkg`（仅内嵌 x86_64 资源，amd64 本地联调用） | 4,556,800 B，sha256 `9ef62d119d166b8716570aca2af150b90f9803bb8f008d358ee69219fcf0d682` |
+| 原始二进制（内嵌本架构 glibc 兼容层与 LuaJIT、web 与图标；arm64 仅含 aarch64 资源） | 8,913,056 B |
+| xz 压缩后 | 3,772,332 B（42.3%） |
+| `linuxbox-runtime-arm64.rpkg` | **3,778,560 B**，sha256 `87bf9d01e1e3bea1f9f86736bd9c9b6b2fdcfcdae7d0f3ca7f60e8a5bd07928f` |
+| `linuxbox-runtime-amd64.rpkg`（仅内嵌 x86_64 资源，amd64 本地联调用） | 4,556,800 B（原始 9,941,152 B，xz 4,549,324 B 45.8%），sha256 `b40de86abbca3be00082d1022fdf57383f57a828f064cebf4d06e0d02c3b6372` |
 
 > 相比原版（shell 脚本 + 外部下载 glibc/luajit 包），插件把 LuaJIT（约 0.5 MB）与 Deno 的 glibc 兼容层（约 3.3 MB）直接内嵌，离线即可装 LuaJIT、Deno 只差官方二进制本身。内嵌资源按构建目标架构裁剪（`assets_linux_<arch>.go`）：arm64 包不再携带 x86_64 的 glibc/LuaJIT/libgcc_s（原始二进制 −2,031,616 B，rpkg −1,904,640 B）。
 
@@ -156,8 +157,8 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 | 系统接入模式 | `system_links:true` + 另一目标目录：LuaJIT 安装写入 `/etc/profile.d/runtime-installer.sh`、`/usr/bin/luajit` 指向目标目录、全局命令可执行；卸载后 `/usr/bin/luajit` 移除、环境文件重写为 `PATH="$PATH"` |
 | 清理 | 结束后恢复 `/etc/profile.d/runtime-installer.sh` 备份、删除测试目录与临时文件；`/usr/bin` 软链、`/etc/pip.conf` 与快照一致，无残留进程/监听 |
 
-- **内存**：独立运行 VmRSS **< 30 MB**（单测断言；清单 `memory_mb: 24`）；统一插件内作为第五子进程按架构裁剪前实测 12.6 MB（12,916 kB），裁剪后 **12.4 MB**（12,716 kB）。
-- **统一插件**：`zte/linuxbox` v1.2.0 将本模块作为第五个标签「运行环境」集成，单测、设备 E2E（88/88）与 UI 冒烟（92/92）结果见 `zte/linuxbox/README.md`。
+- **内存**：独立运行 VmRSS **< 30 MB**（单测断言；清单 `memory_mb: 24`）；统一插件 v1.3.0 单进程内六个模块共用一份运行时，整进程 VmRSS 约 17.1 MB（17,476 kB）。
+- **统一插件**：`zte/linuxbox` v1.3.0 将本模块作为第五个标签「运行环境」以库包方式链接进单进程集成，单测、设备 E2E（91/91）与 UI 冒烟（92/92）结果见 `zte/linuxbox/README.md`。
 
 ## 已知限制
 

@@ -58,8 +58,8 @@ def main():
     env.update({"GOOS": "linux", "GOARCH": args.arch, "CGO_ENABLED": "0"})
     run([
         "go", "build", "-trimpath",
-        "-ldflags", f"-s -w -X main.buildVersion={version}",
-        "-o", raw_bin, ".",
+        "-ldflags", f"-s -w -X github.com/HWYWL/LinuxBox/zte/linuxbox-runtime.buildVersion={version}",
+        "-o", raw_bin, "./cmd/linuxbox-runtime",
     ], cwd=ROOT, env=env)
 
     with open(raw_bin, "rb") as fh:

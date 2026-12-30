@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""构建 LinuxBox 一体化插件的 ZTEPlus RPKG 插件包。
+"""构建 LinuxBox 一体化插件的 ZTEPlus RPKG 插件包（单进程模式）。
 
-流程：先交叉编译六个子模块（dashboard / filemgr / terminal / jobs / runtime / subsys），把它们的可执行文件
-嵌入主进程；主进程负责启动守护、配置分发与同源反代。再编译主进程并打成 .rpkg。
+六个子模块（dashboard / filemgr / terminal / jobs / runtime / subsys）通过本地 go.mod replace
+以库包方式直接链接进主进程，运行时以独立回环 HTTP 服务同进程运行；构建只需交叉编译本目录一次，
+再把单一二进制 xz 压缩打包，不再内嵌子模块二进制与启动解压。
 
 用法：
     python build.py                 # 默认 arm64，输出 dist/linuxbox-arm64.rpkg
@@ -13,10 +14,9 @@
     manifest.json
     ui-schema.json
     assets/icon.svg
-    bin/linuxbox.xz                 # 主进程 + 内嵌六个子模块，xz --lzma2=dict=2MiB --check=crc32
+    bin/linuxbox.xz                 # 单进程主程序（含六个子模块），xz --lzma2=dict=2MiB --check=crc32
 """
 import argparse
-import gzip
 import hashlib
 import json
 import lzma
@@ -30,15 +30,16 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 PARENT = os.path.dirname(ROOT)
 PLUGIN_ID = "linuxbox"
 XZ_DICT = 2 * 1024 * 1024  # 2 MiB，防路由器解压 OOM
+MODULE_PATH_PREFIX = "github.com/HWYWL/LinuxBox/zte"
 
-# 与 supervisor.go 的 moduleDefs 保持一致：先编译的子模块及其二进制名。
+# 与 supervisor.go 的 moduleDefs 一致：链接进主进程的六个子模块。
 MODULES = [
-    ("linuxbox-dashboard", "overview"),
-    ("linuxbox-filemgr", "files"),
-    ("linuxbox-terminal", "terminal"),
-    ("linuxbox-jobs", "jobs"),
-    ("linuxbox-runtime", "env"),
-    ("linuxbox-subsys", "subsys"),
+    "linuxbox-dashboard",
+    "linuxbox-filemgr",
+    "linuxbox-terminal",
+    "linuxbox-jobs",
+    "linuxbox-runtime",
+    "linuxbox-subsys",
 ]
 
 
@@ -70,45 +71,27 @@ def main():
     version = manifest["version"]
 
     build_dir = os.path.join(ROOT, ".build")
-    modules_dir = os.path.join(build_dir, "modules")
     stage = os.path.join(build_dir, "stage")
-    embed_dir = os.path.join(ROOT, "embed")
     dist = os.path.join(ROOT, "dist")
     shutil.rmtree(stage, ignore_errors=True)
-    os.makedirs(modules_dir, exist_ok=True)
     os.makedirs(os.path.join(stage, "bin"), exist_ok=True)
     os.makedirs(os.path.join(stage, "assets"), exist_ok=True)
-    os.makedirs(embed_dir, exist_ok=True)
     os.makedirs(dist, exist_ok=True)
 
     env = os.environ.copy()
     env.update({"GOOS": "linux", "GOARCH": args.arch, "CGO_ENABLED": "0"})
 
-    # 1. 编译四个子模块，gzip 压缩后放到 embed/ 供主进程内嵌（启动时流式解压到运行目录）。
-    module_sizes = []
-    for module_id, key in MODULES:
-        src_dir = os.path.join(PARENT, module_id)
-        if not os.path.isdir(src_dir):
-            raise SystemExit(f"缺少子模块目录: {src_dir}")
-        out = os.path.join(modules_dir, f"{module_id}-linux-{args.arch}")
-        run([
-            "go", "build", "-trimpath",
-            "-ldflags", f"-s -w -X main.buildVersion={module_version(module_id)}",
-            "-o", out, ".",
-        ], cwd=src_dir, env=env)
-        with open(out, "rb") as fh:
-            raw_mod = fh.read()
-        gz = gzip.compress(raw_mod, compresslevel=9)
-        embed_bin = os.path.join(embed_dir, f"{module_id}.bin.gz")
-        with open(embed_bin, "wb") as fh:
-            fh.write(gz)
-        module_sizes.append((module_id, len(raw_mod), len(gz)))
-
-    # 2. 编译主进程（内嵌 embed/*.bin 与 web/）。
+    # 1. 编译单进程主程序：链接六个子模块库包，并按模块清单注入各自版本号。
+    ldflags = ["-s", "-w", f"-X main.buildVersion={version}"]
+    mod_versions = []
+    for module_id in MODULES:
+        mv = module_version(module_id)
+        mod_versions.append((module_id, mv))
+        ldflags += ["-X", f"{MODULE_PATH_PREFIX}/{module_id}.buildVersion={mv}"]
     raw_bin = os.path.join(build_dir, f"{PLUGIN_ID}-linux-{args.arch}")
     run([
         "go", "build", "-trimpath",
-        "-ldflags", f"-s -w -X main.buildVersion={version}",
+        "-ldflags", " ".join(ldflags),
         "-o", raw_bin, ".",
     ], cwd=ROOT, env=env)
 
@@ -141,8 +124,8 @@ def main():
 
     with open(out, "rb") as fh:
         data = fh.read()
-    for module_id, raw_size, gz_size in module_sizes:
-        print(f"mod   : {raw_size:>10,} B  (gz {gz_size:>9,} B)  {module_id}")
+    for module_id, mv in mod_versions:
+        print(f"mod   : {module_id:18s} v{mv} (linked)")
     print(f"raw   : {len(raw):>10,} B  ({raw_bin})")
     print(f"xz    : {len(xz):>10,} B  ({100.0 * len(xz) / len(raw):.1f}% of raw, dict={XZ_DICT // 1024} KiB)")
     print(f"rpkg  : {len(data):>10,} B  {out}")

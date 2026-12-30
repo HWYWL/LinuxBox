@@ -1,4 +1,4 @@
-package main
+package runtimeenv
 
 import (
 	"crypto/sha256"

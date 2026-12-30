@@ -1,9 +1,7 @@
 package main
 
 import (
-	"compress/gzip"
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,35 +12,49 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-)
 
-//go:embed embed/*
-var embeddedFiles embed.FS
+	"github.com/HWYWL/LinuxBox/zte/linuxbox-dashboard"
+	"github.com/HWYWL/LinuxBox/zte/linuxbox-filemgr"
+	"github.com/HWYWL/LinuxBox/zte/linuxbox-jobs"
+	"github.com/HWYWL/LinuxBox/zte/linuxbox-runtime"
+	"github.com/HWYWL/LinuxBox/zte/linuxbox-subsys"
+	"github.com/HWYWL/LinuxBox/zte/linuxbox-terminal"
+)
 
 // moduleDef 描述一个内嵌子模块：URL 前缀即 Key（/overview/、/files/、/terminal/、/jobs/、/env/、/subsys/）。
 type moduleDef struct {
-	Key     string
-	ID      string
-	Label   string
-	BinName string
+	Key   string
+	ID    string
+	Label string
 }
 
 // moduleDefs 顺序即顶部导航顺序。
 var moduleDefs = []moduleDef{
-	{Key: "overview", ID: "linuxbox-dashboard", Label: "概览", BinName: "linuxbox-dashboard"},
-	{Key: "files", ID: "linuxbox-filemgr", Label: "文件管理", BinName: "linuxbox-filemgr"},
-	{Key: "terminal", ID: "linuxbox-terminal", Label: "终端", BinName: "linuxbox-terminal"},
-	{Key: "jobs", ID: "linuxbox-jobs", Label: "定时任务", BinName: "linuxbox-jobs"},
-	{Key: "env", ID: "linuxbox-runtime", Label: "运行环境", BinName: "linuxbox-runtime"},
-	{Key: "subsys", ID: "linuxbox-subsys", Label: "子系统", BinName: "linuxbox-subsys"},
+	{Key: "overview", ID: "linuxbox-dashboard", Label: "概览"},
+	{Key: "files", ID: "linuxbox-filemgr", Label: "文件管理"},
+	{Key: "terminal", ID: "linuxbox-terminal", Label: "终端"},
+	{Key: "jobs", ID: "linuxbox-jobs", Label: "定时任务"},
+	{Key: "env", ID: "linuxbox-runtime", Label: "运行环境"},
+	{Key: "subsys", ID: "linuxbox-subsys", Label: "子系统"},
+}
+
+// moduleRunner 是子模块进程内入口：读取按模块隔离的环境、启动 HTTP 服务并阻塞到 ctx 取消。
+type moduleRunner func(ctx context.Context, getenv func(string) string) error
+
+// defaultModuleRunners 把六个子模块的 Serve 链接进主进程，单进程内直接调用（不再派生可执行文件）。
+var defaultModuleRunners = map[string]moduleRunner{
+	"overview": dashboard.Serve,
+	"files":    filemgr.Serve,
+	"terminal": terminal.Serve,
+	"jobs":     jobs.Serve,
+	"env":      runtimeenv.Serve,
+	"subsys":   subsys.Serve,
 }
 
 // moduleConfigMap 把根 main.json 的带前缀字段映射到各子模块原生的 main.json 字段。
@@ -86,18 +98,17 @@ var moduleConfigMap = map[string]map[string]string{
 	},
 }
 
-// moduleState 保存单个子模块的端口、进程与健康状态。
+// moduleState 保存单个子模块的回环端口、就绪状态与反代。
 type moduleState struct {
 	def moduleDef
 
 	mu       sync.RWMutex
 	port     int
-	pid      int
-	proc     *os.Process
 	ready    bool
 	restarts int
 	lastErr  string
 	proxy    *httputil.ReverseProxy
+	cancel   context.CancelFunc
 }
 
 func (m *moduleState) setReady(ready bool) {
@@ -115,13 +126,18 @@ func (m *moduleState) isReady() bool {
 func (m *moduleState) moduleStatus() moduleStatus {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	pid := 0
+	if m.ready {
+		// 单进程合并后六个子模块与主进程共享同一个 PID。
+		pid = os.Getpid()
+	}
 	return moduleStatus{
 		Key:      m.def.Key,
 		ID:       m.def.ID,
 		Label:    m.def.Label,
 		Prefix:   "/" + m.def.Key + "/",
 		Ready:    m.ready,
-		PID:      m.pid,
+		PID:      pid,
 		Restarts: m.restarts,
 		LastErr:  m.lastErr,
 	}
@@ -138,20 +154,32 @@ type moduleStatus struct {
 	LastErr  string `json:"lastError"`
 }
 
-// Suite 是 linuxbox 主进程：负责解包并守护四个子模块、分发配置、聚合健康状态并做同源反代。
+// Suite 是 linuxbox 主进程：六个子模块以独立 HTTP 服务运行在同一进程内，
+// 由 Suite 负责分发配置、分配回环端口、看护各自的生命周期、聚合健康状态并做同源反代。
 type Suite struct {
 	cfg      Config
 	started  time.Time
-	binDir   string
 	mods     []*moduleState
 	byKey    map[string]*moduleState
+	runners  map[string]moduleRunner
 	gateWait time.Duration
 	quitting atomic.Bool
+
+	mu        sync.Mutex
+	cancelRun context.CancelFunc
+	wg        sync.WaitGroup
 }
 
 // NewSuite 构造主进程对象（尚未启动子模块）。
 func NewSuite(cfg Config) *Suite {
-	s := &Suite{cfg: cfg, byKey: map[string]*moduleState{}}
+	s := &Suite{
+		cfg:     cfg,
+		byKey:   map[string]*moduleState{},
+		runners: map[string]moduleRunner{},
+	}
+	for k, r := range defaultModuleRunners {
+		s.runners[k] = r
+	}
 	for _, d := range moduleDefs {
 		m := &moduleState{def: d}
 		s.mods = append(s.mods, m)
@@ -160,7 +188,7 @@ func NewSuite(cfg Config) *Suite {
 	return s
 }
 
-// Prepare 拆分配置、解包子模块二进制并分配回环端口与反代。必须在 Run 与 Handler 之前调用。
+// Prepare 拆分配置、分配回环端口与反代。必须在 Run 与 Handler 之前调用。
 func (s *Suite) Prepare() error {
 	s.started = time.Now()
 
@@ -180,32 +208,6 @@ func (s *Suite) Prepare() error {
 		}
 	}
 
-	binDir := s.cfg.BinDir
-	if binDir == "" {
-		base := s.cfg.RuntimeDir
-		if base == "" {
-			base = filepath.Join(os.TempDir(), "linuxbox-suite")
-		}
-		binDir = filepath.Join(base, "bin")
-		if err := os.MkdirAll(binDir, 0o700); err != nil {
-			return fmt.Errorf("创建运行目录失败: %w", err)
-		}
-		for _, m := range s.mods {
-			if err := extractEmbedded(m.def.ID, filepath.Join(binDir, m.def.BinName)); err != nil {
-				return err
-			}
-		}
-	} else {
-		for _, m := range s.mods {
-			p := filepath.Join(binDir, m.def.BinName)
-			fi, err := os.Stat(p)
-			if err != nil || fi.IsDir() {
-				return fmt.Errorf("子模块二进制不存在: %s", p)
-			}
-		}
-	}
-	s.binDir = binDir
-
 	for _, m := range s.mods {
 		port, err := freeLoopbackPort()
 		if err != nil {
@@ -214,8 +216,6 @@ func (s *Suite) Prepare() error {
 		m.port = port
 		m.proxy = newModuleProxy(port)
 	}
-	// 解包完成后立刻回收临时堆内存，降低主进程常驻内存。
-	runtime.GC()
 	return nil
 }
 
@@ -275,36 +275,10 @@ func (s *Suite) writeChildConfigs() {
 	}
 }
 
-// mergeEnv 用 overrides 覆盖（或追加）进程环境变量。
-func mergeEnv(base []string, overrides map[string]string) []string {
-	out := make([]string, 0, len(base)+len(overrides))
-	seen := make(map[string]bool, len(overrides))
-	for _, kv := range base {
-		k := kv
-		if i := strings.IndexByte(kv, '='); i >= 0 {
-			k = kv[:i]
-		}
-		if v, ok := overrides[k]; ok {
-			seen[k] = true
-			if v != "" {
-				out = append(out, k+"="+v)
-			}
-			continue
-		}
-		out = append(out, kv)
-	}
-	for k, v := range overrides {
-		if seen[k] || v == "" {
-			continue
-		}
-		out = append(out, k+"="+v)
-	}
-	return out
-}
-
-// childEnv 构造子模块环境变量：独立子目录、指定回环端口并透传宿主环境。
-func (s *Suite) childEnv(m *moduleState) []string {
-	return mergeEnv(os.Environ(), map[string]string{
+// moduleEnvMap 构造子模块的宿主环境覆盖表：独立子目录、指定回环端口并透传宿主环境。
+// 单进程模式下各模块共用进程环境，因此由该表按模块隔离 RPKG_* 与监听地址。
+func (s *Suite) moduleEnvMap(m *moduleState) map[string]string {
+	return map[string]string{
 		"LBX_LISTEN":        net.JoinHostPort("127.0.0.1", strconv.Itoa(m.port)),
 		"RPKG_ADMIN_PORT":   strconv.Itoa(m.port),
 		"RPKG_PKG_DIR":      s.cfg.PkgDir,
@@ -318,7 +292,18 @@ func (s *Suite) childEnv(m *moduleState) []string {
 		"RPKG_STORAGE_TIER": s.cfg.StorageTier,
 		"RPKG_HOST_VERSION": s.cfg.HostVersion,
 		"RPKG_VERSION":      s.cfg.PluginVer,
-	})
+	}
+}
+
+// moduleEnv 返回供子模块读取环境的 getenv：优先取模块覆盖表，其余回落到进程环境。
+func (s *Suite) moduleEnv(m *moduleState) func(string) string {
+	overlay := s.moduleEnvMap(m)
+	return func(k string) string {
+		if v, ok := overlay[k]; ok {
+			return v
+		}
+		return os.Getenv(k)
+	}
 }
 
 // newModuleProxy 构造到子模块回环端口的反代，模拟 ZTEPlus 宿主：重写 Host 与 Origin，支持 WebSocket。
@@ -350,19 +335,35 @@ func newModuleProxy(port int) *httputil.ReverseProxy {
 	return proxy
 }
 
-// Run 并发守护所有子模块，直到 ctx 取消。
+// Run 在进程内启动并看护所有子模块，直到 ctx 取消或 Stop 被调用。
 func (s *Suite) Run(ctx context.Context) {
+	runCtx, cancel := context.WithCancel(ctx)
+	s.mu.Lock()
+	s.cancelRun = cancel
+	s.mu.Unlock()
 	for _, m := range s.mods {
-		go s.watch(ctx, m)
+		m := m
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.watch(runCtx, m)
+		}()
 	}
 }
 
+// watch 看护单个子模块：调用其 Serve，服务异常退出或 panic 后按退避自动重启，并在回到就绪时更新状态。
 func (s *Suite) watch(ctx context.Context, m *moduleState) {
-	bin := filepath.Join(s.binDir, m.def.BinName)
+	runner := s.runners[m.def.Key]
 	backoff := 500 * time.Millisecond
 	attempt := 0
 	for {
 		if ctx.Err() != nil || s.quitting.Load() {
+			return
+		}
+		if runner == nil {
+			m.mu.Lock()
+			m.lastErr = "未注册模块入口"
+			m.mu.Unlock()
 			return
 		}
 		if attempt > 0 {
@@ -372,63 +373,65 @@ func (s *Suite) watch(ctx context.Context, m *moduleState) {
 		}
 		attempt++
 
-		cmd := exec.Command(bin)
-		cmd.Env = s.childEnv(m)
-		cmd.Stdout = &lineLogger{prefix: "[linuxbox:" + m.def.Key + "] "}
-		cmd.Stderr = &lineLogger{prefix: "[linuxbox:" + m.def.Key + "] "}
-		prepareProc(cmd)
-		if err := cmd.Start(); err != nil {
-			m.mu.Lock()
-			m.ready = false
-			m.pid = 0
-			m.proc = nil
-			m.lastErr = "启动失败: " + err.Error()
-			m.mu.Unlock()
-			log.Printf("启动子模块 %s 失败: %v", m.def.Key, err)
-			if !sleepCtx(ctx, backoff) {
-				return
-			}
-			backoff = nextBackoff(backoff)
-			continue
-		}
-
-		exited := make(chan struct{})
+		runCtx, cancel := context.WithCancel(ctx)
 		m.mu.Lock()
-		m.pid = cmd.Process.Pid
-		m.proc = cmd.Process
 		m.ready = false
 		m.lastErr = ""
+		m.cancel = cancel
 		m.mu.Unlock()
 
-		go func(c *exec.Cmd, ch chan struct{}) {
-			err := c.Wait()
-			m.mu.Lock()
-			m.ready = false
-			m.pid = 0
-			m.proc = nil
-			if err != nil {
-				m.lastErr = err.Error()
-			}
-			m.mu.Unlock()
-			close(ch)
-			if err != nil && !s.quitting.Load() {
-				log.Printf("子模块 %s 已退出: %v", m.def.Key, err)
-			}
-		}(cmd, exited)
+		errCh := make(chan error, 1)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			var err error
+			defer func() {
+				if r := recover(); r != nil {
+					err = fmt.Errorf("模块 panic: %v", r)
+				}
+				errCh <- err
+			}()
+			err = runner(runCtx, s.moduleEnv(m))
+		}()
 
-		if s.waitReady(ctx, m, exited) {
+		if s.waitReady(runCtx, m, done) {
 			backoff = 500 * time.Millisecond
 			attempt = 1
-			log.Printf("子模块 %s 已就绪 pid=%d port=%d", m.def.Key, cmd.Process.Pid, m.port)
+			log.Printf("子模块 %s 已就绪 pid=%d port=%d", m.def.Key, os.Getpid(), m.port)
 		}
 
+		var runErr error
 		select {
-		case <-exited:
+		case <-done:
+			runErr = <-errCh
 		case <-ctx.Done():
-			return
+			cancel()
+			select {
+			case <-done:
+				runErr = <-errCh
+			case <-time.After(6 * time.Second):
+				runErr = fmt.Errorf("停止超时")
+			}
 		}
+		cancel()
+
+		m.mu.Lock()
+		m.ready = false
+		m.cancel = nil
+		if runErr != nil {
+			m.lastErr = runErr.Error()
+		} else if ctx.Err() == nil && !s.quitting.Load() {
+			m.lastErr = "模块已退出"
+		}
+		m.mu.Unlock()
+
 		if ctx.Err() != nil || s.quitting.Load() {
 			return
+		}
+		if runErr != nil {
+			log.Printf("子模块 %s 已退出: %v", m.def.Key, runErr)
+		} else {
+			log.Printf("子模块 %s 已退出", m.def.Key)
 		}
 		log.Printf("子模块 %s 即将重启（%s 后）", m.def.Key, backoff)
 		if !sleepCtx(ctx, backoff) {
@@ -457,8 +460,8 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// waitReady 轮询子模块 /api/health，直到就绪、超时或进程退出。
-func (s *Suite) waitReady(ctx context.Context, m *moduleState, exited <-chan struct{}) bool {
+// waitReady 轮询子模块 /api/health，直到就绪、超时或模块退出。
+func (s *Suite) waitReady(ctx context.Context, m *moduleState, done <-chan struct{}) bool {
 	client := &http.Client{
 		Timeout:   800 * time.Millisecond,
 		Transport: &http.Transport{Proxy: nil},
@@ -469,7 +472,7 @@ func (s *Suite) waitReady(ctx context.Context, m *moduleState, exited <-chan str
 		select {
 		case <-ctx.Done():
 			return false
-		case <-exited:
+		case <-done:
 			return false
 		default:
 		}
@@ -491,113 +494,30 @@ func (s *Suite) waitReady(ctx context.Context, m *moduleState, exited <-chan str
 		select {
 		case <-ctx.Done():
 			return false
-		case <-exited:
+		case <-done:
 			return false
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
 }
 
-// Stop 向所有子模块发送终止信号，超时后强杀整个子进程组。
+// Stop 通知所有子模块优雅退出并等待其收尾（各模块 HTTP 服务与后台任务在 Serve 返回前完成清理）。
 func (s *Suite) Stop() {
 	s.quitting.Store(true)
-	for _, m := range s.mods {
-		m.mu.RLock()
-		p := m.proc
-		m.mu.RUnlock()
-		_ = terminateProc(p)
+	s.mu.Lock()
+	cancel := s.cancelRun
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
-	deadline := time.Now().Add(4 * time.Second)
-	for _, m := range s.mods {
-		for time.Now().Before(deadline) {
-			m.mu.RLock()
-			alive := m.proc != nil
-			m.mu.RUnlock()
-			if !alive {
-				break
-			}
-			time.Sleep(40 * time.Millisecond)
-		}
+	waited := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(waited)
+	}()
+	select {
+	case <-waited:
+	case <-time.After(8 * time.Second):
+		log.Printf("等待子模块停止超时")
 	}
-	for _, m := range s.mods {
-		m.mu.RLock()
-		p := m.proc
-		m.mu.RUnlock()
-		if p != nil {
-			forceKillProc(p)
-		}
-	}
-	// 给 Wait 收尾一点时间
-	time.Sleep(80 * time.Millisecond)
-}
-
-// lineLogger 把子进程输出按行加上前缀写到主日志。
-type lineLogger struct {
-	prefix string
-	buf    []byte
-	mu     sync.Mutex
-}
-
-func (l *lineLogger) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.buf = append(l.buf, p...)
-	for {
-		idx := -1
-		for i, b := range l.buf {
-			if b == '\n' {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 {
-			break
-		}
-		line := strings.TrimRight(string(l.buf[:idx]), "\r")
-		l.buf = l.buf[idx+1:]
-		if strings.TrimSpace(line) != "" {
-			log.Print(l.prefix + line)
-		}
-	}
-	if len(l.buf) > 8192 {
-		l.buf = l.buf[len(l.buf)-2048:]
-	}
-	return len(p), nil
-}
-
-// extractEmbedded 把内嵌的 gzip 子模块二进制流式解压到目标路径（避免整块读入内存）。
-func extractEmbedded(moduleID, dst string) error {
-	src, err := embeddedFiles.Open("embed/" + moduleID + ".bin.gz")
-	if err != nil {
-		return fmt.Errorf("缺少内嵌子模块 %s 的二进制（请使用 build.py 构建）: %w", moduleID, err)
-	}
-	defer src.Close()
-	zr, err := gzip.NewReader(src)
-	if err != nil {
-		return fmt.Errorf("内嵌子模块 %s 压缩数据损坏: %w", moduleID, err)
-	}
-	defer zr.Close()
-	tmp := dst + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o700)
-	if err != nil {
-		return fmt.Errorf("解包子模块 %s 失败: %w", moduleID, err)
-	}
-	n, copyErr := io.Copy(out, zr)
-	closeErr := out.Close()
-	if copyErr != nil || closeErr != nil {
-		_ = os.Remove(tmp)
-		if copyErr != nil {
-			return fmt.Errorf("解包子模块 %s 失败: %w", moduleID, copyErr)
-		}
-		return fmt.Errorf("解包子模块 %s 失败: %w", moduleID, closeErr)
-	}
-	if n == 0 {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("内嵌子模块 %s 二进制为空", moduleID)
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("解包子模块 %s 失败: %w", moduleID, err)
-	}
-	return nil
 }
