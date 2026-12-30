@@ -84,10 +84,11 @@
       <div class="sb-opts">
         <div class="sb-opt">
           <label class="sb-inline-label" for="sb-inst-pw">root 密码（可选）</label>
-          <input class="sb-input" id="sb-inst-pw" type="password" autocomplete="new-password" maxlength="64" placeholder="留空则同步路由器 root 密码" aria-label="root 密码">
+          <input class="sb-input" id="sb-inst-pw" type="password" autocomplete="new-password" maxlength="64" placeholder="不设置则使用路由器管理员密码" aria-label="root 密码">
         </div>
         <label class="sb-check"><input type="checkbox" id="sb-inst-reinstall"><span>覆盖重装（清空现有 rootfs 后重新写入）</span></label>
       </div>
+      <div class="sb-hint" id="sb-pw-hint">不设置密码时，安装会自动使用路由器管理员密码作为子系统 root 密码（安装时同步一次）；之后可在子系统卡片的「root 密码与主机名」中单独修改。</div>
       <div class="sb-hint">安装过程会下载镜像、校验 SHA256、解压到数据盘并配置软件源与 SSH；rootfs 切换前可随时停止，切换后请等待安装完成。安装完成后自动启动并获取独立 IP。</div>
 
       <div class="sb-actions">

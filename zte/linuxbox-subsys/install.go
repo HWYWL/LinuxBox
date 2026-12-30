@@ -23,7 +23,7 @@ type InstallRequest struct {
 	OS        string `json:"os"`        // 发行版 id，如 alpine
 	Ver       string `json:"ver"`       // 版本，如 3.22.8
 	Reinstall bool   `json:"reinstall"` // 覆盖重装
-	Password  string `json:"password"`  // 可选 root 密码（留空 = 同步宿主 root 密码）
+	Password  string `json:"password"`  // 可选 root 密码（不设置 = 使用路由器管理员密码，即同步宿主 UID 0 账户哈希）
 	Disk      string `json:"disk"`      // 目标磁盘 id（留空 = 自动选择 / 沿用当前）
 }
 
@@ -475,12 +475,12 @@ func (t *installTask) run() error {
 			return errors.New("设置 root 密码失败（密码可能包含不支持的字符）")
 		}
 		customPW = true
-		t.logf("已设置自定义 root 密码")
+		t.logf("已设置独立 root 密码")
 	} else if t.syncRootPassword() {
 		pwSynced = true
-		t.logf("root 密码已同步为宿主 root 密码")
+		t.logf("root 密码已设为路由器管理员密码（同步宿主 root 账户哈希）")
 	} else {
-		t.logf("未同步宿主 root 密码（宿主未设置密码或哈希格式不受支持），请在子系统卡片「root 密码与主机名」中设置 root 密码后再 SSH 登录")
+		t.logf("未能使用路由器管理员密码（宿主 root 账户被锁定或哈希格式不受支持），请在子系统卡片「root 密码与主机名」中设置 root 密码后再 SSH 登录")
 	}
 	sub.CustomPassword = customPW
 	if _, err := e.mutateSub(sub.ID, func(s *Sub) error { s.CustomPassword = customPW; return nil }); err != nil {
@@ -527,9 +527,9 @@ func (t *installTask) run() error {
 	t.logf("SSH 登录：ssh root@%s", ip)
 	if !customPW {
 		if pwSynced {
-			t.logf("root 密码：与宿主 root 密码一致（如未登录成功，请在本页面修改 root 密码）")
+			t.logf("root 密码：使用路由器管理员密码（如已修改过路由器密码，请在本页面「root 密码与主机名」中设置）")
 		} else {
-			t.logf("root 密码：未设置（宿主 root 密码无法同步），请在本页面「root 密码与主机名」设置后再 SSH 登录")
+			t.logf("root 密码：未设置（无法读取路由器管理员密码），请在本页面「root 密码与主机名」设置后再 SSH 登录")
 		}
 	}
 	return nil

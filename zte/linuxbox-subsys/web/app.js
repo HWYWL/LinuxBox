@@ -849,7 +849,7 @@
     meta.appendChild(kv('数据目录', v.data_dir));
     if (v.disk_dev) meta.appendChild(kv('所在磁盘', v.disk_dev + (v.disk_mnt && v.disk_mnt !== v.data_dir ? ' → ' + v.disk_mnt : '')));
     if (v.mac) meta.appendChild(kv('MAC 地址', v.mac));
-    meta.appendChild(kv('root 密码', v.custom_password ? '已设置独立密码' : '同步宿主 root 密码'));
+    meta.appendChild(kv('root 密码', v.custom_password ? '已设置独立密码' : '使用路由器管理员密码'));
     card.appendChild(meta);
 
     // 主操作按钮
@@ -913,7 +913,7 @@
       pw.type = 'password';
       pw.maxLength = 64;
       pw.autocomplete = 'new-password';
-      pw.placeholder = 'root 密码（留空同步宿主）';
+      pw.placeholder = 'root 密码（不设置则使用路由器管理员密码）';
       pw.setAttribute('aria-label', 'root 密码');
       row2.appendChild(pw);
       body.appendChild(row2);
@@ -955,8 +955,8 @@
       }));
       body.appendChild(r1);
       body.appendChild(hint(v.custom_password
-        ? '当前使用自定义 root 密码（保存在子系统 /etc/shadow，不会随路由器密码变化）。'
-        : '当前未设置自定义密码：每次启动会同步路由器 root 密码，建议设置独立密码。'));
+        ? '当前使用独立 root 密码（保存在子系统 /etc/shadow，不随路由器密码变化）。'
+        : '当前未设置独立密码：使用路由器管理员密码登录（安装时同步；之后修改路由器密码不会自动跟随，建议在此设置独立密码）。'));
       var r2 = mk('div', 'sb-row');
       var hi = mk('input', 'sb-input sb-mini sb-sm');
       hi.type = 'text';

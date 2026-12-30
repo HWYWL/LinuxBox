@@ -171,8 +171,8 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 |---|---|
 | 原始二进制（内嵌前端、11 个发行版 Logo、图标、udhcpc 脚本、镜像目录与 musl 加载器） | 8,847,520 B |
 | xz 压缩后 | 3,235,164 B（36.6%） |
-| `linuxbox-subsys-arm64.rpkg` | **3,246,080 B**，sha256 `dcd4eabba776ae61335f3ffb0df36c8ffab6e8759e305bf781690502efa20139` |
-| `linuxbox-subsys-amd64.rpkg` | 3,676,160 B（原始 9,474,208 B，xz 3,665,740 B 38.7%），sha256 `91147295d5588ac179de60b4ccb451008d62f1929e0d96d62ea0baef9ae7155f`，仅用于本地/容器联调（x86_64 musl 加载器随包内嵌） |
+| `linuxbox-subsys-arm64.rpkg` | **3,246,080 B**，sha256 `d8d06df38431804a14d9c62138e1c8e30f59d42fcaa30913ed4d48f5584e8ffa` |
+| `linuxbox-subsys-amd64.rpkg` | 3,676,160 B（原始 9,474,208 B，xz 3,665,740 B 38.7%），sha256 `43ce3f7f6dee70a6ec3b7952ae87847421e0e39251f85f0d11924f25d3129971`，仅用于本地/容器联调（x86_64 musl 加载器随包内嵌） |
 
 ## 测试与验证
 
@@ -199,7 +199,7 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 
 - **统一插件**：`zte/linuxbox` v1.3.0 将本模块作为第六个标签「子系统」以库包方式链接进单进程集成（`linuxbox/README.md` 记录统一插件 E2E 91/91、UI 冒烟 92/92，整进程 RSS 约 17.1 MB）。独立运行 VmRSS 实测约 9.5 MB（`memory_mb: 32` 为上限预算）。
 - **存储空间下限设备验证**（`Temp/lbx_subsys_1g_check.py`，arm64 测试机，端口 19171）：`LBX_SUBSYS_DATA_ROOT` 指向 `/tmp`（tmpfs，可用约 950 MB）时 `POST /api/install` 返回 400、文案含「存储空间小于 1G / 不能安装 / U 盘 / 扩容」，未创建数据目录、无安装任务、未写 `job.log`；数据根改到 `/mnt/mmcblk0p6`（100+ GB 可用）后同一请求 200 并启动任务；共 **5/5 PASS**。
-- **amd64 产物**：`python build.py --arch amd64` 构建通过（9,474,208 B → xz 3,665,740 B → rpkg 3,676,160 B），未在 amd64 设备实机联调。
+- **amd64 产物**：`python build.py --arch amd64` 构建通过（9,474,208 B → xz 3,665,328 B → rpkg 3,676,160 B），未在 amd64 设备实机联调。
 
 ## 已知限制
 
