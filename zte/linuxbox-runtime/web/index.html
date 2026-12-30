@@ -27,7 +27,7 @@
       </div>
     </header>
 
-    <p class="rt-intro">把常用开发运行时安装到指定磁盘，自动完成镜像配置、缓存目录与 PATH 设置。点哪个运行时的「安装」就只下载哪个，不会在打开页面或安装应用时自动下载。</p>
+    <p class="rt-intro">把常用开发运行时安装到指定磁盘，自动完成镜像配置、缓存目录与 PATH 设置。勾选需要安装的运行时后，点下方「安装所选」只下载所选组件，不会在打开页面或安装应用时自动下载。</p>
 
     <div id="rt-notice" class="rt-notice" role="status" hidden>
       <span id="rt-notice-text" class="rt-notice-text"></span>
@@ -47,7 +47,7 @@
 
     <section class="rt-card" aria-label="选择运行时">
       <div class="rt-card-head">
-        <div class="rt-card-title">选择运行时（点每行的「安装」只装该运行时）</div>
+        <div class="rt-card-title">选择运行时（勾选后点下方「安装所选」）</div>
         <div class="rt-head-btns">
           <button class="rt-btn rt-btn-mini" id="rt-check-all" type="button">全选</button>
           <button class="rt-btn rt-btn-mini" id="rt-check-none" type="button">全不选</button>
@@ -66,7 +66,7 @@
     </section>
 
     <div class="rt-actions">
-      <button class="rt-btn rt-btn-primary" id="rt-install" type="button" hidden>开始安装</button>
+      <button class="rt-btn rt-btn-primary" id="rt-install" type="button">安装所选</button>
       <button class="rt-btn" id="rt-stop" type="button" disabled title="结束当前安装任务，已装完的组件保留">停止安装</button>
       <button class="rt-btn" id="rt-refresh" type="button">刷新状态</button>
       <span class="rt-hint rt-mode-tip" id="rt-mode-tip">当前策略：跳过已安装（只补缺失的组件）</span>

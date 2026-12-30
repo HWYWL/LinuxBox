@@ -362,6 +362,8 @@ func (t *task) extractTar(archive, dest string, strip bool, label string) error 
 func (t *task) extractOrDie(archive, dest string, strip bool, label string) error {
 	err := t.extractTar(archive, dest, strip, label)
 	if err == nil {
+		// 非 musl 宿主上，刚解出的可执行文件需要把解释器改写到内置 musl 加载器后才能运行。
+		t.patchMuslPath(dest)
 		return nil
 	}
 	if t.ctx.Err() != nil || errors.Is(err, errStopped) {

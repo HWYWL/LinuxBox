@@ -578,3 +578,42 @@
 | sha256 | `4217ad5f77e97915dbf1de50f8293b0149ba8203aec5a95151323184d10e0598` |
 
 已通过 `POST /api/v1/rpkg/inspect?storage=internal` 预检并 `POST /api/v1/rpkg/install?storage=internal` 覆盖安装到真机，`state=running / healthy`，`package_sha256` 与上表一致；截图见 `ui-preview/zte-host-overview.png`、`zte-host-format-confirm.png`、`zte-host-format-checked.png`。
+
+
+### 8.22 运行环境统一底部安装、glibc 宿主 musl 兼容层与终端自动加载环境
+
+**背景**（2026-12-30，用户反馈）：① 运行环境页每个运行时行都有「安装/重装」按钮，与底部统一安装按钮重复，要求删除行内按钮、只在底部统一安装；② 用户已把 U 盘格式化为 ext4 并装好 Python，但在插件「终端」执行 `python3` 报 `not found`。
+
+**根因**：中兴原厂固件是 glibc 宿主（`/lib/ld-linux-aarch64.so.1` 存在，**无** `/lib/ld-musl-aarch64.so.1`），而 python-build-standalone / Node / Go / Zig / Java / Bun / PHP 8.6 是 musl 动态构建，ELF `PT_INTERP` 指向 `/lib/ld-musl-aarch64.so.1`，直接 `execve` 返回 ENOENT（busybox ash 显示 `not found`）；`python3 -m pip` 能跑，但 `subprocess` 调 `sys.executable` 与 `pip3` 等 shebang 脚本同样失败。此外原厂根文件系统只读：`/usr/bin`、`/etc/profile.d`、`/etc/pip.conf` 均不可写，终端也不会自动 `source` 回退的 `<target>/env.sh`，因此命令不在 PATH 中。
+
+**改动**：
+
+| 层 | 改动 |
+|---|---|
+| 前端统一安装 | `web/index.html` 去掉底部按钮 `hidden`，文案「安装所选」；`web/app.js` 的 `buildRows` 不再生成 `.rt-btn-inst`，行内只留「卸载」；`updateActionButtons` 按勾选数设置「安装所选（N 个）」/「安装所选」与 `disabled`（未勾选、无磁盘或安装中禁用）；删除 `doInstallOne`；intro/标题/停止/失败/完成提示统一为「安装所选」；只读根提示补充「本插件『终端』会自动加载它；SSH 中可执行 . <env.sh> 生效」 |
+| musl 兼容层 | 新增 `muslcompat.go` / `muslcompat_test.go`：内嵌 Alpine musl 1.2.5-r4 加载器（`assets/ld-musl-{aarch64,x86_64}.so.1.gz`，原始 723,408 / 649,832 B，gzip 414,829 / 405,468 B，`//go:embed` 按架构打入）。仅当 Linux + aarch64/x86_64 且宿主无 `/lib/ld-musl-<arch>.so.1` 时：解加载器到 `<target>/musl/`，建短名软链 `<target>/m`（路径须 ≤ 解释器槽位：aarch64 25 字节 / x86_64 24 字节，超长回退 `/tmp/linuxbox-musl`），原地改写 ELF `PT_INTERP`（仅 `/lib/ld-musl-` 前缀、非脚本、需执行位、槽位足够，否则报错不改文件；幂等；不碰 glibc/Deno 解释器）。触发：各组件解压后、`rustup-init` 与 rustup/cargo 目录、`StartJob` 前、任务收尾 `finalizeMuslCompat` 整树扫描并写 `<target>/.musl-compat` 标记；插件启动 `go eng.repairMuslTargets()`、`detectData()` 非运行态按标记自动修复旧安装 |
+| 运行环境落盘 | 只读根时 `syncProfile` 回退 `<target>/env.sh` 并登记 `/tmp/linuxbox-runtime.env`（含 `PATH` 与 `PIP_CONFIG_FILE`）；`/etc/pip.conf` 写失败回退 `<target>/python/pip.conf` 并告警；`/usr/bin` 不可写时 `link()`/`ensureLink()` 仅 `warnOnce` 一次跳过并提示由终端 PATH 与环境文件提供命令 |
+| 终端自动加载 | 新增 `runtimeenv.go` / `runtimeenv_linux.go` / `runtimeenv_other.go` / `runtimeenv_test.go`：`buildEnv` 末尾 `applyRuntimeEnvFiles(out, runtimeEnvFiles())`。顺序：`/etc/profile.d/runtime-installer.sh` → `/tmp/linuxbox-runtime.env` 登记文件 → `/proc/mounts` 各挂载点 `dev-env/env.sh` → `/mnt/*/dev-env/env.sh`，去重保序。仅解析 `export KEY=VALUE`（键名白名单、双引号/单引号/裸值、`$VAR` 与 `${VAR}` 展开、单引号不展开）；`PATH` 前插并去重，其余变量覆盖 |
+
+**真机验证**（星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000，U 盘已由用户格式化为 ext4）：
+
+| 项 | 结果 |
+|---|---|
+| 运行环境页 | 10 个运行时行，行内 `.rt-btn-inst` 0 个，行按钮仅「卸载」（仅已装 Python 行可点）；底部「安装所选」默认禁用，勾选 Node.js 后为「安装所选（1 个）」可点，全选「（10 个）」，全不选禁用；标题/intro 文案已更新；无 4xx/控制台错误 |
+| 卸载重装 Python | `POST /env/api/install {target:'/mnt/usb1_1/dev-env',comps:['python'],mode:'overwrite'}` 约 42 s 完成：日志含「已为 1 个可执行文件写入 musl 加载器路径（/mnt/usb1_1/dev-env/m）」、pip.conf 回退、env.sh 写入、`__RTENV_DONE__ rc=0`、`python -> 3.13.18` |
+| 终端调用 | 新会话 `PATH` 首段 `/mnt/usb1_1/dev-env/python/bin`；`python3 -V` → `Python 3.13.18`；`python3 -c 'import subprocess,sys; print(subprocess.run([sys.executable,"-c","print(6*7)"],capture_output=True,text=True).stdout)'` → `42`；`import ssl,sqlite3,ctypes` 正常；`pip3 --version` → `pip 26.3` |
+| 自动修复 | 新包启动后 `<target>/musl/ld-musl-aarch64.so.1`、`m` 软链、`.musl-compat` 均自动生成，Python 解释器槽位改写为 `/mnt/usb1_1/dev-env/m` |
+| 未解决（原厂限制） | `/usr/bin`、`/etc/profile.d` 只读，全局 SSH 会话需 `. /mnt/usb1_1/dev-env/env.sh`；子系统仍缺 `ip-full / veth / udhcpc / cgroup2` 无法创建 |
+
+**测试**：运行环境 `go test ./...` 26 项（Linux 26 PASS；Windows 25 PASS + 1 SKIP）、终端 26 项（Linux 26 PASS；Windows 21 PASS + 5 SKIP）、统一插件 9 项、其余模块全部 PASS；`go vet`、`GOOS=linux GOARCH=arm64 go vet`、`gofmt -l` 干净。
+
+**产物**（仅 arm64 统一包 `zte/linuxbox/dist/linuxbox-arm64.rpkg`）：
+
+| 项 | 大小 / 值 |
+|---|---|
+| 原始二进制 | 13,107,360 B |
+| xz 压缩 | 5,226,368 B（39.9%） |
+| rpkg | **5,242,880 B（5.00 MiB）** |
+| sha256 | `d4508e4e445bf81b1fc62cfb72dbc88b0368634ddc5d4d9d65f0eae8ac6b2781` |
+
+较 §8.21 的 4,782,080 B 增加 460,800 B，主因是内嵌两架构 musl 加载器（gzip 约 820 KB）与兼容层代码。已通过 `POST /api/v1/rpkg/install?storage=internal` 覆盖安装到真机，`state=running / healthy`，PID 7241，`package_sha256` 与上表一致；截图见 `ui-preview/zte-host-runtime-unified.png`、`zte-host-runtime-selected.png`、`zte-host-terminal-python.png`。

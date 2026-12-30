@@ -84,7 +84,8 @@ func buildEnv(id string) []string {
 	} else {
 		out = append(out, "LANG=C.UTF-8")
 	}
-	return out
+	// 自动加载运行环境模块写入的 env.sh（PATH 等），让已安装的 python3 / node 等在本终端直接可用。
+	return applyRuntimeEnvFiles(out, runtimeEnvFiles())
 }
 
 // homeDir 选择 Shell 的初始工作目录：$HOME（存在时）否则 /。

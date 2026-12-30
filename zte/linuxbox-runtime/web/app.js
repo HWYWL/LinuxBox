@@ -199,7 +199,7 @@
       line += '　·　当前 ' + st.size;
     }
     if (st && st.installed && info && info.ver && st.version && st.version !== info.ver) {
-      line += '　·　与所选版本不同，点「开始安装」会替换';
+      line += '　·　与所选版本不同，点「安装所选」会替换';
     }
     return line;
   }
@@ -322,9 +322,9 @@
     } else {
       var envShFallback = state.path ? (state.path + '/env.sh') : '<安装目录>/env.sh';
       if (links.profile_writable === false) {
-        var linkWarn = (links.writable === false) ? '（当前 /usr/bin 不可写，软链会跳过）' : '';
+        var linkWarn = (links.writable === false) ? '（/usr/bin 不可写，命令软链会跳过）' : '';
         setText(hint, '命令软链将建立到 /usr/bin' + linkWarn + '；/etc/profile.d 不可写，环境变量将回退写入 ' +
-          envShFallback + '，安装后执行 . ' + envShFallback + ' 即可生效。');
+          envShFallback + '。本插件「终端」会自动加载它；SSH 中可执行 . ' + envShFallback + ' 生效。');
         setText(foot, '命令软链：/usr/bin　·　环境文件：' + envShFallback);
       } else {
         var warn = (links.writable === false) ? '（当前 /usr/bin 不可写，软链可能失败）' : '';
@@ -400,10 +400,6 @@
       row.appendChild(prog);
 
       var btns = mk('div', 'rt-row-btns');
-      var ib = mk('button', 'rt-btn rt-btn-primary rt-btn-sm rt-btn-inst', '安装');
-      ib.type = 'button';
-      ib.setAttribute('data-install', name);
-      btns.appendChild(ib);
       var ub = mk('button', 'rt-btn rt-btn-danger rt-btn-sm rt-uninst', '卸载');
       ub.type = 'button';
       ub.setAttribute('data-comp', name);
@@ -432,12 +428,6 @@
       setText($('rt-size-' + c.name), c.sel ? selSizeLine(c.sel, info, c) : nonSelSizeLine(c));
       var sel = $('rt-sel-' + c.name);
       if (sel && info && document.activeElement !== sel && sel.value !== info.key) sel.value = info.key;
-      var ib = row.querySelector('.rt-btn-inst');
-      if (ib) {
-        ib.textContent = c.installed ? '重装' : '安装';
-        ib.title = c.installed ? '已安装：点此可重装 / 切换版本' : '只安装此运行时';
-        ib.disabled = lock;
-      }
       var ub = row.querySelector('.rt-uninst');
       if (ub) ub.disabled = lock || !c.installed;
     });
@@ -457,11 +447,9 @@
     var n = selected().length;
     var ib = $('rt-install');
     if (ib) {
-      ib.hidden = n === 0;
-      ib.disabled = lock;
-      ib.textContent = '开始安装' + (n ? '（' + n + ' 个）' : '');
+      ib.disabled = lock || n === 0;
+      ib.textContent = n ? ('安装所选（' + n + ' 个）') : '安装所选';
     }
-    document.querySelectorAll('#rt-rows .rt-btn-inst').forEach(function (b) { b.disabled = lock; });
     document.querySelectorAll('#rt-rows .rt-uninst').forEach(function (b) {
       var c = findComp(b.getAttribute('data-comp'));
       b.disabled = lock || !(c && c.installed);
@@ -507,7 +495,7 @@
         cur.match = !!(cur.installed && (!r.ver || cur.version === r.ver));
         updateRows(st);
         if (cur.installed && cur.version && r.ver && cur.version !== r.ver) {
-          setMsg('已选择 ' + title + '，点「开始安装」会替换当前已装的 ' + cur.version);
+          setMsg('已选择 ' + title + '，点「安装所选」会替换当前已装的 ' + cur.version);
         } else {
           setMsg('已选择 ' + title);
         }
@@ -590,13 +578,8 @@
     startInstall(selected());
   }
 
-  function doInstallOne(name) {
-    if (!name) return;
-    startInstall([name]);
-  }
-
   function doStop() {
-    if (!window.confirm('确定停止当前安装任务？已装完的组件保留，未完成的重新点对应行的「安装」即可续装。')) return;
+    if (!window.confirm('确定停止当前安装任务？已装完的组件保留，未完成的重新勾选后点「安装所选」即可续装。')) return;
     var b = $('rt-stop');
     if (b) b.disabled = true;
     setMsg('正在停止…');
@@ -704,7 +687,7 @@
       } else if (isFail) {
         bar.className = 'rt-pbar rt-err';
         fill.style.width = '100%';
-        desc.textContent = '安装失败，再点「开始安装」会重试';
+        desc.textContent = '安装失败，再点「安装所选」会重试';
         desc.style.opacity = '.8';
       } else if (isDone) {
         bar.className = 'rt-pbar rt-ok';
@@ -749,7 +732,7 @@
       ovBar.style.width = stopped ? ((parseInt(p && p.overall, 10) || 0) + '%') : '100%';
       ovPct.textContent = stopped ? '已手动停止' : (bad ? '有组件未完成' : '已完成 100%');
       if (stopped) {
-        ovTxt.textContent = '已手动停止：已装完的组件保留，未完成的再点「开始安装」续装';
+        ovTxt.textContent = '已手动停止：已装完的组件保留，未完成的再点「安装所选」续装';
       } else if (p && p.detail) {
         ovTxt.textContent = p.detail;
       }
@@ -801,11 +784,11 @@
         updateActionButtons();
         var m = /__RTENV_DONE__ rc=(\d+)/.exec(r.text || '');
         if (m && m[1] === '130') {
-          setMsg('安装已手动停止，未完成的组件可再点对应行的「安装」续装');
+          setMsg('安装已手动停止，未完成的组件可重新勾选后点「安装所选」续装');
         } else if (m && m[1] !== '0') {
           setMsg('安装结束，但存在错误，请查看日志', true);
         } else {
-          setMsg('安装完成，重新登录 SSH 或执行 . ' + profileHint() + ' 生效');
+          setMsg('安装完成，本插件「终端」会自动加载环境；SSH 中可执行 . ' + profileHint() + ' 生效');
         }
         refresh();
       } else if (!r.running) {
@@ -862,13 +845,6 @@
     var rows = $('rt-rows');
     rows.addEventListener('click', function (ev) {
       var t = ev.target;
-      var inst = t.closest ? t.closest('.rt-btn-inst') : null;
-      if (inst) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        doInstallOne(inst.getAttribute('data-install'));
-        return;
-      }
       var un = t.closest ? t.closest('.rt-uninst') : null;
       if (un) {
         ev.preventDefault();

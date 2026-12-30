@@ -15,6 +15,9 @@ import (
 func Serve(ctx context.Context, getenv func(string) string) error {
 	cfg := loadConfigFrom(getenv)
 	eng := newEngine(cfg)
+	// 启动后异步修复 glibc 宿主上已安装运行时的 musl 加载器解释器（幂等，有标记跳过），
+	// 这样升级插件后用户直接打开终端也能调用已装的 python3 等命令。
+	go eng.repairMuslTargets()
 	srv := NewServer(cfg, eng)
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),

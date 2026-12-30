@@ -17,7 +17,7 @@
 | LuaJIT | 2.1.0-beta3 | OpenWrt 官方构建，二进制内嵌在插件里，无需下载 |
 | PHP | 8.2–8.5 静态 CLI（默认 8.5.8）+ 8.6 musl 构建 | 写入 php.ini、`PHPRC` 包装脚本并自检 `php -r` |
 
-> 状态：Go 单测（`go test ./...` 全过）与 OpenWrt aarch64 测试机设备 E2E 已通过；尚未在真实中兴原厂固件的 ZTEPlus 宿主里安装验证（本机无真机）。
+> 状态：Go 单测（`go test ./...` 全过）、OpenWrt aarch64 测试机设备 E2E 与真实中兴星云 MAX（ZTEPlus 2.4.0，glibc 宿主 + 只读根文件系统）实测均通过；真实宿主上已安装并运行 Python 3.13.18（见下「真实中兴宿主实测」）。
 
 ## 目录结构
 
@@ -27,6 +27,7 @@ zte/linuxbox-runtime/
 ├── ui-schema.json          # 宿主配置表单：target_dir / mirror / system_links
 ├── assets/icon.svg         # 蓝底圆角 + 白色立方体/对勾图标
 ├── assets/*.tar.gz         # 内嵌二进制：glibc-{aarch64,x86_64}（Deno 兼容层）、luajit-{aarch64,x86_64}
+├── assets/ld-musl-*.so.1.gz # 内嵌 Alpine musl 1.2.5 加载器（aarch64 / x86_64，gzip 后约 820 KB），供 glibc 宿主直接执行 musl 构建的运行时
 ├── lib/libgcc_s.so.1.x86_64 # x86_64 版 rustc 运行时依赖兜底
 ├── assets_linux_arm64.go   # //go:build linux && arm64：只内嵌 aarch64 的 glibc/LuaJIT
 ├── assets_linux_amd64.go   # //go:build linux && amd64：只内嵌 x86_64 的 glibc/LuaJIT/libgcc_s
@@ -42,6 +43,8 @@ zte/linuxbox-runtime/
 ├── extract.go              # tar.gz/tar.xz/zip 解压（strip、权限、软/硬链、拒绝路径穿越）、内嵌资源解压
 ├── disks.go                # /proc/mounts 解析与候选磁盘筛选（同原版 detect.sh 规则）、自定义目标并入
 ├── storage.go              # 存储空间下限（1G）校验、目标磁盘可执行性（noexec / fmask）检查与提示文案
+├── muslcompat.go           # musl 加载器兼容层：解出加载器、建短路径软链、原地改写 ELF PT_INTERP、整树修复与标记
+├── muslcompat_test.go      # 兼容层单测（宿主判定、ELF 改写/幂等/跳过、加载器解包、整树扫描）
 ├── sys_linux.go / sys_other.go  # Statfs、可写判断、进程组/取消（Windows 开发占位）
 ├── run.go                  # Serve(ctx, getenv)：加载配置 → HTTP 服务 → ctx 取消时先停任务再退出（独立插件与单进程共用）
 ├── cmd/linuxbox-runtime/main.go  # 独立插件薄入口（package main：日志前缀、信号后调用 runtimeenv.Serve）
@@ -105,11 +108,22 @@ zte/linuxbox-runtime/
 - 结束时日志追加 `__RTENV_DONE__ rc=<0|1|130>`：`0` 全部完成、`1` 存在失败组件或致命错误（如空间不足）、`130` 手动停止（已完成组件保留，可续装）。
 - 任务开始前校验：目标目录合法、组件名合法且非空、**目标所在存储可用空间大于 1G**、空间 ≥ 各组件 `size_mb` 之和（不足直接 `fail`，不开始下载）；随后确保 xz 可用（缺则尝试 apk/opkg 安装 `xz`/`xz-utils`）。
 - **存储空间下限（1G）**：`POST /api/install` 启动前与任务入口各校验一次目标位置所在文件系统可用空间，小于 1G 时直接拒绝并提示「存储空间小于 1G，不能安装（<目标> 当前可用 N MB）。请插入 U 盘等存储介质扩容，或更换安装位置后重试。」——界面立即提示，不创建目录/临时文件、不启动任务、不改写设置；界面磁盘下拉为空时也提示「未检测到可用磁盘（存储空间需大于 1G，可插入 U 盘等存储介质扩容）」。非 Linux 平台无法读取 Statfs 时跳过该校验。
-- **目标磁盘可执行性**：`POST /api/install` 启动前检查目标所在挂载：`noexec` 挂载或 `fmask`/`umask` 屏蔽执行位（如中兴 ZTEPlus 把 USB exfat 以 `noexec,fmask=0111` 挂载）时直接返回 400「目标磁盘……安装的运行时无法执行，不能安装……请将数据盘改为允许执行……或使用 ext4 等支持执行的文件系统」；界面磁盘项标注「不支持执行程序」并在目标提示中给出警告；`/api/detect` 每块磁盘返回 `exec / exec_reason`。`syncProfile()` 生成环境文件时，若 `/etc/profile.d` 不可写（原厂只读根文件系统）自动回退写入 `<target>/env.sh`，日志与界面提示实际 `source` 路径。
+- **目标磁盘可执行性**：`POST /api/install` 启动前检查目标所在挂载：`noexec` 挂载或 `fmask`/`umask` 屏蔽执行位（如中兴 ZTEPlus 把 USB exfat 以 `noexec,fmask=0111` 挂载）时直接返回 400「目标磁盘……安装的运行时无法执行，不能安装……请将数据盘改为允许执行……或使用 ext4 等支持执行的文件系统」；界面磁盘项标注「不支持执行程序」并在目标提示中给出警告；`/api/detect` 每块磁盘返回 `exec / exec_reason`。`syncProfile()` 生成环境文件时，若 `/etc/profile.d` 不可写（原厂只读根文件系统）自动回退写入 `<target>/env.sh`，日志与界面提示实际 `source` 路径，并把该文件路径登记到 `/tmp/linuxbox-runtime.env` 供插件终端加载。只读根上 `/etc/pip.conf` 写入失败时回退 `<target>/python/pip.conf` 并在环境文件中导出 `PIP_CONFIG_FILE`；`/usr/bin` 不可写时跳过命令软链并只告警一次（不再逐条报错）。
 - 每个组件流程：步骤标题 → 跳过/切换判断（同版本且非覆盖 → `skip`；版本不同仅记录「下载成功后才删除旧目录」）→ 镜像优先的候选地址逐个下载（流式进度、SHA256 不通过或不可用则换下一个源）→ 清理旧目录（`overwrite` 模式或版本切换）→ 解压 → 配置（pip.conf / npmrc / go env / rust 配置 / php.ini 与包装脚本）→ 自检 → 标记 `.rtenv-version` → 建软链。
 - 收尾 `ensureLinks()` 补齐缺失的软链（Rust 额外检查 `rust-lld`；`links=true` 且无 `cc` 时提供 `/usr/libexec/runtime-installer/cc` 垫片仅用于 rustc 链接，不覆盖真实编译器）与 `syncProfile()` 生成环境文件（PATH 顺序与原版一致：zig → php → luajit → bun → deno → java → cargo → go-path → go → nodejs → python；`links=false` 时 `<target>/bin` 在最前，并追加 `GOROOT/GOPATH/GOENV/RUSTUP_HOME/CARGO_HOME/JAVA_HOME/ZIG_GLOBAL_CACHE_DIR/DENO_DIR/BUN_INSTALL/PHPRC`）。
 - 停止：`context.Cancel` + 杀进程组（含 `rustup-init`、`xz` 等子进程），删除 `<target>/.rtdl` 临时目录。
 - 卸载（`POST /api/uninstall`）：逐组件删除对应目录与软链并重写环境文件，行为对应原版 `uninstall.sh`（如 `go` 同时删 `go`+`go-path`；`zig` 同时删 `zig`+`zig-cache`；`rust` 在 `links=true` 时仅在 `/usr/bin/cc` 指向垫片时才删除并清理 `/root/.cargo|.rustup`；`python` 在 `links=true` 时删 `/etc/pip.conf`）。
+
+## musl 加载器兼容层（glibc 宿主直接执行 musl 运行时）
+
+中兴原厂固件是 glibc 宿主（`/lib/ld-linux-aarch64.so.1` 存在，**没有** `/lib/ld-musl-aarch64.so.1`），而 Python（python-build-standalone）、Node.js、Go、Zig、Java、Bun、PHP 8.6 等运行时是 musl 动态构建，ELF `PT_INTERP` 指向 `/lib/ld-musl-<arch>.so.1`，在这类宿主上直接 `execve` 会 ENOENT（shell 显示 `not found`），`python3 -m pip` 能跑但 `subprocess` 调 `sys.executable` 和 `pip3` 这类 shebang 脚本都会失败。
+
+- **加载器来源**：内嵌 Alpine `musl-1.2.5-r4` 的 `/lib/ld-musl-<arch>.so.1`（`assets/ld-musl-{aarch64,x86_64}.so.1.gz`，原始 723,408 B / 649,832 B，sha256 `44647d7c…` / `42ce1c3a…`），构建时由 `//go:embed` 按架构打入（`assets_linux_*.go`），不联网下载。
+- **启用条件**：仅 Linux 且 `arch` 为 `aarch64`/`x86_64` 且宿主不存在 `/lib/ld-musl-<arch>.so.1` 时启用；已有 musl 加载器的系统（OpenWrt 测试机）完全走原逻辑。
+- **安装位置**：解出到 `<target>/musl/ld-musl-<arch>.so.1`，建短名软链 `<target>/m`（绝对路径必须 ≤ 原解释器槽位：aarch64 25 字节、x86_64 24 字节；如 `/mnt/usb1_1/dev-env/m` 为 21 字节）；路径过长回退 `/tmp/linuxbox-musl`（重启后由检测/安装任务重建）。
+- **改写方式**：仅对「普通文件、≥64 B、有执行位、以 `\x7fELF` 开头、`PT_INTERP` 以 `/lib/ld-musl-` 开头且不等于目标短路径」的文件，原地把解释器字符串覆写为短路径（剩余槽位填 NUL），长度+1 超过槽位则报错且不改文件；不碰 glibc 解释器（如 Deno 的 `/lib/ld-linux-*`）、不碰脚本。幂等，重复执行无副作用。
+- **触发点**：`extractOrDie` 解压后（`python/node/go/zig/java` 归档）、`bun/php/luajit` 解压后、`rustup-init` 与 rustup/cargo 目录、`StartJob` 启动前 `ensureMuslCompat`、任务收尾 `finalizeMuslCompat`（整树扫描 + 写 `<target>/.musl-compat` 标记记录短路径）。插件启动时 `go eng.repairMuslTargets()`、`/api/detect` 非运行态也会按标记修复（标记一致跳过），升级后旧安装自动修复。
+- 改写后直接执行、`subprocess`、shebang 脚本均正常；真机实测见下表。
 
 ## 与原版（LuCI + shell）的差异
 
@@ -147,7 +161,7 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 
 ## 测试与验证
 
-- **Go 单测**（`go test ./...`，**21 项 PASS**，`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净）：清单/顺序/默认版本/`Pick` 回退、版本清单归档、各组件各架构候选地址规则（镜像优先、gh-proxy、rsproxy）、目标目录校验、单位换算、日志尾部截取与进度字段清洗、`/proc/mounts` 解析与磁盘筛选/排序/自定义目标并入、`settings.json` 读写与损坏忽略、tar 解压 strip/权限/路径穿越拒绝、内嵌资源完整性与按架构裁剪（arm64 只含 aarch64 归档且不含 x86_64、x86_64 含 libgcc_s，归档可读可解）、php.ini 与包装脚本、环境文件与分组卸载、Rust 辅助函数（`isHex64`/`findRustToolchain`）、API（health/meta/detect/status/log、version/mirror 持久化联动、install 参数与目标校验、405/Allow、409 already_running/busy/not_running、并发、静态资源与前端 CSP 约束）、存储空间下限（<1G 拒绝且文案含「存储空间小于 1G / 不能安装 / 当前可用 N MB / U 盘 / 扩容」，恰好 1G 与 >1G 放行，无法获取空间时放行）、目标磁盘可执行性（noexec 挂载与 fmask/umask 屏蔽执行位拒绝且文案含 noexec / fmask/umask / 不能安装 / 允许执行 / 目标目录，ext4 与未知挂载放行，`parseProcMounts` 解析 Options）。
+- **Go 单测**（`go test ./...`，**共 26 项**：Linux 下 26 PASS；Windows 下 25 PASS + 1 SKIP（依赖 Unix 执行位的整树用例），`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净）：清单/顺序/默认版本/`Pick` 回退、版本清单归档、各组件各架构候选地址规则（镜像优先、gh-proxy、rsproxy）、目标目录校验、单位换算、日志尾部截取与进度字段清洗、`/proc/mounts` 解析与磁盘筛选/排序/自定义目标并入、`settings.json` 读写与损坏忽略、tar 解压 strip/权限/路径穿越拒绝、内嵌资源完整性与按架构裁剪（arm64 只含 aarch64 归档且不含 x86_64、x86_64 含 libgcc_s，归档可读可解）、php.ini 与包装脚本、环境文件与分组卸载、Rust 辅助函数（`isHex64`/`findRustToolchain`）、API（health/meta/detect/status/log、version/mirror 持久化联动、install 参数与目标校验、405/Allow、409 already_running/busy/not_running、并发、静态资源与前端 CSP 约束）、存储空间下限（<1G 拒绝且文案含「存储空间小于 1G / 不能安装 / 当前可用 N MB / U 盘 / 扩容」，恰好 1G 与 >1G 放行，无法获取空间时放行）、目标磁盘可执行性（noexec 挂载与 fmask/umask 屏蔽执行位拒绝且文案含 noexec / fmask/umask / 不能安装 / 允许执行 / 目标目录，ext4 与未知挂载放行，`parseProcMounts` 解析 Options）。
 - **设备 E2E**（`Temp/lbx_rt_e2e.py`，ImmortalWrt 25.12 aarch64，隔离目录 `/mnt/mmcblk0p6/lbx-rt-e2e`，**168/168 PASS**，总耗时 **241.9 s**）：
 
 | 范围 | 实测内容 |
@@ -162,7 +176,12 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 | 系统接入模式 | `system_links:true` + 另一目标目录：LuaJIT 安装写入 `/etc/profile.d/runtime-installer.sh`、`/usr/bin/luajit` 指向目标目录、全局命令可执行；卸载后 `/usr/bin/luajit` 移除、环境文件重写为 `PATH="$PATH"` |
 | 清理 | 结束后恢复 `/etc/profile.d/runtime-installer.sh` 备份、删除测试目录与临时文件；`/usr/bin` 软链、`/etc/pip.conf` 与快照一致，无残留进程/监听 |
 
-- **真实中兴宿主实测**（2026-12-30，星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000，USB exfat）：统一插件内运行环境页正常识别 `/mnt/usb1_1`（exfat，可用约 653 GB）；未加保护前安装内置 LuaJIT 显示成功但执行返回 `Permission denied`（rc=126，根因 `noexec` + `fmask=0111` 使文件无执行位），且 `/usr/bin`、`/etc` 只读导致软链与环境文件写入失败；补齐保护后 `/env/api/install` 直接 400 并提示允许执行或改用 ext4，页面磁盘项显示「不支持执行程序」与目标警告，`links` 返回 `profile_writable=false` 并提示回退 `<target>/env.sh`；未改动宿主挂载。子系统页正确报告缺少 `ip-full / veth / udhcpc / cgroup2` 且无 ext4/f2fs 可写数据盘，无法创建子系统。
+- **真实中兴宿主实测**（2026-12-30，星云 MAX / ZXSLC SR1010，aarch64 内核 5.4.196，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000，glibc 宿主、`/` 只读 jffs2）：
+  - **U 盘 exfat 阶段**：运行环境页正常识别 `/mnt/usb1_1`；`noexec,fmask=0111` 下安装 LuaJIT 执行 `Permission denied`（rc=126），补齐保护后 `/env/api/install` 直接 400 并提示改用可执行文件系统或调整挂载，页面标注「不支持执行程序」；`/usr/bin`、`/etc` 只读导致软链与环境文件写入失败，回退 `<target>/env.sh`。子系统页正确报告缺少 `ip-full / veth / udhcpc / cgroup2`。
+  - **U 盘改为 ext4 后**：运行环境页 10 行、行内不再有「安装/重装」按钮（仅「卸载」，底部「安装所选」统一安装）；卸载 Python 后经 `POST /env/api/install {target:'/mnt/usb1_1/dev-env',comps:['python'],mode:'overwrite'}` 全新安装约 42 s：日志出现「已为 1 个可执行文件写入 musl 加载器路径（/mnt/usb1_1/dev-env/m）」，`/etc/pip.conf` 回退 `<target>/python/pip.conf` 并导出 `PIP_CONFIG_FILE`，`env.sh` 写入 PATH 与 `PIP_CONFIG_FILE`，`__RTENV_DONE__ rc=0`，`python -> 3.13.18`。
+  - **终端调用**：统一插件「终端」`PATH` 首段为 `/mnt/usb1_1/dev-env/python/bin`，`python3 -V` → `Python 3.13.18`，`python3 -c 'import subprocess,sys; print(subprocess.run([sys.executable,"-c","print(6*7)"],capture_output=True,text=True).stdout)'` → `42`，`python3 -c 'import ssl,sqlite3,ctypes'` 正常，`pip3 --version` → `pip 26.3`。
+  - **启动修复**：首次装新包启动后自动生成 `<target>/musl/ld-musl-aarch64.so.1`、`m` 软链与 `.musl-compat`，解释器 `PT_INTERP` 已改写为 `/mnt/usb1_1/dev-env/m`。
+  - **只读根限制**：`/usr/bin`、`/etc/profile.d` 不可写，全局 SSH 会话不自动带 PATH，需执行 `. /mnt/usb1_1/dev-env/env.sh`；本插件「终端」会自动加载 `env.sh`/登记文件。
 - **内存**：独立运行 VmRSS **< 30 MB**（单测断言；清单 `memory_mb: 24`）；统一插件 v1.3.0 单进程内六个模块共用一份运行时，整进程 VmRSS 约 17.1 MB（17,476 kB）。
 - **统一插件**：`zte/linuxbox` v1.3.0 将本模块作为第五个标签「运行环境」以库包方式链接进单进程集成，单测、设备 E2E（91/91）与 UI 冒烟（92/92）结果见 `zte/linuxbox/README.md`。
 
@@ -171,7 +190,8 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 - 与原版一致：`go` / `rust` / `zig` 只看标记文件不比对版本；`overwrite` 模式才会覆盖重装同版本组件。
 - Rust 工具链（约 400 MB）走 rsproxy / 官方源；镜像不自带 rustup 分发树时无法走镜像。PHP 8.6 走 GitHub Release（优先 gh-proxy 加速）。这些大/慢源在网络受限环境下可能耗时较长，支持随时停止（rc=130）后续装。
 - 目标盘必须支持执行程序：USB exfat 若以 `noexec` 或 `fmask=0111` 挂载（中兴 ZTEPlus 默认）会拒绝安装并提示改用可执行文件系统或调整挂载；只读根文件系统下 `/usr/bin` 软链与 `/etc/profile.d` 系统环境文件会跳过并回退 `<target>/env.sh`。
+- glibc 宿主（无 `/lib/ld-musl-<arch>.so.1`）上 musl 运行时依赖兼容层改写解释器路径：安装目标路径需能在解释器槽位内放下 `<target>/m`（aarch64 ≤25 字节），否则回退 `/tmp/linuxbox-musl`（重启后需由插件启动/检测重建）。
 - `deno` 依赖内嵌 glibc 兼容层在 musl 系统上运行官方 glibc 二进制；极少数依赖系统 NSS/ dlopen 的场景可能受限（与原版一致）。
 - 卸载 `python`（`links=true`）会删除 `/etc/pip.conf`；`links=false` 时只删自身目录，不触碰系统文件。
 - 安装到内置存储（overlay 仅 25 MB 可用）不在默认候选内（`/`、`/rom`、`/overlay`、`/tmp` 等被排除），候选需 ≥ 2048 MB 可用空间。
-- 未在真实中兴原厂固件的 ZTEPlus 宿主内联调；未创建 tag / Release。
+- 已在真实中兴星云 MAX（ZTEPlus 2.4.0）上安装验证 Python 与终端调用；子系统仍受宿主内核缺少 `ip-full / veth / udhcpc / cgroup2` 限制无法创建。未创建 tag / Release。

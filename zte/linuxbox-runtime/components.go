@@ -67,6 +67,12 @@ func (t *task) linkPath(name string) string {
 // link 强制建立软链（等价 ln -sf src /usr/bin/name）。
 func (t *task) link(src, name string) error {
 	dir := t.linkTargetDir()
+	// 只读根文件系统（如原厂固件）上 /usr/bin 不可写：不再逐个报错，统一提示一次，
+	// 命令由插件终端的 PATH 与环境文件（env.sh）提供。
+	if t.links && !isWritable("/usr/bin") {
+		t.warnOnce("syslink", "系统 /usr/bin 不可写，跳过命令软链；命令由插件终端的 PATH 与环境文件（env.sh）提供")
+		return fmt.Errorf("%s 不可写", dir)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.warnf("创建软链失败：%s -> %s（%v）", filepath.Join(dir, name), src, err)
 		return err
@@ -82,6 +88,10 @@ func (t *task) link(src, name string) error {
 
 // ensureLink 仅在目标不存在（或为指向不存在目标的软链）时补建软链。
 func (t *task) ensureLink(src, name string) {
+	if t.links && !isWritable("/usr/bin") {
+		t.warnOnce("syslink", "系统 /usr/bin 不可写，跳过命令软链；命令由插件终端的 PATH 与环境文件（env.sh）提供")
+		return
+	}
 	dst := t.linkPath(name)
 	if fileExists(dst) {
 		return
@@ -324,7 +334,15 @@ timeout = 60
 		confPath = filepath.Join(dest, "pip.conf")
 	}
 	if err := writeTextFile(confPath, pipConf, 0o644); err != nil {
-		t.warnf("写入 %s 失败：%v", confPath, err)
+		fallback := filepath.Join(dest, "pip.conf")
+		if t.links && fallback != confPath {
+			t.warnf("写入 %s 失败：%v，改用 %s", confPath, err, fallback)
+			if werr := writeTextFile(fallback, pipConf, 0o644); werr != nil {
+				t.warnf("写入 %s 失败：%v", fallback, werr)
+			}
+		} else {
+			t.warnf("写入 %s 失败：%v", confPath, err)
+		}
 	}
 
 	_ = t.mark(dest, ver)
@@ -578,6 +596,7 @@ func (t *task) installRust(opt *optionData) error {
 		return err
 	}
 	_ = os.Chmod(initPath, 0o755)
+	t.patchMuslFile(initPath)
 
 	_ = os.MkdirAll(rustupHome, 0o755)
 	_ = os.MkdirAll(cargoHome, 0o755)
@@ -620,6 +639,9 @@ func (t *task) installRust(opt *optionData) error {
 	if !isExecutable(rustcBin) {
 		return t.die("Rust 工具链安装失败")
 	}
+	// 非 musl 宿主：rustup 刚写出的代理与工具链二进制同样需要改写到内置 musl 加载器
+	t.patchMuslPath(rustupHome)
+	t.patchMuslPath(cargoHome)
 	_ = os.Remove(initPath)
 
 	// x86_64 的 rustc/cargo 动态依赖 libgcc_s.so.1（musl 自身不提供，aarch64 产物不需要）
@@ -900,6 +922,7 @@ func (t *task) installBun(opt *optionData) error {
 	}
 	_ = os.Chmod(filepath.Join(dest, "bin", "bun"), 0o755)
 	_ = os.Remove(arc)
+	t.patchMuslPath(filepath.Join(dest, "bin"))
 
 	t.prog("link", 0, "建立 bun / bunx 命令软链", 0)
 	_ = t.link(filepath.Join(dest, "bin", "bun"), "bun")
@@ -941,6 +964,7 @@ func (t *task) installLuajit(opt *optionData) error {
 	for _, f := range []string{filepath.Join("bin", "luajit.real"), filepath.Join("lib", "libluajit-5.1.so.2")} {
 		_ = os.Chmod(filepath.Join(dest, f), 0o755)
 	}
+	t.patchMuslPath(dest)
 
 	t.prog("config", 0, "生成 luajit 启动包装脚本", 0)
 	wrapper := `#!/bin/sh
@@ -1034,6 +1058,7 @@ func (t *task) installPHP(opt *optionData) error {
 		_ = os.Remove(filepath.Join(dest, "php", "bin"))
 		_ = os.Remove(filepath.Join(dest, "php"))
 		_ = os.Chmod(filepath.Join(dest, "bin", "php.real"), 0o755)
+		t.patchMuslPath(dest)
 
 		t.prog("config", 0, "写入 php.ini（含扩展清单）", 0)
 		_ = os.MkdirAll(filepath.Join(dest, "etc"), 0o755)
@@ -1065,6 +1090,7 @@ func (t *task) installPHP(opt *optionData) error {
 			return t.die("解压失败：php.tar.gz（%v）", err)
 		}
 		_ = os.Chmod(filepath.Join(dest, "bin", "php.real"), 0o755)
+		t.patchMuslPath(dest)
 		if err := phpWriteIni(dest, ver); err != nil {
 			t.warnf("写入 php.ini 失败：%v", err)
 		}
@@ -1269,6 +1295,9 @@ func (t *task) syncProfile() string {
 	if dirExists(filepath.Join(target, "php", "etc")) {
 		fmt.Fprintf(&b, "export PHPRC=\"%s/php/etc\"\n", target)
 	}
+	if fileExists(filepath.Join(target, "python", "pip.conf")) {
+		fmt.Fprintf(&b, "export PIP_CONFIG_FILE=\"%s/python/pip.conf\"\n", target)
+	}
 
 	content := b.String()
 	fallback := filepath.Join(target, "env.sh")
@@ -1288,6 +1317,10 @@ func (t *task) syncProfile() string {
 		}
 		_ = os.Chmod(path, 0o644)
 		t.logf("已写入 %s", path)
+		// 记录当前环境文件位置，插件终端启动会话时据此自动加载（/tmp 重启后清空，终端另有默认扫描回退）。
+		if dirExists("/tmp") {
+			_ = os.WriteFile(runtimeEnvRegistry, []byte(path+"\n"), 0o644)
+		}
 		return path
 	}
 	return fallback

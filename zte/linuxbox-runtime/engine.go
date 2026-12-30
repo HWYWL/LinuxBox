@@ -25,6 +25,9 @@ const (
 	settingsFileName = "settings.json"
 	doneMarker       = "__RTENV_DONE__"
 	profileSystem    = "/etc/profile.d/runtime-installer.sh"
+
+	// runtimeEnvRegistry 记录当前生效的环境文件路径（每行一个），供终端模块启动时加载。
+	runtimeEnvRegistry = "/tmp/linuxbox-runtime.env"
 )
 
 var (
@@ -233,6 +236,10 @@ func rawStat(path string) (totalB, availB uint64, isDir, writable bool) {
 }
 
 func (e *Engine) detectData() detectResponse {
+	// 已有安装的运行时（如升级插件前装的 Python）在 glibc 宿主上先做一次幂等修复，使其可直接执行。
+	if !e.running() {
+		e.repairMuslTargets()
+	}
 	s := e.settingsSnapshot()
 	mounts := readProcMounts()
 	disks := probeDisks()
@@ -504,6 +511,10 @@ type task struct {
 	last Progress
 
 	warned map[string]bool
+
+	// 非 musl 宿主（如 glibc 原厂固件）的加载器兼容层：短路径软链与初始化状态。
+	muslLink      string
+	muslLinkReady bool
 }
 
 func sanitizeDetail(s string) string {
@@ -668,6 +679,13 @@ func (e *Engine) StartJob(target string, comps []string, mode string) (string, e
 	if ok, reason := execCapableAt(target); !ok {
 		e.mu.Unlock()
 		return "", execUnsupportedError(target, reason)
+	}
+	// glibc 宿主（如原厂固件）需要先准备内置 musl 加载器兼容层，否则装好的 musl 程序无法执行。
+	if currentHostNeedsMuslCompat(e.arch) {
+		if _, err := ensureMuslCompat(target, e.arch); err != nil {
+			e.mu.Unlock()
+			return "", fmt.Errorf("初始化 musl 加载器兼容层失败：%w", err)
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	j := &jobState{
@@ -910,6 +928,7 @@ func (t *task) run() {
 		t.finalizeStop()
 		return
 	}
+	t.finalizeMuslCompat()
 	profile := t.syncProfile()
 
 	t.step("全部完成")
@@ -926,7 +945,7 @@ func (t *task) run() {
 			t.logf("  %s -> 未完成", name)
 		}
 	}
-	t.logf("重新登录 SSH 或执行 . %s 即可生效", profile)
+	t.logf("插件终端会自动加载该环境；SSH 中重新登录或执行 . %s 即可生效", profile)
 
 	if len(t.failed) > 0 {
 		t.comp = ""
