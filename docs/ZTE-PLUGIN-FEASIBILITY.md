@@ -691,3 +691,23 @@
 | sha256 | `a2245dcc2bf50173c74dcd1c3d86b75a9616166f412331aa2ef6625ec0c75fc1` |
 
 已通过 `POST /api/v1/rpkg/inspect?storage=internal` 预检并 `POST /api/v1/rpkg/install?storage=internal` 覆盖安装到真机，`state=running`，`package_sha256` 与上表一致。
+
+
+### 8.25 「格式化为 ext4」按钮改为红色危险样式 + BusyBox 来源确认
+
+**改动**（2026-12-30 用户要求）：`zte/linuxbox-dashboard/web/style.css` 中 `.db-fmt-btn` 由中性描边按钮改为危险样式：`border: 1px solid var(--db-red)`、`background: var(--db-red-soft)`、`color: var(--db-red)`，悬停切换为 `background: var(--db-red)` + 白字，`focus-visible` 轮廓改为 `var(--db-red)`；沿用 `--db-*` 主题变量（深色主题自动跟随宿主变量），交互逻辑与确认面板不变。
+
+**真机验证**（星云 MAX，升级至 sha256 `329fb7d3…`，`state=running`，PID 9649）：`.db-fmt-btn` 计算样式默认态 `color rgb(185,50,50)` / `background rgb(253,238,238)` / `border rgb(185,50,50)`，悬停态 `color #fff` / `background rgb(185,50,50)`；点击弹出确认面板、取消关闭，无控制台错误；截图 `ui-preview/zte-host-mounts-red-format-btn.png`。
+
+**终端 BusyBox 来源确认**（用户询问）：终端模块**不自带** BusyBox，仅 `//go:embed web` 内嵌前端页面；Shell 由宿主系统提供。真机 `/bin/busybox` 为中兴原厂固件自带（`BusyBox v1.17.2 (2026-08-17 13:38:48 CST)`，412,972 B，属主 `Z500_w9b`），`/bin/sh` 与 `/bin/ash` 均为指向 `/bin/busybox` 的软链，无 `/bin/bash`；`/terminal/api/meta` 探测结果 `defaultShell=/bin/sh`、`shells=["/bin/sh","/bin/ash"]`。因此终端内可用命令受原厂 busybox 裁剪限制（无独立 `head`/`od`/`dd`/`env` 等），属宿主固件行为；如需完整命令集可后续在运行环境中安装独立静态 busybox。
+
+**产物**（仅 arm64 统一包 `zte/linuxbox/dist/linuxbox-arm64.rpkg`）：
+
+| 项 | 大小 / 值 |
+|---|---|
+| 原始二进制 | 13,172,896 B |
+| xz 压缩 | 5,232,040 B（39.7%） |
+| rpkg | **5,253,120 B（5.01 MiB）** |
+| sha256 | `329fb7d3acb82b7c09b669845772375450a87a34459b6ed50f5d6c073d86101c` |
+
+已覆盖安装到真机，`state=running`，`package_sha256` 与上表一致。

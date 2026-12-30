@@ -314,11 +314,12 @@ html[data-embedded="1"] body { padding: 2px; }
 .db-mount-val .db-mount-pct { color: var(--db-soft); font-weight: 600; font-variant-numeric: tabular-nums; }
 .db-fmt-btn {
   flex: none; padding: 4px 8px; border-radius: 999px;
-  border: 1px solid var(--db-btn-border); background: var(--db-field); color: var(--db-soft);
+  border: 1px solid var(--db-red); background: var(--db-red-soft); color: var(--db-red);
   font-size: 11px; line-height: 1; font-weight: 600; white-space: nowrap; cursor: pointer;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
 }
-.db-fmt-btn:hover { border-color: var(--db-primary); background: var(--db-primary-soft); color: var(--db-primary-text); }
-.db-fmt-btn:focus-visible { outline: 2px solid var(--db-primary); outline-offset: 1px; }
+.db-fmt-btn:hover { border-color: var(--db-red); background: var(--db-red); color: #fff; }
+.db-fmt-btn:focus-visible { outline: 2px solid var(--db-red); outline-offset: 1px; }
 .db-fmt-panel {
   margin-top: 3px; padding: 9px 10px; border-radius: 10px;
   border: 1px solid #e6c48a; background: var(--db-amber-soft);
