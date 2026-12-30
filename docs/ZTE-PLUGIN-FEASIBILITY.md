@@ -796,3 +796,54 @@
 | sha256 | `319b398fbd4be6cfb1dfdd2b15aab140abfbbd48295ed238b90d0d7a6adfc944` |
 
 较 §8.26 的 5,263,360 B 增加 10,240 B（11 个品牌 SVG 与卡片/详情样式脚本）。已通过 `POST /api/v1/rpkg/inspect|install?storage=internal` 覆盖安装到真机；截图 `ui-preview/zte-host-runtime-grid.png`、`zte-host-runtime-grid-detail.png`、`zte-host-runtime-grid-multi.png`、`zte-host-runtime-grid-mobile.png`。
+
+### 8.28 终端 `reboot` 后 U 盘识别不到：根因与插件自动挂载 ext4 U 盘
+
+**背景**（2026-12-30 用户反馈）：在插件终端执行 `reboot` 重启路由器后，U 盘「识别不到」——概览无 U 盘、运行环境路径与终端 PATH 里的 `/mnt/usb1_1/dev-env` 全部消失。
+
+**真机排查**（星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000）：
+
+| 检查项 | 现象 |
+|---|---|
+| 内核识别 | 正常：`usb 2-1: ... LanKxin HighSpeed USB`、`sd 0:0:0:0: [sda] 122880000 512-byte logical blocks (62.9 GB/58.6 GiB)`、`sda: sda1 sda2`；`/sys/block/sda`、`/dev/sda1`、`/dev/sda2` 均存在，`/proc/partitions` 含 `sda`、`sda1`（61,406,208 KB）、`sda2`（32,768 KB） |
+| 挂载状态 | 异常：`/mnt` 为空，无 `/mnt/usb1_1`，`/proc/mounts` 无 U 盘；`uptime` 已约 300 s 仍不恢复 |
+| 内核日志 | 出现 3 次 `[EXFAT] trying to mount...` / `EXFAT: Attempted to mount VFAT filesystem[EXFAT]` / `[EXFAT] ffsMountVol failed` 后不再重试 |
+| 文件系统 | `blkid`：`/dev/sda1: LABEL="LinuxBox" UUID="ef179c2c-7b29-4321-a279-61f1d68b8619"`；`/dev/sda2: LABEL="VTOYEFI"`（32 MB EFI，Ventoy 布局）。`fdisk -l /dev/sda` 的 `Id=7 HPFS/NTFS` 只是 MBR 分区类型字节，不代表真实文件系统 |
+| 手动只读挂载 | `mount -t ext4 -o ro /dev/sda1 /tmp/ut` 成功，含 `dev-env/{env.sh, .musl-compat, m, musl/, python/}`，数据完好 |
+| 手动挂到原挂载点 | `mkdir -p /mnt/usb1_1 && mount -t ext4 -o rw,noatime /dev/sda1 /mnt/usb1_1` 成功；终端 PATH 首段恢复 `/mnt/usb1_1/dev-env/python/bin`、`python3 -V` → `Python 3.13.18`；概览 7 个挂载含 `/mnt/usb1_1 ext4 61.5 GB` |
+
+**根因**：该 U 盘此前经概览「格式化为 ext4」（LABEL `LinuxBox`）改成了 ext4。原厂固件的开机/插拔自动挂载只支持 exFAT/VFAT：`/mnt` 是 tmpfs 每次启动清空（挂载不持久），重启后原厂按 exFAT 尝试挂载 3 次均失败（`ffsMountVol failed`）便放弃，不会 fallback 到 ext4；之前能用是因为格式化流程末尾手动 `mount -t ext4 ... /mnt/usb1_1` 的挂载在本次开机周期内有效。与「在终端敲 `reboot`」本身无关——任何重启都会丢掉这个 ext4 挂载；插件本身装在内部 `/Plugin` 仍正常运行，只是运行环境在 U 盘上而不可见。
+
+**修复**（统一插件主进程，所有模块共享）：新增 `zte/linuxbox/usbmount.go`（+ `usbmount_test.go`），`main.go` 在启动 `suite.Run(ctx)` 的同时 `go runUSBAutoMount(ctx)`：
+
+| 机制 | 行为 |
+|---|---|
+| 巡检 | 启动立即扫一次，之后每 5 秒一次（`usbScanInterval`），仅在存在未挂载 USB ext4 分区时才执行挂载；`ctx` 随进程优雅退出结束 |
+| 候选识别 | 枚举 `/sys/block/sd*`（排除含数字的整盘名），`isUSBBlockPath` 判断 USB（`device` realpath 含 `/usb` 或 `removable=1`）；枚举其 `sdX<数字>` 分区；读分区开头 2048 B 判 ext4 超级块（偏移 1024 起：魔数 `0xEF53@56`、`inodes>0`、`logBlockSize<=6`）；`sda2`（VTOYEFI，FAT）自然排除 |
+| 规划 | 已按设备出现在 `/proc/mounts` 的跳过（不触碰原厂已挂载的 exFAT 盘）；默认挂载点按原厂命名 `/mnt/usb<盘序号>_<分区号>`（sda→1，sdaa→27），若被别的挂载占用则顺延 `usbN+1` |
+| 挂载 | `mount -t ext4 -o rw,noatime <dev> <mount>`（20 s 超时；工具按 `/bin/mount` → `/sbin` → `/usr/bin` → `/usr/sbin` → `/kmodule/bin` → PATH 查找）；成功记日志「已自动挂载 ext4 U 盘 /dev/sda1 → /mnt/usb1_1」；失败记录并 30 秒退避，避免每轮刷日志 |
+| 热拔清理 | `/proc/mounts` 中 `/mnt/usb<数字>*` 且设备为 `/dev/sd*`，当设备节点与 `/sys/block/<disk>` 同时消失（盘已拔出）时 `umount -l` 清理残留（失败同样 30 秒退避），避免重新插入后同名 `/dev/sda1` 被误判为已挂载 |
+
+**测试**：统一插件 `go test ./...` **15 项 PASS**（原 9 项 + 新增 6 项：`TestParseProcMounts`、`TestIsExt4Superblock`、`TestSDDiskIndexAndMountPoint`、`TestPlanUSBMounts`、`TestBlockDiskOfAndStaleUSBMounts`、`TestUSBMountStateRetry`）；`gofmt` / `go vet` / `GOOS=linux GOARCH=arm64 go vet` 干净。
+
+**真机验证**（部署 sha256 `f3df72b3…`，rpkg 5,273,600 B）：
+
+| 步骤 | 结果 |
+|---|---|
+| 部署与确认 | `POST /api/v1/rpkg/inspect|install?storage=internal` 200，插件重启为单进程 `linuxbox`；U 盘保留挂载 |
+| 终端 `sync; reboot` | 连接重置；约 **81.1 s** 后 `http://192.168.5.1:9099/` 返回 200 |
+| 重启后挂载 | 设备恢复后 `uptime=75.49 s` 时 `/proc/mounts` 已为 `/dev/sda1 /mnt/usb1_1 ext4 rw,noatime 0 0`，`/mnt` 仅 `usb1_1`；dmesg 为 `EXT4-fs (sda1): recovery complete` + `EXT4-fs (sda1): mounted filesystem with ordered data mode.`（本次未再出现 EXFAT 失败日志，说明插件先于原厂 exFAT 尝试完成了挂载） |
+| 终端/运行环境 | 新会话 `PATH=/mnt/usb1_1/dev-env/python/bin:/sbin:/bin:/usr/sbin:/usr/bin`；`python3 -V` → `Python 3.13.18`；`/mnt/usb1_1` 下 `dev-env`、`lost+found` 完好 |
+| 概览接口 | `GET /overview/api/overview` 200，snapshots.disks 7 项，含 `{mount:/mnt/usb1_1, fsType:ext4, totalBytes:61569110016, usedBytes:145498112, formattable:true}` |
+| 复现性 | 首版（sha256 `411ed7ca…`）与最终版（`f3df72b3…`）各做一次真实 `reboot`，恢复时间 82.8 s / 81.1 s，均自动挂载成功 |
+
+**说明与限制**：依赖 LinuxBox 插件运行（宿主开机自启，插件位于内部 `/Plugin` 不受 U 盘影响）；若插件未运行/未安装，重启后仍需手动 `mkdir -p /mnt/usb1_1 && mount -t ext4 -o rw,noatime /dev/sda1 /mnt/usb1_1`。不写系统启动脚本（根只读，且不修改原厂配置）。本次 U 盘容量 58.6 GB（LanKxin，sda1 58.56 GiB + sda2 VTOYEFI 32 MB），此前 §8.24/§8.25 截图的 916 GB 是另一块盘。
+
+**产物**（仅 arm64 统一包 `zte/linuxbox/dist/linuxbox-arm64.rpkg`）：
+
+| 项 | 大小 / 值 |
+|---|---|
+| 原始二进制 | 13,238,432 B（不变） |
+| xz 压缩 | 5,260,676 B（39.7%） |
+| rpkg | **5,273,600 B（5.03 MiB）**（rpkg 对齐，较 §8.27 不变） |
+| sha256 | `f3df72b327c09dcf8307cf07b32702b40cbf6931b5178a2417842c60c4958823` |

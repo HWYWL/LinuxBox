@@ -41,6 +41,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go runUSBAutoMount(ctx)
 	go suite.Run(ctx)
 
 	go func() {
