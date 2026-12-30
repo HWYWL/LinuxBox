@@ -148,6 +148,44 @@ func TestCatalogData(t *testing.T) {
 	}
 }
 
+// TestDistroLogos 校验每个发行版都有内置 logo（web/logos/<id>.svg）且可经 HTTP 访问。
+func TestDistroLogos(t *testing.T) {
+	ac, err := catalogFor("arm64")
+	if err != nil {
+		t.Fatalf("catalogFor: %v", err)
+	}
+	_, srv, _ := newTestEngine(t)
+	h := srv.Handler()
+	seen := map[string]bool{}
+	for _, d := range ac.Systems {
+		if seen[d.ID] {
+			continue
+		}
+		seen[d.ID] = true
+		path := "/logos/" + d.ID + ".svg"
+		req := httptest.NewRequest("GET", path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 200 {
+			t.Errorf("%s = %d，期望 200", path, rec.Code)
+			continue
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "image/svg+xml" {
+			t.Errorf("%s Content-Type = %q", path, ct)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "<svg") || len(body) < 300 {
+			t.Errorf("%s 不是有效的 SVG（%d 字节）", path, len(body))
+		}
+	}
+	if len(seen) != 11 {
+		t.Errorf("已有 logo 的发行版数量 = %d，期望 11", len(seen))
+	}
+	if code, _, _ := doReq(t, h, "GET", "/logos/not-a-distro.svg", nil); code != 404 {
+		t.Errorf("未知发行版 logo = %d，期望 404", code)
+	}
+}
+
 func TestImageMirrorList(t *testing.T) {
 	img := &Image{Mirrors: "https://a/one https://b/two  https://c/three"}
 	got := img.MirrorList()

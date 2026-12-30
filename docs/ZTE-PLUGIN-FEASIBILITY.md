@@ -437,17 +437,36 @@
 
 | 项 | v1.2.0（多进程） | v1.3.0（单进程） | 变化 |
 |---|---|---|---|
-| 统一 `linuxbox-arm64.rpkg` | 21,073,920 B | **4,761,600 B（4.54 MiB）** | **−16,312,320 B（−77.4%）** |
+| 统一 `linuxbox-arm64.rpkg` | 21,073,920 B | **4,771,840 B（4.55 MiB）**¹ | **−16,302,080 B（−77.4%）** |
 | 主进程原始二进制 | 25,886,880 B（含六模块 gzip 内嵌） | **12,517,536 B** | −51.6% |
-| xz 压缩后 | 21,054,192 B（81.3%） | **4,742,324 B（37.9%）** | −77.5% |
+| xz 压缩后 | 21,054,192 B（81.3%） | **4,749,876 B（37.9%）** | −77.5% |
 | 装包后磁盘占用 | 主进程 + 六个解压出的子模块二进制（约 44 MB，位于 tmpfs 运行目录） | 仅一个二进制（解压后约 12.5 MB） | 消除约 44 MB 运行目录写入与解压耗时 |
 | 常驻内存（VmRSS） | 87,940 kB（七进程合计） | **17,476 kB（单进程，≈17.1 MB）** | **−70,464 kB（−80.1%）** |
 | 启动耗时（至全部就绪） | 需解压 44 MB + 逐个拉起/健康检查 | 直接监听 + 六个回环健康检查 | 设备 E2E 全流程由约 1–2 分钟降到约 15 秒（含测试断言本身） |
 | 回环监听端口 | 7 个（主进程 + 六个子进程） | 7 个（同一进程内主服务 + 六个模块服务） | 不变，对外仍只暴露主端口 |
-| 版本 sha256 | `e9948d8f…9f4ed` | `9c2371531ea5dfcfb3a3edd4f5b6e69a78a7ac23b5129037ffec394c7d52fbb4` | — |
+| 版本 sha256 | `e9948d8f…9f4ed` | `8906ec3879fb5f3b04d976fb1c22eb9f3f3c15b782fb41279b83ce23a6bdc977` | — |
+
+> ¹ 单进程合并完成时为 4,761,600 B（sha256 `9c237153…`）；随后子系统补入 11 个发行版 Logo 矢量资源并重建，统一包体 +10,240 B 为 4,771,840 B（详见 §8.18）。
 
 **代价与取舍**：单进程后六个模块共享同一个 Go 运行时/堆，进程级致命错误（OOM、runtime fatal、被 `kill -9`）会影响全部模块，由宿主的 `restart: on_failure` 兜底；模块级 `panic` 由 `watch` 中的 `recover` 隔离并自动重启该模块（重启期间该模块返回 503/502，约 1–2 秒恢复）。模块 `Serve` 重启会重置该模块的内存态（终端会话关闭、概览历史清空、安装任务停止并写回状态），与原多进程模式下子进程重启一致。模块内部派生外部命令（Shell、任务命令、安装器、`udhcpc`）继承主进程环境而非模块覆盖表，模块专属路径通过参数/模块配置显式传递。
 
-**独立模块回归**：因六个模块由 `main` 改为库包，重新构建了全部独立 rpkg（尺寸基本不变，哈希变化）：dashboard 1,945,600 B（sha256 `598c4617…`）、filemgr 2,519,040 B（`c52fd112…`）、terminal 2,037,760 B（`e164443d…`）、jobs 2,048,000 B（`7b1d50a4…`）、runtime 3,778,560 B（`87bf9d01…`）、subsys 2,355,200 B（`013f04f3…`，原始不变、xz 略增约 10 KB）；并逐一重跑六个模块的设备 E2E 与单测确认独立形态无回归。
+**独立模块回归**：因六个模块由 `main` 改为库包，重新构建了全部独立 rpkg（尺寸基本不变，哈希变化）：dashboard 1,945,600 B（sha256 `598c4617…`）、filemgr 2,519,040 B（`c52fd112…`）、terminal 2,037,760 B（`e164443d…`）、jobs 2,048,000 B（`7b1d50a4…`）、runtime 3,778,560 B（`87bf9d01…`）、subsys 2,355,200 B（随后含 Logo 资源重建为 sha256 `0baa3eaa…`，原始不变、xz 略增约 6 KB）；并逐一重跑六个模块的设备 E2E 与单测确认独立形态无回归。
 
 **验证**（均为 v1.3.0 最终产物）：统一插件 `go test ./...` 9 项 PASS（新增环境覆盖表/回落测试 `TestModuleEnvAndDefaults`、看护 panic+报错自动重启测试 `TestWatchRestartsAndRecovers`）；六个模块 `go test ./...` 全部 PASS、`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净；设备 E2E **91/91 PASS**（约 15 秒，覆盖单进程模型/无子进程/无解包 `bin/`、六模块 PID 均为主进程 PID、全部模块接口与配置生效、重载后 PID 一致、SIGTERM 无残留）；Playwright UI 冒烟 **92/92 PASS**（约 19 秒，六标签与六个子模块真实页面、WebSocket、主题、键盘与移动端，无 4xx/5xx、无控制台错误）；六个独立模块 E2E 回归通过（结果见各模块 README）。
+
+
+### 8.18 子系统发行版 Logo（界面增强）
+
+**背景**：子系统安装卡的 11 个发行版卡片此前只用一个品牌色圆点 + 名称标识，辨识度低。改为展示各自品牌 Logo，选中详情头部同步展示。
+
+**改动**：
+
+| 层 | 改动 |
+|---|---|
+| 图标资源 | 新增 `zte/linuxbox-subsys/web/logos/<id>.svg` 11 个，随 `//go:embed web` 内嵌、离线可用、无外部请求：Ubuntu / Debian / Fedora / Rocky / openSUSE / Arch / Void / Gentoo 采用 Simple Icons 单色矢量路径（品牌色填充）；Alpine 取官方 `alpinelinux-logo.svg` 图标部分（六边形 + 山峰折线，viewBox 裁为 186.2×161.6）；openEuler 取官方 `vertical-left.svg` 的六边形 + 水滴图形（`#002fa7` + 白色）；Anolis 取官方 118×118 透明底 PNG 封装为内嵌 data URI 的 SVG（保持文件名统一为 `<id>.svg`） |
+| 前端渲染 | `app.js` 新增 `osLogoSrc / osLogo / osDot`：网格卡片用 `<img class="sb-os-logo">` 替换圆点，地址由 `BASE + 'logos/<id>.svg'` 推导（兼容宿主反代前缀与子路径部署）；图片加载失败自动回退为品牌色圆点。`renderOSDetail` 同步更新详情头部 22px Logo；`index.html` 在详情头部新增 `<img id="sb-os-logo" hidden>`，`style.css` 新增 `.sb-os-logo / .sb-os-logo-lg / .sb-os-title` 样式（18px/22px，`object-fit: contain`） |
+| 测试 | `server_test.go` 新增 `TestDistroLogos`：校验 11 个发行版 Logo 均返回 200 `image/svg+xml`、内容为有效 SVG，未知发行版返回 404（子模块单测 18 → 19 项） |
+
+**体积**：子系统独立包 arm64 原始二进制不变（7,733,408 B），xz 2,340,088 → **2,346,156 B**（+6,068 B），rpkg **2,355,200 B**（sha256 `0baa3eaa34437a9de9c5124092fe544e93c0e14c602ce1a4199c6864ec56a43`）；amd64 原始 8,351,904 → 8,368,288 B、xz **2,761,652 B**、rpkg **2,775,040 B**（sha256 `d094f0804885256a22bb5857f68720998bafab0d9452bfc2c4152f7d1da42000`）。统一插件 arm64 原始二进制 12,517,536 B 不变，xz **4,749,876 B**，rpkg **4,771,840 B（+10,240 B）**（sha256 `8906ec3879fb5f3b04d976fb1c22eb9f3f3c15b782fb41279b83ce23a6bdc977`）；amd64 rpkg **5,703,680 B**（sha256 `29950d059c09d89d3c9b8827cab58d2469a78b02b7dc51e9c83313c866eeb98d`）。
+
+**验证**：子系统 `go test ./...` **19 项 PASS**（Windows 跳过 Linux 专属 1 项；`go vet` 与 arm64 `go vet` 干净）；统一插件 `go test ./...` 9 项 PASS；测试机（ImmortalWrt 25.12 aarch64）统一插件设备 E2E **91/91 PASS**；Playwright UI 冒烟 **92/92 PASS**（真实宿主主题下 11 个发行版 Logo 与详情头部 Logo 全部加载，页面所有请求同源、无 4xx/5xx、无控制台错误；`suite-subsys-light.png` / `suite-subsys-dark.png` 已更新）；本地 Windows 实跑子系统页面确认 11 个 Logo `naturalWidth > 0` 且浅色/深色下均清晰可辨。

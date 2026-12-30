@@ -2,13 +2,14 @@
 
 把原版 LinuxBox（`main` 分支）的「子系统」能力——`usr/sbin/linuxbox` + `usr/libexec/linuxbox/install.sh` + LuCI 子系统页面——按 ZTEPlus 插件生态重写：**纯 Go 标准库零第三方依赖**的后端负责发行版下载校验、解压切换 rootfs、`netns + veth + udhcpc` 独立 IP、SSH/密码/主机名、cgroup v2 资源限制、开机自启项、快照备份与多子系统管理，内嵌原生前端（无外部资源、无内联脚本），打成 RPKG 插件包。**不依赖 LuCI / uci / opkg（同时兼容 apk 与 opkg）**。在统一插件 `linuxbox` 中作为第六个标签「子系统」（key = `subsys`）运行，也可独立安装。
 
-> 状态：Go 单测（`go test ./...` 17 项全过）与 OpenWrt aarch64 测试机设备 E2E（192/192）、统一插件（v1.3.0 单进程）E2E（91/91）与 Playwright UI 冒烟（92/92）均已通过；尚未在真实中兴原厂固件的 ZTEPlus 宿主里安装验证（本机无真机）。
+> 状态：Go 单测（`go test ./...` 19 项全过）与 OpenWrt aarch64 测试机设备 E2E（192/192）、统一插件（v1.3.0 单进程）E2E（91/91）与 Playwright UI 冒烟（92/92）均已通过；尚未在真实中兴原厂固件的 ZTEPlus 宿主里安装验证（本机无真机）。
 
 ## 功能一览
 
 | 能力 | 说明 |
 |---|---|
 | 发行版安装 | 11 个发行版 / 23 个镜像（arm64 与 amd64 各一套）：Ubuntu 26.04.1·24.04.5·22.04.5、Debian 13·12、Alpine 3.22.8·3.20.9、Fedora 45、Rocky 10·9·8、openEuler 24.03·22.03·26.09·25.09、Anolis 8.10·23.5、openSUSE 16.0·16.1·tumbleweed、Arch / Void / Gentoo rolling；支持 `tar.gz / tar.xz / tar / oci / docker` 五种形态 |
+| 发行版 Logo | 安装卡 11 个发行版卡片与选中详情头部显示各自品牌 Logo（`web/logos/<id>.svg` 内置矢量/内嵌位图，随二进制内嵌、离线可用、反代前缀下按 `BASE` 解析；加载失败回退品牌色圆点） |
 | 13 步安装 | 准备 → 依赖（ip-full/veth/udhcpc/xz）→ 磁盘 → 下载（多镜像回退 + 自定义源优先 + 流式进度）→ SHA256 校验 → 解压（拒绝路径穿越/设备文件）→ 切换 rootfs（原子替换，失败回滚）→ 发布基础配置（主机名/软件源）→ 虚拟网络（netns + veth + udhcpc 独立 IP）→ 安装 `openssh-server` 等基础包 → SSH 配置（Include 置顶 + 10-linuxbox.conf + `ssh-keygen -A`）→ root 密码（自定义或同步宿主 `/etc/shadow` 哈希）→ 启动并可选覆盖重装 |
 | 独立网络 | 每个子系统一个网络命名空间（`lbs-` 前缀）+ 一对 veth（宿主侧 `<ns>-h` 接入 `lan_if` 网桥）；`dhcp` 由 udhcpc 获取独立 IP，`static` 立即切换静态 IP/网关/DNS，`gateway` 仅配置默认网关；租约写入 `run/<id>/lease`（`IP/ROUTER/DNS/PREFIX/MAC`） |
 | SSH 与账号 | 命名空间内启动 `sshd`（22 端口，root 登录）；页面可改 root 密码（`chpasswd`，不落明文）与主机名（写 `/etc/hostname`、`/etc/hosts`，宿主有 `unshare` 时在线切换 UTS） |
@@ -43,8 +44,8 @@ zte/linuxbox-subsys/
 ├── run.go                  # Serve(ctx, getenv)：加载配置 → HTTP 服务 → 开机自启 → ctx 取消时停任务并退出（独立插件与单进程共用）
 ├── cmd/linuxbox-subsys/main.go  # 独立插件薄入口（package main：日志前缀、信号后调用 subsys.Serve）
 ├── server.go               # API 路由、参数校验、静态资源（内嵌 web）
-├── server_test.go          # Go 单测（17 项）
-├── web/                    # 内嵌前端：index.html / style.css / app.js（无 innerHTML、无内联脚本）
+├── server_test.go          # Go 单测（19 项，含发行版 Logo 资源校验）
+├── web/                    # 内嵌前端：index.html / style.css / app.js（无 innerHTML、无内联脚本）+ logos/ 各发行版矢量 Logo
 └── build.py                # 交叉编译 → xz(dict=2MiB, CRC32) → 未压缩 USTAR tar .rpkg
 ```
 
@@ -156,14 +157,14 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 
 | 项 | 大小 |
 |---|---|
-| 原始二进制（内嵌前端、图标、udhcpc 脚本与镜像目录） | 7,733,408 B |
-| xz 压缩后 | 2,340,088 B（30.3%） |
-| `linuxbox-subsys-arm64.rpkg` | **2,355,200 B**，sha256 `013f04f3e550b39a51beb69ead7cc2f9595b301c1e1886036d819b8b697b6282` |
-| `linuxbox-subsys-amd64.rpkg` | 2,764,800 B（原始 8,351,904 B，xz 2,753,052 B 33.0%），sha256 `f1b460f5f7e7283e2949b1f3bebe7e3c9eb3fe28fc904b8c12cf30c01ebf4db1`，仅用于本地/容器联调 |
+| 原始二进制（内嵌前端、11 个发行版 Logo、图标、udhcpc 脚本与镜像目录） | 7,733,408 B |
+| xz 压缩后 | 2,346,156 B（30.3%） |
+| `linuxbox-subsys-arm64.rpkg` | **2,355,200 B**，sha256 `0baa3eaaa34437a9de9c5124092fe544e93c0e14c602ce1a4199c6864ec56a43` |
+| `linuxbox-subsys-amd64.rpkg` | 2,775,040 B（原始 8,368,288 B，xz 2,761,652 B 33.0%），sha256 `d094f0804885256a22bb5857f68720998bafab0d9452bfc2c4152f7d1da42000`，仅用于本地/容器联调 |
 
 ## 测试与验证
 
-- **Go 单测**（`go test ./...`，**17 项 PASS**，`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净）：镜像目录完整性（11 系统 / 23 镜像 / 默认系统 / 架构映射）、命名规则（子系统 ID/名称/主机名/命名空间 `lbs-` 冲突截断/veth 名 ≤15/主机名校验）、网络辅助（IPv4 校验、静态 IP 解析、DNS 列表、MAC 派生正则、resolv.conf 写入）、状态存储（注册表读写清洗/损坏容错/原子写/租约与状态文件/深拷贝）、配置加载（环境变量覆盖、main.json 覆盖、网桥回落、超时钳制）、解压安全（路径穿越/软链父目录攻击/魔数识别）、Docker/OCI 分层与 whiteout、`os-release` 解析与系统检测、SSH 配置（Include 置顶去重、10-linuxbox.conf、密钥目录、root 哈希同步、apt 镜像替换）、任务状态机（阶段持久化、日志尾部、异常退出收尾）、HTTP 全路由矩阵（405/404/409/参数校验、备份名白名单、日志源路径穿越拒绝、中文名转 ID、自启项规范化与非法矩阵、网络/限制/密码/主机名校验、并发安装冲突、前端 CSP 约束与静态资源）、`vethOK` 探测命名与清理。
+- **Go 单测**（`go test ./...`，**19 项 PASS**（`TestHTTPJobRunningConflict` 为 Linux 专属，Windows 上自动跳过），`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净）：镜像目录完整性（11 系统 / 23 镜像 / 默认系统 / 架构映射）、命名规则（子系统 ID/名称/主机名/命名空间 `lbs-` 冲突截断/veth 名 ≤15/主机名校验）、网络辅助（IPv4 校验、静态 IP 解析、DNS 列表、MAC 派生正则、resolv.conf 写入）、状态存储（注册表读写清洗/损坏容错/原子写/租约与状态文件/深拷贝）、配置加载（环境变量覆盖、main.json 覆盖、网桥回落、超时钳制）、解压安全（路径穿越/软链父目录攻击/魔数识别）、Docker/OCI 分层与 whiteout、`os-release` 解析与系统检测、SSH 配置（Include 置顶去重、10-linuxbox.conf、密钥目录、root 哈希同步、apt 镜像替换）、任务状态机（阶段持久化、日志尾部、异常退出收尾）、HTTP 全路由矩阵（405/404/409/参数校验、备份名白名单、日志源路径穿越拒绝、中文名转 ID、自启项规范化与非法矩阵、网络/限制/密码/主机名校验、并发安装冲突、前端 CSP 约束与静态资源）、发行版 Logo（11 个系统均返回 200 `image/svg+xml` 且为有效 SVG，未知 ID 返回 404）、`vethOK` 探测命名与清理。
 - **设备 E2E**（`Temp/lbx_subsys_e2e.py`，ImmortalWrt 25.12 aarch64 内核 6.12.116，隔离目录 `/mnt/mmcblk0p6/lbx-subsys-e2e`、状态目录独立、端口 19170，**192/192 PASS**，耗时约 **2 分 11 秒**；测试不改动测试机遗留的 `linuxbox/lbx-*` 命名空间、`/mnt/mmcblk0p6/linuxbox`、`/tmp/run/linuxbox`、`/opt/linuxbox` 与 uci 配置，结束后全部核对恢复）：
 
 | 范围 | 实测内容 |
@@ -184,7 +185,7 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 | 清理核对 | 测试后 netns 列表、uci 校验和、原版目录与 `/opt/linuxbox` 列表与快照一致；无残留 `linuxbox-subsys` 进程与 `lbs-*` veth；测试目录已删除；cgroup 限制已全部取消 |
 
 - **统一插件**：`zte/linuxbox` v1.3.0 将本模块作为第六个标签「子系统」以库包方式链接进单进程集成（`linuxbox/README.md` 记录统一插件 E2E 91/91、UI 冒烟 92/92，整进程 RSS 约 17.1 MB）。独立运行 VmRSS 实测约 9.5 MB（`memory_mb: 32` 为上限预算）。
-- **amd64 产物**：`python build.py --arch amd64` 构建通过（8,351,904 B → xz 2,753,052 B → rpkg 2,764,800 B），未在 amd64 设备实机联调。
+- **amd64 产物**：`python build.py --arch amd64` 构建通过（8,368,288 B → xz 2,761,652 B → rpkg 2,775,040 B），未在 amd64 设备实机联调。
 
 ## 已知限制
 
