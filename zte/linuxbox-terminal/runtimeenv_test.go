@@ -118,3 +118,116 @@ func TestBuildEnvIncludesRuntimeEnv(t *testing.T) {
 		t.Fatalf("会话标识缺失: %q", v)
 	}
 }
+
+func TestRuntimeEnvTrackerLivePreview(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "env.sh")
+	base := []string{"PATH=/usr/bin:/bin", "HOME=/root", "JAVA_HOME=/opt/java"}
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(f, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("export PATH=\"/mnt/data/dev-env/python/bin:$PATH\"\nexport JAVA_HOME=\"/mnt/data/dev-env/java\"\n")
+	tr := newRuntimeEnvTracker(base, []string{f})
+	if tr.stale {
+		t.Fatal("新建 tracker 不应处于待注入状态")
+	}
+	if tr.applied["PATH"] != "/mnt/data/dev-env/python/bin:/usr/bin:/bin" || tr.applied["JAVA_HOME"] != "/mnt/data/dev-env/java" {
+		t.Fatalf("初始 applied 异常: %v", tr.applied)
+	}
+	if _, _, changed, _ := tr.preview([]string{f}); changed {
+		t.Fatal("文件未变不应产生更新")
+	}
+	// 安装新运行时：新增变量、改写 PATH、移除 JAVA_HOME
+	write("export PATH=\"/mnt/data/dev-env/java/bin:/mnt/data/dev-env/python/bin:$PATH\"\nexport LBX_LIVE_TEST=\"1\"\n")
+	next, script, changed, cancel := tr.preview([]string{f})
+	if !changed || cancel || next == nil {
+		t.Fatalf("应检测到更新: changed=%v cancel=%v", changed, cancel)
+	}
+	for _, want := range []string{
+		"export PATH='/mnt/data/dev-env/java/bin:/mnt/data/dev-env/python/bin:/usr/bin:/bin'",
+		"export LBX_LIVE_TEST='1'",
+		"export JAVA_HOME='/opt/java'", // 已移除的覆盖项恢复为基础环境值
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("脚本缺少 %q:/n%s", want, script)
+		}
+	}
+	tr.commit(next)
+	if !tr.stale {
+		t.Fatal("commit 后应等待注入")
+	}
+	if _, _, changed2, _ := tr.preview([]string{f}); changed2 {
+		t.Fatal("已排队的同一更新不应重复生成脚本")
+	}
+	tr.markApplied()
+	if tr.stale || tr.applied["LBX_LIVE_TEST"] != "1" {
+		t.Fatalf("markApplied 后状态异常: stale=%v applied=%v", tr.stale, tr.applied)
+	}
+	if _, _, changed, _ := tr.preview([]string{f}); changed {
+		t.Fatal("已追平后不应再有更新")
+	}
+	// 排队中的更新被撤销：文件回到 applied 状态
+	write("export PATH=\"/mnt/data/dev-env/python/bin:$PATH\"\nexport JAVA_HOME=\"/mnt/data/dev-env/java\"\n")
+	next2, _, changed, _ := tr.preview([]string{f})
+	if !changed {
+		t.Fatal("第二次变更应产生更新")
+	}
+	tr.commit(next2)
+	write("export PATH=\"/mnt/data/dev-env/java/bin:/mnt/data/dev-env/python/bin:$PATH\"\nexport LBX_LIVE_TEST=\"1\"\n")
+	if _, _, changed, cancel := tr.preview([]string{f}); changed || !cancel {
+		t.Fatalf("回到已注入状态应撤销排队: changed=%v cancel=%v", changed, cancel)
+	}
+	tr.discardPending()
+	if tr.stale {
+		t.Fatal("discardPending 后不应待注入")
+	}
+}
+
+func TestRuntimeEnvTrackerUnsetRemovedKey(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "env.sh")
+	if err := os.WriteFile(f, []byte("export LBX_ONLY_IN_FILE=yes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tr := newRuntimeEnvTracker([]string{"PATH=/bin"}, []string{f})
+	if tr.applied["LBX_ONLY_IN_FILE"] != "yes" {
+		t.Fatalf("初始 applied 异常: %v", tr.applied)
+	}
+	if err := os.WriteFile(f, []byte("export PATH=\"/opt/bin:$PATH\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, script, changed, _ := tr.preview([]string{f})
+	if !changed || !strings.Contains(script, "unset LBX_ONLY_IN_FILE") {
+		t.Fatalf("移除的变量应 unset:/n%s", script)
+	}
+	if strings.Contains(script, "export PATH='/bin'") && !strings.Contains(script, "export PATH='/opt/bin:/bin'") {
+		t.Fatalf("PATH 应更新为叠加值:\n%s", script)
+	}
+}
+
+func TestShellQuoteAndEnvSignature(t *testing.T) {
+	if got := shellQuote("a'b c"); got != `'a'\''b c'` {
+		t.Fatalf("shellQuote 异常: %q", got)
+	}
+	dir := t.TempDir()
+	f := filepath.Join(dir, "env.sh")
+	if err := os.WriteFile(f, []byte("export A=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sig1 := envFilesSignature([]string{f})
+	if sig1 == "" || sig1 != envFilesSignature([]string{f}) {
+		t.Fatalf("相同内容应得到相同指纹: %q", sig1)
+	}
+	if err := os.WriteFile(f, []byte("export A=2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if sig2 := envFilesSignature([]string{f}); sig2 == sig1 {
+		t.Fatal("内容变化后指纹应变化")
+	}
+	if envFilesSignature([]string{f}) == envFilesSignature([]string{filepath.Join(dir, "nope.sh")}) {
+		t.Fatal("缺失文件不应与有效文件同指纹")
+	}
+}

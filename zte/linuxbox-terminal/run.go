@@ -36,6 +36,7 @@ func Serve(ctx context.Context, getenv func(string) string) error {
 		cfg.MaxSessions, cfg.IdleTimeoutS, cfg.FontSize, cfg.Scrollback)
 
 	go mgr.RunJanitor(ctx)
+	go mgr.RunEnvSync(ctx)
 	serveErr := make(chan error, 1)
 	go func() {
 		err := httpSrv.Serve(ln)

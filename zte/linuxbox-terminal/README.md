@@ -67,6 +67,14 @@ zte/linuxbox-terminal/
 
 同一文件去重，顺序保留。解析只接受 `export KEY=VALUE`（`KEY` 符合 `[A-Za-z_][A-Za-z0-9_]*`），支持双引号、单引号与裸值，双引号/裸值展开 `$VAR` 与 `${VAR}`，单引号原样保留；`PATH` 采用「文件值在前、已有 PATH 在后」的追加方式且不重复，其余变量覆盖同名项。因此安装完成后新开终端即可直接使用 `python3`、`node`、`go` 等命令，无需手动 `source`；宿主 shell 已有同名 PATH 时不会丢失系统路径。
 
+**运行中会话热更新（无需退出重登）**：已打开的终端会话不会停在旧环境——`Manager.RunEnvSync` 每 400ms 计算环境文件集合（路径 + 内容）的 SHA-256 指纹，发现安装/卸载导致的变化后：
+
+1. 以会话创建时的基础环境为底，解析最新 `export` 覆盖项（`runtimeEnvTracker`），生成该会话的完整状态脚本 `/tmp/linuxbox-terminal/sess-<id>.env`（全部覆盖项 `export` + 之前覆盖过但现已移除的变量恢复为基础值或 `unset`，可重复 source）；
+2. 在该会话 Shell **空闲于提示符**时自动向 PTY 注入一条 `. '<脚本>'` 命令。注入条件严格：最近一次用户输入早于最近一次输出（提示符之后没有正在输入的内容）、输入与输出均已静置 ≥250ms、且 `TIOCGPGRP` 读到的前台进程组就是 Shell 自身。前台有 `vim/top/sleep` 等子进程、或用户正在输入时都会推迟，等命令结束回到提示符后再注入（最迟约 0.4–0.7s 生效）；
+3. `markApplied` 记录已生效覆盖项，同一环境文件重复轮询不会重复注入；会话关闭时删除脚本。
+
+注入命令会像用户手敲一样回显在终端里（`. '/tmp/linuxbox-terminal/sess-xxxx.env'`），随后在新的提示符下 `python3` / `node` / `go` 等新装命令立即可用，当前目录、Shell 会话、后台作业与 xterm 回滚内容都保留。
+
 ### 配置项（`ui-schema.json`）
 
 | 键 | 类型 | 默认 | 说明 |
@@ -133,9 +141,13 @@ RPKG_ADMIN_PORT=19140 RPKG_PKG_DIR=$PWD/pkg RPKG_CONFIG_DIR=$PWD/cfg RPKG_RUNTIM
 
 ## 测试
 
-- **Go 测试**：`go test ./...`（**共 26 项**：Linux 下 26 PASS；Windows 下 21 PASS + 5 SKIP）——WS 握手 Accept 计算、帧读写/分片/ping-pong/close 幂等、协议错误（未掩码/RSV/超限）、`main.json` 默认值/夹紧/环境变量覆盖/`default_shell` 可执行性、Shell 匹配与默认选择、`buildEnv` 环境去重与 `LANG` 保留、`homeDir`、`Origin` 同源判断、`querySize` 夹紧、health/meta/sessions 接口、静态资源与路径穿越（`no-cache`、`nosniff`、`/api/` 404）、WS 各拒绝码、退出码/信号解析；运行时环境文件加载（PATH 追加去重、GOROOT/PIP_CONFIG_FILE 覆盖、单引号不展开、花括号展开、重复文件不重复应用、无文件不改变环境、非法键名拒绝、`buildEnv` 合并结果）；Linux 专属（真实 PTY 启停/尺寸/退出、`net.Pipe` 驱动的创建/输入/`resize`/`ping`/`exit`/`too_many`/`killed`、`runtimeEnvFiles` 仅 Linux 生效）在 Windows 上自动跳过。
+- **Go 测试**：`go test ./...`（**共 29 项**：Linux 下 29 PASS；Windows 下 24 PASS + 5 SKIP）——WS 握手 Accept 计算、帧读写/分片/ping-pong/close 幂等、协议错误（未掩码/RSV/超限）、`main.json` 默认值/夹紧/环境变量覆盖/`default_shell` 可执行性、Shell 匹配与默认选择、`buildEnv` 环境去重与 `LANG` 保留、`homeDir`、`Origin` 同源判断、`querySize` 夹紧、health/meta/sessions 接口、静态资源与路径穿越（`no-cache`、`nosniff`、`/api/` 404）、WS 各拒绝码、退出码/信号解析；运行时环境文件加载（PATH 追加去重、GOROOT/PIP_CONFIG_FILE 覆盖、单引号不展开、花括号展开、重复文件不重复应用、无文件不改变环境、非法键名拒绝、`buildEnv` 合并结果）；运行中会话热更新（`runtimeEnvTracker` 初始 applied / 无变化不更新 / 新变量与 PATH 变更脚本 / 移除变量恢复基础值、基础环境无该变量则 `unset` / `commit` 后同内容不重复排队 / `markApplied` 追平后不再更新 / 回到已注入状态撤销排队 / `discardPending`；`shellQuote` 单引号转义；`envFilesSignature` 同内容稳定、内容变化变化、缺失文件不同指纹）；Linux 专属（真实 PTY 启停/尺寸/退出、`net.Pipe` 驱动的创建/输入/`resize`/`ping`/`exit`/`too_many`/`killed`、`runtimeEnvFiles` 仅 Linux 生效）在 Windows 上自动跳过。
 - **设备 E2E**（2026-12-29，ImmortalWrt 25.12 aarch64 测试机，`/tmp/lbx-term` 模拟宿主）：**100/100 PASS** —— `.rpkg` 经 BusyBox `tar -xf` 解包与 `xz -t`、仅监听 `127.0.0.1:19140`、静态资源/`health`/`meta`、握手校验（未升级 400、跨站 Origin 403、版本 426、缺 Key 400、非法 shell 400、`enabled=false` 503、非 GET 405）、同源与无 Origin 握手、真实登录 Shell 输出、`stty size` 与 `resize`（越界夹紧 500×1）、环境变量/`$HOME`/TTY、UTF-8 中文、多帧拼接输入、JSON ping/pong、Ctrl-C 中断、200 KB 大输出、1200 字符输入 + Ctrl-D、`?shell=sh|bash`、3 会话并发上限与名额释放、`DELETE` 终止（`closed` + 4002 + 进程回收）、`exit 7`、`kill -9`（137/SIGKILL）、`exec sh -c kill -TERM`（143/SIGTERM）、交互式 ash 忽略 SIGTERM、带后台作业的 `exit 0`（不依赖 EOF 的退出检测 + 同会话后台 `sleep` 被清理）、`main.json` 生效/夹紧/无效 `default_shell` 回退/损坏回退、空闲超时 5 秒自动断开（close 4001）与输入重置计时、SIGTERM 优雅退出（`closed/shutdown` + 1001 + Shell 回收 + 日志「已停止」）、结束后无残留进程。
 - **真实中兴宿主实测**（2026-12-30，星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，只读根文件系统）：统一插件「终端」新会话 `PATH` 首段为 `/mnt/usb1_1/dev-env/python/bin`，`python3 -V` 输出 `Python 3.13.18`、`python3 -c` 内 `subprocess.run([sys.executable, ...])` 输出 `42`、`import ssl,sqlite3,ctypes` 正常、`pip3 --version` 输出 `pip 26.3`（详见 `zte/linuxbox-runtime/README.md` 真实中兴宿主实测）。`/etc/profile.d` 只读，故由 `env.sh` 自动加载生效。
+- **真实中兴宿主热更新实测**（2026-12-30 追加，星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，只读根文件系统，升级包 sha256 `05851f14…`）：保持一个已打开的终端会话（Shell `/bin/sh` busybox ash，`cwd` 为插件 data 目录）：
+  - 改写 `env.sh` 追加 `PATH=/mnt/usb1_1/dev-env/livetest/bin:$PATH` 与 `LBX_LIVE_TEST=1` → 约 1s 内终端自动出现 `. '/tmp/linuxbox-terminal/sess-23eedb8e.env'`，同一会话执行 `echo $LBX_LIVE_TEST` 得 `1`、`PATH` 首段变为 `.../livetest/bin`；恢复 `env.sh` 后同一会话自动执行脚本，`LBX_LIVE_TEST` 为空、`PATH` 回到 `java/bin:python/bin:/sbin:/bin:/usr/sbin:/usr/bin`（移除项正确恢复）。
+  - 真实安装流程：会话中 `luajit -e 'print(6*7)'` 为 `not found`（127）→ 经 `POST /env/api/install {comps:['luajit']}` 安装（日志「已写入 /mnt/usb1_1/dev-env/env.sh」、`__RTENV_DONE__ rc=0`）→ 同一会话未做任何操作即自动注入新脚本，`luajit` 已被 PATH 找到并执行（该内置 OpenWrt 构建在当前宿主缺少 `libgcc_s` 符号属另一问题，与 PATH 无关）→ `POST /env/api/uninstall {comp:'luajit'}` 后同一会话再次自动注入，`luajit` 回到 `not found`，`env.sh` 与测试前逐字节一致。测试会话结束后删除，残留会话 0。
+  - 前台忙时延迟：执行 `sleep 3; echo SLEPT` 期间改写 `env.sh`，注入等到 `SLEPT` 与提示符输出之后才发生，随后变量生效。
 - **前端 UI 冒烟**（Playwright + Edge，经本地代理模拟 `/api/v1/rpkg-ui/linuxbox-terminal/` 反代前缀、反代头重写、WebSocket 原始字节透传与宿主 CSP，后端为测试机上的真实 arm64 插件）：**55/55 PASS** —— 首屏自动连接、身份/Shell 选择器/标签标题、xterm 渲染提示符、键盘输入与 UTF-8 往返、`^C` 辅助键、多标签（选择 `/bin/sh` 新建、切换保留内容）、窗口缩放触发 `resize` 并同步后端、字号 `A±` 与 `localStorage` 恢复、`exit 7` 退出态与「重新连接」、并发上限 3 禁用新建与关闭标签释放名额、`↑` 历史、移动端视口（430×820 无横向溢出、辅助键可见）、深色主题（背景 `#0f1115`）、全部请求走相对路径、无控制台/页面错误（含 CSP）；截图见 `ui-preview/zte-term-*.png`。
 - 实测：`linuxbox-terminal-arm64.rpkg` **2,037,760 B**（原始二进制 6,750,368 B，xz 后 2,024,192 B，30.0%，sha256 `e164443df6b5061dac895a541ecfa72c0b3d6588040791d123f252593019a0d9`；单进程改造后重测）；3 个并发会话（3 个 bash/ash 进程 + xterm 前端由浏览器承载）时插件进程 VmRSS ≈ **9.5 MB**（`memory_mb: 24` 余量充足）。
 
@@ -146,3 +158,4 @@ RPKG_ADMIN_PORT=19140 RPKG_PKG_DIR=$PWD/pkg RPKG_CONFIG_DIR=$PWD/cfg RPKG_RUNTIM
 - 无 SFTP/ZMODEM 文件传输、无终端搜索/复制粘贴按钮、无字体连字与 Nerd Font 图标字体（使用系统等宽字体栈）、无压缩扩展（permessage-deflate）。
 - 已在真实中兴星云 MAX + ZTEPlus 2.4.0 上验证安装、反代与终端调用；未做 Ed25519 签名与 GitHub Release 资产发布，未提供 `armv5` Lite 变体。
 - 自动加载的运行环境变量仅覆盖 `export KEY=VALUE` 形式，不执行环境文件里的其它 shell 语句（如 `alias`、`if` 块）；需要完整 shell 语义时仍可在终端内 `. <env.sh>`。
+- 热更新依赖向交互式 Shell 的 PTY 注入一条 `. '<脚本>'` 命令：仅作用于会话自身的顶层 Shell（嵌套 `sh` 不会自动更新）；当 Shell 正在执行前台程序（`vim/top/sleep` 等）或用户正在输入时推迟到回到提示符；若用户把 Shell 切到非标准行编辑/自定义 `read` 等待状态，可能等到下一次回到提示符才注入。无会话时不产生任何注入，也不修改系统 `/etc`。

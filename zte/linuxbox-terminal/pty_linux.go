@@ -18,6 +18,7 @@ const (
 	ioctlTIOCSPTLCK = 0x40045431 // _IOW('T', 0x31, int32)  解锁 /dev/ptmx 对应的从端
 	ioctlTIOCGPTN   = 0x80045430 // _IOR('T', 0x30, uint32) 读取从端编号 /dev/pts/N
 	ioctlTIOCSWINSZ = 0x5414     // 设置终端窗口大小（内核会向前台进程组发 SIGWINCH）
+	ioctlTIOCGPGRP  = 0x540F     // 读取前台进程组 PGID
 )
 
 type winsize struct {
@@ -102,6 +103,19 @@ func (p *ptyHandle) Pid() int                    { return p.pid }
 func (p *ptyHandle) Read(b []byte) (int, error)  { return p.master.Read(b) }
 func (p *ptyHandle) Write(b []byte) (int, error) { return p.master.Write(b) }
 func (p *ptyHandle) Wait() error                 { return p.cmd.Wait() }
+
+// ForegroundPgrp 返回伪终端当前前台进程组；等于 Shell 自身 pid 表示 Shell 正停在提示符等待输入
+// （前台有子进程运行如 vim/top/sleep 时，前台进程组是子进程的进程组）。失败返回 -1。
+func (p *ptyHandle) ForegroundPgrp() int {
+	if p.master == nil {
+		return -1
+	}
+	var pgid int32
+	if err := ioctlPtr(p.master.Fd(), ioctlTIOCGPGRP, unsafe.Pointer(&pgid)); err != nil {
+		return -1
+	}
+	return int(pgid)
+}
 
 func (p *ptyHandle) Resize(cols, rows int) error {
 	if p.master == nil {

@@ -52,8 +52,8 @@ func newSessionID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// buildEnv 构造子 Shell 的环境变量：继承插件进程环境，覆盖终端相关项并注入会话标识。
-func buildEnv(id string) []string {
+// baseEnv 构造不包含运行环境文件覆盖的基础环境：继承插件进程环境，覆盖终端相关项并注入会话标识。
+func baseEnv(id string) []string {
 	drop := map[string]bool{
 		"TERM": true, "COLORTERM": true, "LBX_TERM_SESSION": true, "LBX_TERM_PLUGIN": true,
 	}
@@ -84,8 +84,13 @@ func buildEnv(id string) []string {
 	} else {
 		out = append(out, "LANG=C.UTF-8")
 	}
-	// 自动加载运行环境模块写入的 env.sh（PATH 等），让已安装的 python3 / node 等在本终端直接可用。
-	return applyRuntimeEnvFiles(out, runtimeEnvFiles())
+	return out
+}
+
+// buildEnv 在基础环境上合入运行环境模块写入的 env.sh（PATH 等），
+// 让已安装的 python3 / node 等在本终端直接可用。
+func buildEnv(id string) []string {
+	return applyRuntimeEnvFiles(baseEnv(id), runtimeEnvFilesHook())
 }
 
 // homeDir 选择 Shell 的初始工作目录：$HOME（存在时）否则 /。
@@ -133,7 +138,9 @@ func (m *Manager) Create(ws *wsConn, shell string, cols, rows int) (*Session, er
 	m.sessions[id] = s
 	m.mu.Unlock()
 
-	h, err := startPTY(shell, buildEnv(id), homeDir(), cols, rows)
+	base := baseEnv(id)
+	files := runtimeEnvFilesHook()
+	h, err := startPTY(shell, applyRuntimeEnvFiles(base, files), homeDir(), cols, rows)
 	if err != nil {
 		m.remove(id)
 		s.exitErr = err
@@ -141,8 +148,104 @@ func (m *Manager) Create(ws *wsConn, shell string, cols, rows int) (*Session, er
 		close(s.done)
 		return nil, err
 	}
+	hookReady := false
+	s.mu.Lock()
 	s.pty = h
+	if runtimeEnvHookSupported() {
+		if perr := prepareRuntimeEnvSyncDir(); perr != nil {
+			log.Printf("会话 %s 准备运行环境热更新目录失败（新装运行时需新开会话）: %v", id, perr)
+		} else {
+			s.env = newRuntimeEnvTracker(base, files)
+			s.envReady = true
+			hookReady = true
+		}
+	}
+	s.mu.Unlock()
+	// 补偿启动窗口内的环境变化：若环境文件在读取 files 之后又被改写，立即排队更新。
+	if hookReady {
+		s.queueRuntimeEnv(runtimeEnvFilesHook())
+	}
 	return s, nil
+}
+
+// queueRuntimeEnv 根据最新环境文件计算会话所需的环境覆盖项，并写入热更新脚本。
+// 实际注入由 tryApplyRuntimeEnv 在 Shell 空闲于提示符时完成。
+func (s *Session) queueRuntimeEnv(files []string) {
+	s.envOpMu.Lock()
+	defer s.envOpMu.Unlock()
+	s.mu.Lock()
+	if s.closing || s.env == nil || !s.envReady {
+		s.mu.Unlock()
+		return
+	}
+	next, script, changed, cancel := s.env.preview(files)
+	if cancel {
+		s.env.discardPending()
+		s.mu.Unlock()
+		return
+	}
+	if !changed {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	if err := writeRuntimeEnvUpdateFile(s.id, script); err != nil {
+		log.Printf("会话 %s 写入运行环境更新脚本失败: %v", s.id, err)
+		return
+	}
+	s.mu.Lock()
+	s.env.commit(next)
+	s.mu.Unlock()
+}
+
+// tryApplyRuntimeEnv 在 Shell 正停在提示符且静置时，把环境热更新脚本注入 PTY 执行。
+// 判定条件（全部满足才注入）：
+//   - 有排队中的环境更新；
+//   - 最近一次用户输入早于最近一次输出（提示符之后没有正在输入的内容）；
+//   - 最近输出与最近输入都已静置至少 envInjectQuiet；
+//   - 当前前台进程组就是 Shell 自身（没有 vim/top/sleep 等前台子进程）。
+func (s *Session) tryApplyRuntimeEnv(now time.Time) {
+	s.mu.Lock()
+	if s.closing || s.env == nil || !s.envReady || !s.env.stale {
+		s.mu.Unlock()
+		return
+	}
+	p := s.pty
+	lastIn, lastOut := s.lastActive, s.lastOutput
+	s.mu.Unlock()
+	if p == nil || p.Pid() <= 0 {
+		return
+	}
+	if lastIn.After(lastOut) {
+		return
+	}
+	if now.Sub(lastOut) < envInjectQuiet || now.Sub(lastIn) < envInjectQuiet {
+		return
+	}
+	if p.ForegroundPgrp() != p.Pid() {
+		return
+	}
+	if err := s.writePTY([]byte(". '" + runtimeEnvFilePath(s.id) + "'\r")); err != nil {
+		return
+	}
+	s.mu.Lock()
+	s.env.markApplied()
+	s.mu.Unlock()
+	log.Printf("会话 %s 运行环境已自动生效（无需退出重登）", s.id)
+}
+
+// writePTY 串行写入 PTY，避免自动注入与用户输入互相穿插。
+func (s *Session) writePTY(b []byte) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.mu.Lock()
+	p := s.pty
+	s.mu.Unlock()
+	if p == nil {
+		return errors.New("会话未启动")
+	}
+	_, err := p.Write(b)
+	return err
 }
 
 func (m *Manager) remove(id string) {
@@ -206,6 +309,44 @@ func (m *Manager) CloseAll(reason, message string) {
 	}
 }
 
+const (
+	// envSyncInterval 轮询运行环境文件变化的间隔。
+	envSyncInterval = 400 * time.Millisecond
+	// envInjectQuiet 自动注入环境更新前要求的静置时间：提示符输出后且用户无输入达到该时长才注入，
+	// 避免打断用户正在输入的命令。
+	envInjectQuiet = 250 * time.Millisecond
+)
+
+// RunEnvSync 轮询运行环境文件（env.sh、/tmp/linuxbox-runtime.env 等）变化，
+// 将新的环境覆盖项写入 /tmp 脚本，并在各会话 Shell 空闲于提示符时自动注入生效，
+// 使「运行环境」页新装/卸载运行时后，已打开的终端无需退出重登即可使用。
+func (m *Manager) RunEnvSync(ctx context.Context) {
+	if !runtimeEnvHookSupported() {
+		<-ctx.Done()
+		return
+	}
+	t := time.NewTicker(envSyncInterval)
+	defer t.Stop()
+	lastSig := envFilesSignature(runtimeEnvFilesHook())
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			files := runtimeEnvFilesHook()
+			if sig := envFilesSignature(files); sig != lastSig {
+				lastSig = sig
+				for _, s := range m.snapshot() {
+					s.queueRuntimeEnv(files)
+				}
+			}
+			for _, s := range m.snapshot() {
+				s.tryApplyRuntimeEnv(now)
+			}
+		}
+	}
+}
+
 // RunJanitor 每秒检查一次空闲会话，超过 idle_timeout_s 无键盘输入则断开。
 func (m *Manager) RunJanitor(ctx context.Context) {
 	if m.cfg.IdleTimeoutS <= 0 {
@@ -245,10 +386,16 @@ type Session struct {
 	mu          sync.Mutex
 	cols, rows  int
 	createdAt   time.Time
-	lastActive  time.Time
+	lastActive  time.Time // 用户最近一次键盘输入
+	lastOutput  time.Time // PTY 最近一次输出（提示符/命令输出）
 	closing     bool
 	closeReason string
 	exitErr     error
+
+	env      *runtimeEnvTracker // 运行环境覆盖项跟踪（nil 表示未启用热更新）
+	envReady bool
+	envOpMu  sync.Mutex // 串行化环境更新脚本的写入与状态提交
+	writeMu  sync.Mutex // 串行化用户输入与自动注入对 PTY 的写入
 
 	waitDone  chan struct{} // waitLoop 写入退出状态后关闭
 	done      chan struct{} // shutdown 完成所有收尾后关闭
@@ -342,6 +489,9 @@ func (s *Session) ptyLoop() {
 	for {
 		n, err := s.pty.Read(buf)
 		if n > 0 {
+			s.mu.Lock()
+			s.lastOutput = time.Now()
+			s.mu.Unlock()
 			if werr := s.ws.WriteBinary(buf[:n]); werr != nil {
 				s.shutdown("gone", "")
 				return
@@ -382,7 +532,7 @@ func (s *Session) wsReadLoop() {
 				continue
 			}
 			s.touch()
-			if _, werr := s.pty.Write(data); werr != nil {
+			if werr := s.writePTY(data); werr != nil {
 				s.shutdown("io", "")
 				return
 			}
@@ -459,6 +609,7 @@ func (s *Session) shutdown(reason, message string) {
 		}
 		s.ws.CloseWith(code, reason)
 		s.mgr.remove(s.id)
+		cleanupRuntimeEnvSync(s.id)
 		close(s.done)
 		if reason != "exited" {
 			log.Printf("会话 %s 关闭 reason=%s", s.id, reason)

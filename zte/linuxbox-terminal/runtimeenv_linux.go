@@ -3,6 +3,7 @@
 package terminal
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,8 @@ const (
 	systemProfileFile = "/etc/profile.d/runtime-installer.sh"
 	// runtimeEnvRegistry 由运行环境模块写入，记录当前生效的环境文件路径（每行一个）。
 	runtimeEnvRegistry = "/tmp/linuxbox-runtime.env"
+	// runtimeEnvSyncDir 存放终端「环境热更新」的每会话脚本（/tmp 为内存文件系统，重启即清）。
+	runtimeEnvSyncDir = "/tmp/linuxbox-terminal"
 )
 
 // runtimeEnvFiles 返回终端会话启动时需要加载的运行环境脚本，按加载顺序：
@@ -73,4 +76,42 @@ func unescapeMountPath(s string) string {
 	}
 	r := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
 	return r.Replace(s)
+}
+
+// runtimeEnvHookSupported 表示当前平台支持已打开会话的运行环境热更新（依赖 Linux PTY 与 /tmp）。
+func runtimeEnvHookSupported() bool { return true }
+
+// prepareRuntimeEnvSyncDir 创建热更新脚本目录。
+func prepareRuntimeEnvSyncDir() error {
+	if err := os.MkdirAll(runtimeEnvSyncDir, 0o755); err != nil {
+		return fmt.Errorf("创建 %s 失败: %w", runtimeEnvSyncDir, err)
+	}
+	return nil
+}
+
+// runtimeEnvFilePath 返回会话热更新脚本路径。
+func runtimeEnvFilePath(id string) string {
+	return filepath.Join(runtimeEnvSyncDir, "sess-"+id+".env")
+}
+
+// writeRuntimeEnvUpdateFile 原子写入会话热更新脚本（临时文件 + 重命名）。
+func writeRuntimeEnvUpdateFile(id, script string) error {
+	if err := prepareRuntimeEnvSyncDir(); err != nil {
+		return err
+	}
+	final := runtimeEnvFilePath(id)
+	tmp := final + ".tmp"
+	if err := os.WriteFile(tmp, []byte(script), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, final); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// cleanupRuntimeEnvSync 会话结束时清理其热更新脚本。
+func cleanupRuntimeEnvSync(id string) {
+	_ = os.Remove(runtimeEnvFilePath(id))
 }

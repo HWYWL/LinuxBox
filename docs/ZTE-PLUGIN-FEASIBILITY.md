@@ -617,3 +617,42 @@
 | sha256 | `d4508e4e445bf81b1fc62cfb72dbc88b0368634ddc5d4d9d65f0eae8ac6b2781` |
 
 较 §8.21 的 4,782,080 B 增加 460,800 B，主因是内嵌两架构 musl 加载器（gzip 约 820 KB）与兼容层代码。已通过 `POST /api/v1/rpkg/install?storage=internal` 覆盖安装到真机，`state=running / healthy`，PID 7241，`package_sha256` 与上表一致；截图见 `ui-preview/zte-host-runtime-unified.png`、`zte-host-runtime-selected.png`、`zte-host-terminal-python.png`。
+
+
+### 8.23 已打开终端会话的运行环境热更新（装完即用，无需退出重登）
+
+**背景**（2026-12-30 用户反馈）：在「运行环境」页安装/卸载运行时后，已经打开的终端会话仍然使用启动时的旧环境，必须关闭标签或重新登录才生效——§8.22 只解决了「新会话」加载 `env.sh`，未覆盖运行中的会话。
+
+**方案**：终端模块新增独立轮询协程 `Manager.RunEnvSync` 与每会话 `runtimeEnvTracker`，把新的环境覆盖项写成脚本，在 Shell 空闲于提示符时自动注入一条 `. '<脚本>'` 命令，让运行中的 Shell 自行 `export/unset`，不重启 Shell、不换 WebSocket、不丢 cwd 与回滚内容。
+
+| 层 | 改动 |
+|---|---|
+| 环境解析重构 | `runtimeenv.go` 拆出 `parseRuntimeEnvFiles(base, files)`（按出现顺序返回最终覆盖项、`$VAR`/`${VAR}` 以基础环境为底展开）与 `applyRuntimeEnvFiles`（合并进会话环境，行为与原实现一致）；`session.go` 拆出 `baseEnv(id)`（不含运行环境文件的基础环境）与 `buildEnv(id)=applyRuntimeEnvFiles(baseEnv, runtimeEnvFilesHook())` |
+| 覆盖项跟踪 | 新增 `runtimeEnvTracker`：`base`（会话创建时基础环境）/`applied`（已注入 Shell）/`pending`（已写脚本待注入）；`preview(files)` 返回完整状态脚本（全部覆盖项 `export` + 之前覆盖过但已移除的变量恢复基础值或 `unset`，可重复 source）；`commit`/`markApplied`/`discardPending` 管理排队，同一状态不重复生成、排队内容回到已注入状态时撤销；`shellQuote` 做单引号转义；`envFilesSignature` 对「路径+内容」做 SHA-256 |
+| 变化检测 | 每 400ms 重新调用 `runtimeEnvFiles()` 计算指纹（覆盖 `/etc/profile.d/runtime-installer.sh`、`/tmp/linuxbox-runtime.env`、各挂载点 `dev-env/env.sh`、`/mnt/*/dev-env/env.sh`），指纹变化时对全部会话 `queueRuntimeEnv(files)`：`preview` → 原子写入 `/tmp/linuxbox-terminal/sess-<id>.env`（临时文件 + rename）→ `commit`；写入失败不改变状态 |
+| 安全注入 | `tryApplyRuntimeEnv` 仅在四个条件同时满足时注入：① 有排队更新；② 最近用户输入早于最近输出（提示符后没有半截输入）；③ 输入与输出都静置 ≥250ms；④ `ioctl(TIOCGPGRP)` 取到的前台进程组等于 Shell 自身 pid（没有 `vim/top/sleep` 等前台子进程）。用户正在输入或前台程序运行中一律推迟到回到提示符；`writeMu` 串行化用户输入与注入的 PTY 写入；会话关闭时删除脚本文件 |
+| 生命周期 | `run.go` 启动 `go mgr.RunEnvSync(ctx)`；`Create` 启动 PTY 后用 `newRuntimeEnvTracker(base, files)` 记录初始已应用覆盖项，并立即 `queueRuntimeEnv(runtimeEnvFilesHook())` 补偿启动窗口内的变化；非 Linux 平台 `runtimeEnvHookSupported()=false`，协程直接随 ctx 结束、无任何改动 |
+| 前端 | 无需改动：xterm 仅多出一行自动执行的 `. '/tmp/linuxbox-terminal/sess-<id>.env'` 回显与随后的新提示符 |
+
+**真机验证**（星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000，只读根文件系统；升级到 sha256 `05851f14…`，`state=running / healthy`，PID 8938）：
+
+| 项 | 结果 |
+|---|---|
+| 会话中环境变更即时生效 | 保持 WS 会话（`/bin/sh` busybox ash，`cwd=/Plugin/zteplus/plugins/rpkg-v1/linuxbox/data`），`env.sh` 追加 `PATH=/mnt/usb1_1/dev-env/livetest/bin:$PATH` 与 `LBX_LIVE_TEST=1` → 约 1s 内终端出现 `. '/tmp/linuxbox-terminal/sess-23eedb8e.env'`；同一会话 `LBX_LIVE_TEST=1`、`PATH` 首段为 `.../livetest/bin`，无需任何操作 |
+| 移除项恢复 | 恢复 `env.sh` 原内容 → 同一会话再次自动注入，`LBX_LIVE_TEST` 为空、`PATH` 回到 `java/bin:python/bin:/sbin:/bin:/usr/sbin:/usr/bin`，与基线一致 |
+| 真实安装/卸载联动 | 会话中 `luajit -e 'print(6*7)'` → `/bin/sh: luajit: not found`（127）→ `POST /env/api/install {target:'/mnt/usb1_1/dev-env',comps:['luajit'],mode:'skip'}` 完成（日志「已写入 /mnt/usb1_1/dev-env/env.sh」、`__RTENV_DONE__ rc=0`）→ 同一会话自动注入后 `luajit` 已被 PATH 找到并运行（该内置 OpenWrt 构建在当前宿主缺 `libgcc_s` 符号属既有问题，与 PATH 生效无关）→ `POST /env/api/uninstall {comp:'luajit'}` → 同一会话再次自动注入，`luajit` 回到 `not found`，`env.sh` 与测试前逐字节一致；测试会话已关闭（`sessions` 计数 0） |
+| 前台忙时推迟 | 会话执行 `sleep 3; echo SLEPT` 期间改写 `env.sh`，注入等到 `SLEPT` 与提示符输出后才发生，随后 `LBX_LIVE_TEST` 生效；`TIOCGPGRP != Shell pid` 时不注入 |
+| 测试状态 | 运行环境/Java/终端既有会话未受影响（用户原会话在升级重启后重建），测试后无残留 `/tmp` 会话脚本（会话关闭即删） |
+
+**测试**：终端 `go test ./...` 共 29 项（Linux 29 PASS；Windows 24 PASS + 5 SKIP），新增 3 项：`TestRuntimeEnvTrackerLivePreview`（初始 applied、无变化不更新、新增/改写 PATH 与移除变量恢复基础值、排队不重复、`markApplied` 追平、回到已注入状态撤销排队）、`TestRuntimeEnvTrackerUnsetRemovedKey`（基础环境无该变量时 `unset`）、`TestShellQuoteAndEnvSignature`（单引号转义、指纹稳定性与变化）；统一插件 9 项、概览 27、文件管理 17、终端 29、定时任务 15、运行环境 26（Win 25 PASS+1 SKIP）、子系统 20 全部 PASS；`gofmt -l`、`go vet`、`GOOS=linux GOARCH=arm64 go vet` 干净。
+
+**产物**（仅 arm64 统一包 `zte/linuxbox/dist/linuxbox-arm64.rpkg`）：
+
+| 项 | 大小 / 值 |
+|---|---|
+| 原始二进制 | 13,107,360 B |
+| xz 压缩 | 5,230,516 B（39.9%） |
+| rpkg | **5,242,880 B（5.00 MiB）**（与 §8.22 同大小） |
+| sha256 | `05851f14790a4aa9e652a78792442638e35e05097c58779c250d432a4fb5c20b` |
+
+已通过 `POST /api/v1/rpkg/inspect?storage=internal` 预检并 `POST /api/v1/rpkg/install?storage=internal` 覆盖安装到真机，`state=running`，`package_sha256` 与上表一致。

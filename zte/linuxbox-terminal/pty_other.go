@@ -20,3 +20,4 @@ func (p *ptyHandle) Wait() error                 { return nil }
 func (p *ptyHandle) Resize(cols, rows int) error { return errors.New("unsupported") }
 func (p *ptyHandle) Hangup() error               { return nil }
 func (p *ptyHandle) KillGroup()                  {}
+func (p *ptyHandle) ForegroundPgrp() int         { return -1 }
