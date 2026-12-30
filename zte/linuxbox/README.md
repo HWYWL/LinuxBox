@@ -127,25 +127,27 @@ python build.py --arch amd64 # 仅用于本地 / 容器联调
 
 | 项 | 大小 |
 |---|---|
-| 子模块原始二进制 | dashboard 6,291,616 B / filemgr 8,192,160 B / terminal 6,684,832 B / jobs 6,684,832 B / runtime 10,879,136 B / subsys 7,733,408 B |
-| 内嵌 gzip 后 | 2,566,693 / 3,345,428 / 2,682,120 / 2,711,262 / 6,441,521 / 3,123,237 B |
-| 主进程原始二进制（含内嵌与壳页） | 27,787,424 B |
-| 主进程 xz 后 | 22,976,000 B（82.7%） |
-| `linuxbox-arm64.rpkg` | **22,988,800 B**，sha256 `1e3f3bf7614bc41949aae453bdf4919471489d78e6c80ce12e50b03c0dde0d31` |
+| 子模块原始二进制 | dashboard 6,291,616 B / filemgr 8,192,160 B / terminal 6,684,832 B / jobs 6,684,832 B / runtime 8,847,520 B / subsys 7,733,408 B |
+| 内嵌 gzip 后 | 2,566,687 / 3,345,420 / 2,682,106 / 2,711,250 / 4,520,887 / 3,123,229 B |
+| 主进程原始二进制（含内嵌与壳页） | 25,886,880 B |
+| 主进程 xz 后 | 21,054,192 B（81.3%） |
+| `linuxbox-arm64.rpkg` | **21,073,920 B**，sha256 `e9948d8f33b133c1ab9b94ca347d67e609fa1263763a00cb805c2546cdc9f4ed` |
 
-> 子模块用 gzip 内嵌（而不是原样内嵌）是为控制主进程常驻内存：启动时流式解压到运行目录，解压后 `runtime.GC()` 回收；外层 xz 对已压缩数据增益有限，包体比六个独立 rpkg 之和（约 16 MB）大，但只占一次安装、一个菜单项。运行环境模块中含内嵌的 LuaJIT 与 Deno glibc 兼容层（约 4 MB 原始、gzip 后仍明显），是本次包体增长的主要来源。
+> 子模块用 gzip 内嵌（而不是原样内嵌）是为控制主进程常驻内存：启动时流式解压到运行目录，解压后 `runtime.GC()` 回收；外层 xz 对已压缩数据增益有限，包体比六个独立 rpkg 之和（约 16 MB）大，但只占一次安装、一个菜单项。运行环境模块内含 LuaJIT 与 Deno glibc 兼容层，是包体的主要来源。
+>
+> 包体裁剪（2026-12-30）：运行环境模块的内嵌资源改为按目标架构裁剪（`assets_linux_arm64.go` 只内嵌 aarch64 的 glibc/LuaJIT，amd64 只内嵌 x86_64 的 glibc/LuaJIT/libgcc_s，非 Linux 开发机内嵌全部供测试），arm64 包不再携带用不到的 x86_64 资源（约 2.0 MB，且本身是 gzip 数据无法被外层 xz 再压）。统一 rpkg 由 22,988,800 B 降到 **21,073,920 B（−1,914,880 B，−8.3%）**；运行环境子模块 gzip 由 6,441,521 B 降到 4,520,887 B。
 
 ## 测试与验证
 
 - **Go 单测**：`go test ./...` **全部 PASS**（壳页静态资源/无内联脚本/CSP 安全与 `lb-tab-env`/`lb-tab-subsys`、壳 API 与 404/405、未就绪模块 503 与网关超时、反代剥离前缀/保留查询串/重写 Host·Origin·Referer/上游 502、相对 301、根配置 → 六模块配置映射与旧配置清理、仅布尔字段时的 `env/main.json`、子系统五字段映射、损坏配置忽略、环境变量合并与子模块端口/目录注入、行日志、端口分配、六模块元数据与顺序）。
 - **设备 E2E**：OpenWrt aarch64 测试机 **88/88 PASS**（脚本 `Temp/lbx_suite_e2e.py`）：rpkg 成员与 manifest 契约（1.2.0）；主进程 + 六个子模块进程（`linuxbox-runtime`、`linuxbox-subsys` 在列）与运行目录解包；监听 `127.0.0.1:19100` 与 ≥7 个新增回环端口、退出后回落基线；health/meta 六模块顺序 `overview/files/terminal/jobs/env/subsys` 且全部 ready、`restarts=0`；壳页含 `lb-tab-env`、`lb-tab-subsys`、`>运行环境<`、`>子系统<`、`v1.2.0` 与六标签前端字节串；`/files`、`/env`、`/subsys` 相对 301 与 `/subsys?x=1` 带查询串 301；四个原子模块真实接口，以及 `/env/` 页面与 `/env/api/{meta,status,detect,log}`、`/subsys/` 页面（无内联）、`/subsys/app.js`（含 `{ key: 'subsys', label: '子系统' }`）、`/subsys/style.css`、`/subsys/api/meta`（id `linuxbox-subsys`、pluginVersion 1.2.0、lanIf `br-lan`、dhcpTimeout 25、autostart true、stateDir 位于 `subsys/`、arch `aarch64`）、`/subsys/api/status`（各能力 true、默认子系统 `lbs-linuxbox` 未安装）、`/subsys/api/catalog`（11 个系统）、`/subsys/api/disks`（含 `/mnt/mmcblk0p6`）、`/subsys/api/list`、GET `/subsys/api/install` 405；终端 WebSocket 经反代升级并返回 `session` 首帧（外部 `Host`/`Origin` 被重写仍成功）；12 并发跨模块 200；根配置拆分出六份 `main.json` 并在各子模块生效（`subsys/main.json` 精确映射 `lan_if/data_root/mirror/dhcp_timeout/autostart`，`/subsys/api/meta` 与 `/subsys/api/status` 均反映 `lan_if=br-guest` 等改动）；`kill -9` 概览子进程后主进程自动重启（PID 变化、`restarts≥1`、服务恢复、其他子模块不受影响）；SIGTERM 主进程退出、六个子模块全部退出、日志含「已停止」、端口释放。
 - **UI 冒烟**：Playwright + msedge **92/92 PASS**（脚本 `Temp/lbx_suite_ui_test.py`；本地代理模拟宿主反代前缀、宿主 CSP、宿主三接口 mock，并透传 WebSocket；后端为测试机上的真实主进程与六个子模块）：六标签顺序/图标/ARIA、版本号来自 meta（`v1.2.0`）、首屏 `#overview` 与 iframe 懒加载；壳页按子模块高度撑开；概览 6 磁贴、历史累积、宿主/档位精简值、插件卡片只显示统一 `LinuxBox`（当前标记 / 运行中 / `linuxbox · v1.2.0 · PID 8123` / 内存 / 打开链接 / 汇总 `1 个 · 1 运行 · 内存 56/128 MB`）；文件管理加载真实根目录（`tmp`/`etc`）、面包屑与版本；终端 WebSocket 会话、提示符渲染与命令回显（`LBX42`）；定时任务页空态与「新建任务」；运行环境页 10 个运行时行、空闲徽章、磁盘列表含 `/mnt/mmcblk0p6`、运行时行横排且行高 <150px、策略单选横排、底部状态栏；**新增点选「子系统」**：`/subsys/` iframe 加载真实页面（宿主环境 chips 全绿、默认子系统卡未安装、安装卡 11 个发行版网格、Ubuntu 26.04.1 选中详情、root 密码/覆盖重装、添加子系统入口，页面内 `.sb-sub`（子系统卡片）仅 1 个、无类名冲突，iframe 高度 500–4200px 无膨胀）；切走再回终端内容保留、回概览 Canvas 仍有绘制；暗色主题传递到概览/终端/运行环境/子系统 iframe 且 Canvas 重绘、子系统卡片背景正确；`#jobs` 直达、键盘 `→` 依次经运行环境到子系统并循环到概览、`End` 到子系统、`Home` 回概览；430×820 无横向溢出、六标签在 `.lb-nav` 内横向滚动且滚后可完整看到「子系统」、概览磁贴两列；全部请求同源审计、无 4xx/5xx、无控制台错误、无残留子进程。
-- **实测资源**（测试机 ImmortalWrt 25.12，4 核，2 GB）：主进程 VmRSS ≈ **32.2 MB**（32,948 kB），概览 10.5 MB（10,764 kB）、文件管理 8.7 MB（8,900 kB）、终端 8.5 MB（8,692 kB）、任务 7.3 MB（7,464 kB）、运行环境 12.7 MB（13,016 kB）、子系统 9.3 MB（9,504 kB），合计 ≈ **89.1 MB**（91,288 kB；清单 `memory_mb: 128`）。启动时流式解压六个子模块并逐个健康检查，通常数秒内就绪。
+- **实测资源**（测试机 ImmortalWrt 25.12，4 核，2 GB；按架构裁剪后重测）：主进程 VmRSS ≈ **30.2 MB**（30,932 kB），概览 10.0 MB（10,196 kB）、文件管理 8.9 MB（9,072 kB）、终端 8.4 MB（8,572 kB）、任务 7.1 MB（7,244 kB）、运行环境 12.4 MB（12,716 kB）、子系统 9.0 MB（9,208 kB），合计 ≈ **85.9 MB**（87,940 kB；清单 `memory_mb: 128`）。启动时流式解压六个子模块并逐个健康检查，通常数秒内就绪。
 - **截图**：`ui-preview/suite-overview-light.png`、`suite-overview-dark.png`、`suite-files-light.png`、`suite-terminal-light.png`、`suite-jobs-light.png`、`suite-env-light.png`、`suite-env-dark.png`、`suite-subsys-light.png`、`suite-subsys-dark.png`、`suite-mobile.png`。
 
 ## 已知限制
 
-- 采用「主进程 + 六个子进程」而非单进程合并：好处是六个子模块的代码/测试/独立打包完全不动、故障隔离；代价是总内存约 89 MB（主进程约 32 MB + 五个原有子模块约 48 MB + 子系统模块约 9.5 MB）。
+- 采用「主进程 + 六个子进程」而非单进程合并：好处是六个子模块的代码/测试/独立打包完全不动、故障隔离；代价是总内存约 86 MB（主进程约 30 MB + 五个原有子模块约 47 MB + 子系统模块约 9 MB）。
 - 子模块界面在壳页中以同源 iframe 承载，**各子模块自带的标题行保留**（因此顶部分段导航下方还能看到当前模块标题与自身工具栏）；子模块内部 `position: fixed` 的弹窗以 iframe 视口为边界。
 - 运行环境的「系统接入」默认开启，会改写 `/usr/bin` 软链、`/etc/profile.d/runtime-installer.sh`、`/etc/pip.conf` 与 `/root/.cargo|.rustup`；可在配置里关掉 `env_system_links` 改为完全隔离在安装目录内。大体积组件（Rust 工具链约 400 MB、Java 约 100–300 MB）下载耗时取决于路由器外网速度，支持随时停止（`rc=130`，已完成组件保留可续装）。
 - 概览子模块的「LinuxBox 套件」卡片在统一插件下只显示宿主清单中的 `linuxbox` 一行（标记「当前」并给打开链接）；旧的 `linuxbox-*` 独立插件若仍安装也会一并列出。

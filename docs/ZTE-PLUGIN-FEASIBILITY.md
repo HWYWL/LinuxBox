@@ -353,7 +353,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| 包体 / 内存 | `linuxbox-runtime-arm64.rpkg` **5,693,440 B**（原始二进制 10,879,136 B，内含 glibc 兼容层 aarch64/x86_64、LuaJIT aarch64/x86_64、前端与图标；xz 后 5,685,680 B，52.3%）；amd64 联调包 6,092,800 B。测试机 VmRSS **< 30 MB**（统一插件内作为第五子进程实测 **12.6 MB** / 12,916 kB；清单 `memory_mb: 24`） |
+| 包体 / 内存 | `linuxbox-runtime-arm64.rpkg` **5,693,440 B**（原始二进制 10,879,136 B，内含 glibc 兼容层 aarch64/x86_64、LuaJIT aarch64/x86_64、前端与图标；xz 后 5,685,680 B，52.3%）；amd64 联调包 6,092,800 B。测试机 VmRSS **< 30 MB**（统一插件内作为第五子进程实测 **12.6 MB** / 12,916 kB；清单 `memory_mb: 24`）。**2026-12-30 优化**：按目标架构裁剪内嵌资源后 arm64 为 **3,788,800 B**（raw 8,847,520 B，xz 3,772,520 B）；amd64 为 4,556,800 B；统一插件内 VmRSS 12.4 MB（12,716 kB），详见 §8.16 |
 | 依赖 | 纯 Go 标准库（零第三方模块），不依赖 LuCI / Python / uci / opkg；目标系统需有 `xz`（缺失时自动 apk/opkg 安装 `xz`/`xz-utils`）；运行时包全部从官方源/镜像下载（LuaJIT 与 Deno glibc 兼容层内嵌，离线可用） |
 | 运行时清单（10） | Python 3.11–3.15（默认 3.13.18，python-build-standalone + pip 阿里源，修正含 `realpath` 的包装脚本）；Node.js 22/24/26（默认 v26.14.0，musl 原生 + npmmirror，缺 libstdc++ 自动补装）；Go 1.27.4（`go env -w` 6 项，goproxy.cn）；Rust（rustup + musl 工具链，rustfmt/clippy、cargo 配置、rust-lld 软链）；Zig 0.17.1（缓存落盘）；Java JDK 8/11/17/21/25（musl OpenJDK：Azul Zulu / Eclipse Temurin）；Deno 2.8.3/2.9.8（官方 glibc 构建 + 内嵌 glibc 兼容层包装脚本）；Bun v1.4.5（musl 原生 + bunx）；LuaJIT 2.1.0-beta3（内嵌二进制，无需下载）；PHP 8.2–8.5 静态 CLI（默认 8.5.8，写 `php.ini` + `PHPRC` 包装并 `php -r` 自检）+ 8.6（GitHub Release musl 构建） |
 | 磁盘与目标 | 磁盘候选沿用原版 `detect.sh` 规则（解析 `/proc/mounts`，排除 `/`、`/rom`、`/overlay`、`/tmp` 等与虚拟文件系统，可用空间 ≥ 2048 MB，按剩余空间降序，推荐剩余最多者，默认目标 `<挂载点>/dev-env`）；`target_dir` 可自定义（须为挂载点下至少两段的绝对路径）并并入候选；`status` 给出 `target/free_mb/磁盘大小/文件系统` |
@@ -394,3 +394,28 @@
 | 未覆盖 | 真实中兴原厂固件 + ZTEPlus 宿主内安装/联调；amd64 实机联调；无 `unshare` 的子系统内在线切换 UTS 主机名（写入文件已生效，重启子系统后生效）；`zstd` 镜像（内置镜像未使用）；签名与 Release |
 
 验证：`zte/linuxbox-subsys` 的 `go test ./...` **17 项 PASS**（`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净；新增「发行版自带中部 Include 移动到首行且不重复」用例）。设备 E2E（`Temp/lbx_subsys_e2e.py`，ImmortalWrt 25.12 aarch64 内核 6.12.116，隔离目录 `/mnt/mmcblk0p6/lbx-subsys-e2e`、端口 19170）**192/192 PASS**，耗时约 **2 分 11 秒**：RPKG 契约与静态页 CSP；`/api/catalog` 11 系统 23 镜像、`/api/disks` 识别 `/mnt/mmcblk0p6`、宿主能力含 veth/cgroup；真实安装 Alpine 3.22.8（自定义源不可达告警后回退官方源，约 41 s，并发 409、任务消息含 SSH 地址、日志含 `[100%] 安装完成`/`校验通过`/`已设置自定义 root 密码`，`.linuxbox-image`、阿里云 apk 源、`policy-rc.d`、hostname/hosts、`10-linuxbox.conf`、`sshd_config` 首行 Include、ed25519 主机密钥、shadow 哈希、rootfs 内 sshd/chpasswd 全部核验）；netns/veth/DHCP 独立 IP/租约/rootfs 挂载/sshd 监听 22/paramiko SSH 登录；改密码与旧密码失效、改主机名；静态 IP（立即生效 + 新 IP 可 SSH + 5 类非法 400）、仅网关、恢复 DHCP；重启/停止（清理 netns/veth/挂载/状态文件）/启动；cgroup 内存与 CPU 限制生效/取消/非法 400；自启项规范化与非法矩阵、立即执行 `/root/as.txt=hi`、常驻 `daemon.log` 持续写入、`autostart.log`/`autostart.state` 校验、删除常驻项后停止写入、日志清空；多子系统中中文名转 ID、重名/非法名 400、未安装启动失败、重命名、`keep_data` 保留/彻底删除/唯一不可删；快照创建（600 权限、>500 KB）、路径穿越 400、同名 400、恢复后内容回滚且自动重启、重命名含空格、批量删除、不存在 404；子系统 `/var/log` 日志列表/尾部读取/宿主日志源/路径穿越 400；安装 Ubuntu 取消（`phase=cancelled`、半成品与下载包清理、保持未安装）；覆盖重装 Alpine（新密码可登、主机名沿用、自启自动执行）；模块 `SIGTERM` 退出后子系统存活、`autostart=true` 自动拉起并执行自启项、重启识别运行中实例；清理后 netns/uci/原版目录 `/mnt/mmcblk0p6/linuxbox`、`/tmp/run/linuxbox`、`/opt/linuxbox` 与快照一致，无残留进程与 `lbs-*` veth。统一插件 `go test ./...` PASS，设备 E2E **88/88 PASS**（六模块进程、`/subsys/` 反代与 `/subsys/api/{meta,status,catalog,disks,list,install}`、`subsys/main.json` 五字段映射并在子模块生效、六子模块全部退出），Playwright UI 冒烟 **92/92 PASS**（六标签顺序/图标/ARIA、`v1.2.0`、子系统 iframe 真实页面 11 个发行版与默认卡片/宿主信息卡/安装卡、布局高度 500–4200px、暗色主题传递到子系统 iframe、键盘在六标签间移动与循环、移动端六标签导航内横滑可看到「子系统」、全部请求同源且无 4xx/5xx/控制台错误）。截图：`ui-preview/suite-subsys-light.png`、`suite-subsys-dark.png`，六标签壳页截图已更新（`suite-overview-light/dark.png` 等）。说明见 `zte/linuxbox-subsys/README.md` 与 `zte/linuxbox/README.md`；原 §8.9–§8.14 仍作为前五个模块与统一插件 v1.1.0 的历史记录有效。
+
+### 8.16 包体优化：运行环境内嵌资源按目标架构裁剪（2026-12-30）
+
+**问题定位**。统一包 v1.2.0 初版 22,988,800 B 中，内嵌的六个子模块 gzip 占 20.87 MB（外层 xz 对已压缩数据几乎无增益，仅主进程自身代码与壳页从约 6.9 MB 压到 2.1 MB）。其中运行环境模块 gzip 后 6,441,521 B 最大，原因是 `assets.go` 用 `//go:embed assets lib` 把 **两套架构** 的离线资源都打进了二进制：`glibc-x86_64.tar.gz`（1,627,081 B）、`luajit-x86_64.tar.gz`（218,127 B）、`lib/libgcc_s.so.1.x86_64`（173,920 B）在 arm64 目标（`t.arch="aarch64"`）上永远不会被读取；这些文件本身已是 gzip 数据，外层 gzip/xz 都无法再压，相当于白占约 2.02 MB。amd64 包同理白带 `aarch64` 资源（1.53 MB）。
+
+**改动**。
+- 拆分为三个按构建目标生效的文件：`assets_linux_arm64.go`（`//go:build linux && arm64`，只嵌入 `assets/glibc-aarch64.tar.gz`、`assets/luajit-aarch64.tar.gz`）、`assets_linux_amd64.go`（`//go:build linux && amd64`，嵌入 x86_64 两归档与 `lib/libgcc_s.so.1.x86_64`）、`assets_all.go`（`//go:build !linux || (!arm64 && !amd64)`，内嵌 `assets lib` 全部，供 Windows/macOS 开发机跑跨架构用例）；均导出同一个 `embeddedAssets`，业务代码零改动。
+- `TestEmbeddedAssets` 改为按平台断言：arm64 构建必须没有 x86_64 资源（`Open("assets/glibc-x86_64.tar.gz")` 报错）且 aarch64 归档可读可解；非 Linux 构建仍校验两套。
+
+**收益**。
+
+| 项 | 优化前 | 优化后 | 变化 |
+|---|---|---|---|
+| runtime 模块原始二进制 | 10,879,136 B | 8,847,520 B | −2,031,616 B |
+| runtime 模块内嵌 gzip | 6,441,521 B | 4,520,887 B | −1,920,634 B |
+| 独立 `linuxbox-runtime-arm64.rpkg` | 5,693,440 B | **3,788,800 B** | −1,904,640 B（−33.5%），sha256 `a4fb2ebf…8dc` |
+| 独立 `linuxbox-runtime-amd64.rpkg` | 6,092,800 B | 4,556,800 B | −1,536,000 B，sha256 `9ef62d11…682` |
+| 主进程原始二进制 | 27,787,424 B | 25,886,880 B | −1,900,544 B |
+| 主进程 xz | 22,976,000 B | 21,054,192 B | −1,921,808 B |
+| 统一 `linuxbox-arm64.rpkg` | 22,988,800 B | **21,073,920 B** | **−1,914,880 B（−8.3%）**，sha256 `e9948d8f33b133c1ab9b94ca347d67e609fa1263763a00cb805c2546cdc9f4ed` |
+| 七进程 VmRSS 合计 | 91,288 kB | 87,940 kB（主 30,932 + 概览 10,196 + 文件 9,072 + 终端 8,572 + 任务 7,244 + 环境 12,716 + 子系统 9,208） | −3,348 kB |
+
+**评估过但未采用的方案**：① 内嵌改用 xz——实测六模块 raw 拼接 xz 后 16.54 MB（gzip 20.87 MB，理论可再省约 4.3 MB），但主进程需在路由器上自行解压 xz：Go 标准库无 xz 解码器，第三方纯 Go 解码器在 Cortex-A53 上解压 46 MB 预计需数十秒（拖慢启动且破坏主进程零依赖）；调用外部 `xz` 命令则要求宿主/固件必然带 xz，风险高；② 六个子模块合并为单一进程——可省去 5 份 Go runtime 与标准库（粗估再省 8–10 MB），但属架构级重写，会失去故障隔离、独立打包与现有测试资产，暂不做；③ 运行环境的内置 `tar.gz` 改 `tar.xz`——内置 LuaJIT/glibc 的卖点是离线且不依赖外部工具，改 xz 就要依赖系统的 xz；④ zopfli 等更强 deflate 编码——构建机无该工具、收益约 3–5% 且构建时间显著变长，暂不做。
+
+**验证**（均为裁剪后重新构建的产物）：`zte/linuxbox-runtime` `go test ./...` 19 项 PASS、`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净；`zte/linuxbox` `go test ./...` PASS；统一插件设备 E2E **88/88 PASS**；Playwright UI 冒烟 **92/92 PASS**；运行环境设备 E2E **168/168 PASS**（含内置 LuaJIT 安装执行 `print(6*7)`、Deno 经内置 glibc 兼容层真实执行）。

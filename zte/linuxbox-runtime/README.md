@@ -28,6 +28,9 @@ zte/linuxbox-runtime/
 ├── assets/icon.svg         # 蓝底圆角 + 白色立方体/对勾图标
 ├── assets/*.tar.gz         # 内嵌二进制：glibc-{aarch64,x86_64}（Deno 兼容层）、luajit-{aarch64,x86_64}
 ├── lib/libgcc_s.so.1.x86_64 # x86_64 版 rustc 运行时依赖兜底
+├── assets_linux_arm64.go   # //go:build linux && arm64：只内嵌 aarch64 的 glibc/LuaJIT
+├── assets_linux_amd64.go   # //go:build linux && amd64：只内嵌 x86_64 的 glibc/LuaJIT/libgcc_s
+├── assets_all.go           # 其它平台（Windows/macOS 开发机测试）内嵌全部，便于跨架构用例
 ├── tools/                  # gen_catalog.py + 原版 versions.conf（生成 catalog_data.go）
 ├── catalog.go / catalog_data.go  # 10 个运行时的版本清单、下载地址规则、默认版本与回退
 ├── config.go               # RPKG_* 环境变量 + ${RPKG_CONFIG_DIR}/main.json（target_dir / mirror / system_links）
@@ -129,16 +132,16 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 
 | 项 | 大小 |
 |---|---|
-| 原始二进制（内嵌 glibc 兼容层 ×2、LuaJIT ×2、web 与图标） | 10,879,136 B |
-| xz 压缩后 | 5,685,680 B（52.3%） |
-| `linuxbox-runtime-arm64.rpkg` | **5,693,440 B**，sha256 `0f50b5e7ea91829b7933f7c390a270898d715a264b03ce31702e743a18cb7855` |
-| `linuxbox-runtime-amd64.rpkg` | 6,092,800 B，sha256 `fb797cab7800073118cbe5d0e916e72123865f0406f0383f8498095bd2153855` |
+| 原始二进制（内嵌本架构 glibc 兼容层与 LuaJIT、web 与图标；arm64 仅含 aarch64 资源） | 8,847,520 B |
+| xz 压缩后 | 3,772,520 B（42.6%） |
+| `linuxbox-runtime-arm64.rpkg` | **3,788,800 B**，sha256 `a4fb2ebf3da323097e742d2add6c55f206a6e94e1628fe63992e9fceb16a18dc` |
+| `linuxbox-runtime-amd64.rpkg`（仅内嵌 x86_64 资源，amd64 本地联调用） | 4,556,800 B，sha256 `9ef62d119d166b8716570aca2af150b90f9803bb8f008d358ee69219fcf0d682` |
 
-> 相比原版（shell 脚本 + 外部下载 glibc/luajit 包），插件把 LuaJIT（约 0.5 MB）与 Deno 的 glibc 兼容层（约 3.3 MB）直接内嵌，离线即可装 LuaJIT、Deno 只差官方二进制本身。
+> 相比原版（shell 脚本 + 外部下载 glibc/luajit 包），插件把 LuaJIT（约 0.5 MB）与 Deno 的 glibc 兼容层（约 3.3 MB）直接内嵌，离线即可装 LuaJIT、Deno 只差官方二进制本身。内嵌资源按构建目标架构裁剪（`assets_linux_<arch>.go`）：arm64 包不再携带 x86_64 的 glibc/LuaJIT/libgcc_s（原始二进制 −2,031,616 B，rpkg −1,904,640 B）。
 
 ## 测试与验证
 
-- **Go 单测**（`go test ./...`，**19 项 PASS**，`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净）：清单/顺序/默认版本/`Pick` 回退、版本清单归档、各组件各架构候选地址规则（镜像优先、gh-proxy、rsproxy）、目标目录校验、单位换算、日志尾部截取与进度字段清洗、`/proc/mounts` 解析与磁盘筛选/排序/自定义目标并入、`settings.json` 读写与损坏忽略、tar 解压 strip/权限/路径穿越拒绝、内嵌资源完整性（glibc/luajit 归档可读可解）、php.ini 与包装脚本、环境文件与分组卸载、Rust 辅助函数（`isHex64`/`findRustToolchain`）、API（health/meta/detect/status/log、version/mirror 持久化联动、install 参数与目标校验、405/Allow、409 already_running/busy/not_running、并发、静态资源与前端 CSP 约束）。
+- **Go 单测**（`go test ./...`，**19 项 PASS**，`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净）：清单/顺序/默认版本/`Pick` 回退、版本清单归档、各组件各架构候选地址规则（镜像优先、gh-proxy、rsproxy）、目标目录校验、单位换算、日志尾部截取与进度字段清洗、`/proc/mounts` 解析与磁盘筛选/排序/自定义目标并入、`settings.json` 读写与损坏忽略、tar 解压 strip/权限/路径穿越拒绝、内嵌资源完整性与按架构裁剪（arm64 只含 aarch64 归档且不含 x86_64、x86_64 含 libgcc_s，归档可读可解）、php.ini 与包装脚本、环境文件与分组卸载、Rust 辅助函数（`isHex64`/`findRustToolchain`）、API（health/meta/detect/status/log、version/mirror 持久化联动、install 参数与目标校验、405/Allow、409 already_running/busy/not_running、并发、静态资源与前端 CSP 约束）。
 - **设备 E2E**（`Temp/lbx_rt_e2e.py`，ImmortalWrt 25.12 aarch64，隔离目录 `/mnt/mmcblk0p6/lbx-rt-e2e`，**168/168 PASS**，总耗时 **241.9 s**）：
 
 | 范围 | 实测内容 |
@@ -153,8 +156,8 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 | 系统接入模式 | `system_links:true` + 另一目标目录：LuaJIT 安装写入 `/etc/profile.d/runtime-installer.sh`、`/usr/bin/luajit` 指向目标目录、全局命令可执行；卸载后 `/usr/bin/luajit` 移除、环境文件重写为 `PATH="$PATH"` |
 | 清理 | 结束后恢复 `/etc/profile.d/runtime-installer.sh` 备份、删除测试目录与临时文件；`/usr/bin` 软链、`/etc/pip.conf` 与快照一致，无残留进程/监听 |
 
-- **内存**：独立运行 VmRSS **< 30 MB**（单测断言；清单 `memory_mb: 24`）；统一插件内作为第五子进程实测 **12.6 MB**（12,916 kB）。
-- **统一插件**：`zte/linuxbox` v1.1.0 将本模块作为第五个标签集成，单测、设备 E2E（73/73）与 UI 冒烟结果见 `zte/linuxbox/README.md`。
+- **内存**：独立运行 VmRSS **< 30 MB**（单测断言；清单 `memory_mb: 24`）；统一插件内作为第五子进程按架构裁剪前实测 12.6 MB（12,916 kB），裁剪后 **12.4 MB**（12,716 kB）。
+- **统一插件**：`zte/linuxbox` v1.2.0 将本模块作为第五个标签「运行环境」集成，单测、设备 E2E（88/88）与 UI 冒烟（92/92）结果见 `zte/linuxbox/README.md`。
 
 ## 已知限制
 

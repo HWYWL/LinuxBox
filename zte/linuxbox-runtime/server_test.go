@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -592,7 +593,17 @@ func TestExtractTarRejectsTraversal(t *testing.T) {
 }
 
 func TestEmbeddedAssets(t *testing.T) {
-	for _, arch := range []string{"aarch64", "x86_64"} {
+	// 生产构建按目标平台只内嵌对应架构资源（arm64 → aarch64、amd64 → x86_64）；非 Linux 开发机构建内嵌全部。
+	arches := []string{"aarch64", "x86_64"}
+	if runtime.GOOS == "linux" {
+		switch runtime.GOARCH {
+		case "arm64":
+			arches = []string{"aarch64"}
+		case "amd64":
+			arches = []string{"x86_64"}
+		}
+	}
+	for _, arch := range arches {
 		for _, a := range []string{"assets/luajit-" + arch + ".tar.gz", "assets/glibc-" + arch + ".tar.gz"} {
 			f, err := embeddedAssets.Open(a)
 			if err != nil {
@@ -602,14 +613,18 @@ func TestEmbeddedAssets(t *testing.T) {
 			_ = f.Close()
 		}
 	}
-	if raw, err := embeddedAssets.ReadFile("lib/libgcc_s.so.1.x86_64"); err != nil || len(raw) == 0 {
-		t.Errorf("缺少 libgcc_s.so.1.x86_64: %v", err)
+	if slices.Contains(arches, "x86_64") {
+		if raw, err := embeddedAssets.ReadFile("lib/libgcc_s.so.1.x86_64"); err != nil || len(raw) == 0 {
+			t.Errorf("缺少 libgcc_s.so.1.x86_64: %v", err)
+		}
+	} else if _, err := embeddedAssets.Open("assets/glibc-x86_64.tar.gz"); err == nil {
+		t.Error("arm64 构建不应内嵌 x86_64 资源")
 	}
 	// LuaJIT 内嵌包解压到 dest 根下 bin/ 与 lib/
 	base := t.TempDir()
 	tk := newTestTask(t, base)
 	dest := filepath.Join(base, "luajit")
-	if err := tk.extractAsset("assets/luajit-aarch64.tar.gz", dest, false); err != nil {
+	if err := tk.extractAsset("assets/luajit-"+arches[0]+".tar.gz", dest, false); err != nil {
 		t.Fatalf("extractAsset luajit: %v", err)
 	}
 	for _, rel := range []string{"bin/luajit.real", "lib/libluajit-5.1.so.2"} {
