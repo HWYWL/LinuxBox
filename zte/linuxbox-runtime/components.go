@@ -212,6 +212,8 @@ func (t *task) installComponent(comp *Component, opt *optionData) error {
 		err = t.installLuajit(opt)
 	case "php":
 		err = t.installPHP(opt)
+	case "busybox":
+		err = t.installBusybox(opt)
 	default:
 		err = t.die("未知组件：%s", comp.Name)
 	}
@@ -1176,6 +1178,9 @@ func (t *task) ensureLinks() {
 	if _, ok := readMarker(filepath.Join(d, "php")); ok {
 		t.ensureLink(filepath.Join(d, "php", "bin", "php"), "php")
 	}
+	if _, ok := readMarker(filepath.Join(d, "busybox")); ok {
+		t.ensureLink(filepath.Join(d, "busybox", "bin", "busybox"), "busybox")
+	}
 	t.installCCShim()
 }
 
@@ -1271,6 +1276,14 @@ func (t *task) syncProfile() string {
 	var b strings.Builder
 	b.WriteString("# 由「运行环境安装器」应用自动生成，请勿手工修改\n")
 	fmt.Fprintf(&b, "export PATH=\"%s$PATH\"\n", p)
+	// BusyBox：bin 仅含 busybox 本体，放在 PATH 前面让 `busybox` 命令指向新版本；
+	// applets 放在 PATH 末尾作兜底，只补齐系统缺失的命令（head/od/dd/env 等），不覆盖系统自带命令。
+	if dirExists(filepath.Join(target, "busybox", "bin")) {
+		fmt.Fprintf(&b, "export PATH=\"%s:$PATH\"\n", filepath.Join(target, "busybox", "bin"))
+	}
+	if dirExists(filepath.Join(target, "busybox", "applets")) {
+		fmt.Fprintf(&b, "export PATH=\"$PATH:%s\"\n", filepath.Join(target, "busybox", "applets"))
+	}
 	if dirExists(filepath.Join(target, "go")) {
 		fmt.Fprintf(&b, "export GOROOT=\"%s/go\"\n", target)
 		fmt.Fprintf(&b, "export GOPATH=\"%s/go-path\"\n", target)
@@ -1383,6 +1396,9 @@ func (t *task) uninstallComponent(c *Component) error {
 	case "php":
 		rmAll(filepath.Join(d, "php"))
 		rmLinks("php")
+	case "busybox":
+		rmAll(filepath.Join(d, "busybox"))
+		rmLinks("busybox")
 	default:
 		return fmt.Errorf("未知组件：%s", c.Name)
 	}

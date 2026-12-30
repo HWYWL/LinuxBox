@@ -45,6 +45,7 @@ type Settings struct {
 	BunVer     string  `json:"bun_ver,omitempty"`
 	LuajitVer  string  `json:"luajit_ver,omitempty"`
 	PhpVer     string  `json:"php_ver,omitempty"`
+	BusyboxVer string  `json:"busybox_ver,omitempty"`
 	Mirror     *string `json:"mirror,omitempty"`
 	Mode       string  `json:"mode,omitempty"`
 	LastTarget string  `json:"last_target,omitempty"`
@@ -66,6 +67,8 @@ func (s *Settings) field(comp string) *string {
 		return &s.LuajitVer
 	case "php":
 		return &s.PhpVer
+	case "busybox":
+		return &s.BusyboxVer
 	}
 	return nil
 }

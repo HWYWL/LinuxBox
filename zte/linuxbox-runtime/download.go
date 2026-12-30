@@ -99,6 +99,8 @@ func (e *Engine) sourceURLs(compName string, opt *optionData, mirror, arch strin
 		file := fmt.Sprintf("bun-linux-%s-musl.zip", a("aarch64", "x64"))
 		base := "https://github.com/oven-sh/bun/releases/download/bun-" + opt.Ver + "/" + file
 		return prependMirror(mirror, "bun/"+opt.Ver+"/"+file, "https://gh-proxy.com/"+base, base)
+	case "busybox":
+		return busyboxSourceURLs(opt, mirror, arch)
 	case "php":
 		par := a("aarch64", "x86_64")
 		if opt.Key == "86" {

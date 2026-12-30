@@ -218,6 +218,7 @@
     if (comp === 'bun') return (parseInt(x.v, 10) / 10).toFixed(1) + '.x（' + x.ver + '）' + tail;
     if (comp === 'luajit') return 'v' + x.ver + tail;
     if (comp === 'php') return (x.v.charAt(0) + '.' + x.v.charAt(1)) + '（' + x.ver + '）' + tail;
+    if (comp === 'busybox') return x.ver + (x.v === '138' ? '（最新）' : x.v === '136' ? '（稳定分支）' : '');
     return x.ver + tail;
   }
 

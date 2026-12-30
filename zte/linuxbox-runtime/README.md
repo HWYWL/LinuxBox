@@ -16,8 +16,9 @@
 | Bun | v1.4.5 | musl 原生构建，含 bun / bunx |
 | LuaJIT | 2.1.0-beta3 | OpenWrt 官方构建，二进制内嵌在插件里，无需下载 |
 | PHP | 8.2–8.5 静态 CLI（默认 8.5.8）+ 8.6 musl 构建 | 写入 php.ini、`PHPRC` 包装脚本并自检 `php -r` |
+| BusyBox | 1.38.0 / 1.37.0 / 1.36.1（默认 1.38.0，最新） | 静态多合一工具（Alpine 官方 `busybox-static`，musl 静态链接、无 PT_INTERP），补齐系统精简缺失的 `head / od / dd / env / sha*` 等命令；`bin/` 仅含 `busybox` 本体并前置让 `busybox` 命令用新版本，`applets/` 追加在 PATH 末尾只兜底缺失命令、不覆盖系统命令 |
 
-> 状态：Go 单测（`go test ./...` 全过）、OpenWrt aarch64 测试机设备 E2E 与真实中兴星云 MAX（ZTEPlus 2.4.0，glibc 宿主 + 只读根文件系统）实测均通过；真实宿主上已安装并运行 Python 3.13.18（见下「真实中兴宿主实测」）。
+> 状态：Go 单测（`go test ./...` 全过）、OpenWrt aarch64 测试机设备 E2E 与真实中兴星云 MAX（ZTEPlus 2.4.0，glibc 宿主 + 只读根文件系统）实测均通过；真实宿主上已安装并运行 Python 3.13.18 与静态 BusyBox 1.38.0（见下「真实中兴宿主实测」）。
 
 ## 目录结构
 
@@ -34,6 +35,8 @@ zte/linuxbox-runtime/
 ├── assets_all.go           # 其它平台（Windows/macOS 开发机测试）内嵌全部，便于跨架构用例
 ├── tools/                  # gen_catalog.py + 原版 versions.conf（生成 catalog_data.go）
 ├── catalog.go / catalog_data.go  # 10 个运行时的版本清单、下载地址规则、默认版本与回退
+├── busybox.go              # BusyBox 组件：多版本目录、Alpine 仓库解析/固定源回退、apk 提取、静态 ELF 与版本自检、applet 软链
+├── busybox_test.go         # BusyBox 单测（清单/地址/目录解析/apk 提取/静态 ELF/applet 软链/版本匹配）
 ├── config.go               # RPKG_* 环境变量 + ${RPKG_CONFIG_DIR}/main.json（target_dir / mirror / system_links）
 ├── engine.go               # 检测/状态/安装任务调度/停止/卸载/日志与进度接口、设置持久化
 ├── runner.go               # 外部命令执行（取消时杀进程组）、HEAD/小文件探测、apk/opkg 包管理封装
@@ -91,7 +94,7 @@ zte/linuxbox-runtime/
 | GET | `/api/health` | `{ok,id,name,version,pluginVersion,arch,uptimeS,running}`（`arch` 为 Go 架构名 `arm64`） |
 | GET | `/api/meta` | 版本、`goos/goarch/arch`、pid/uid/root、stateDir/targetDir/mirror/mode/systemLinks、configDir/dataDir 与宿主环境 |
 | GET | `/api/detect` | 候选磁盘：`{ok,default,current,target_default,disks[{path,avail_mb,total_mb,fstype,dev,rootfs,recommended,target,custom?}]}` |
-| GET | `/api/status` | `{ok,arch,base,target,free_mb,mirror,mode,comps[10],sel{7 组件},links{enabled,writable,profile,env_sh}}`；`comps[]` 含 `installed/version/latest/match/size/size_mb/desc/base_desc/display/dir/sel` |
+| GET | `/api/status` | `{ok,arch,base,target,free_mb,mirror,mode,comps[11],sel{8 组件},links{enabled,writable,profile,env_sh}}`；`comps[]` 含 `installed/version/latest/match/size/size_mb/desc/base_desc/display/dir/sel` |
 | GET | `/api/log` | `{ok,running,done,size,text,progress}`；`text` 为安装日志最后 120 行，`progress` 即 `progress.json` |
 | POST | `/api/install` | 体 `{target,comps[],mode?}`（`mode=skip|overwrite`），返回 `{ok,message,running}`；目录非法 `400 bad_target`、参数错 `400 bad_request`、已有任务 `409 already_running` |
 | POST | `/api/stop` | 取消当前任务并等待收尾（杀子进程组、写 `rc=130` 与 `stage=stop`）；无任务 `409 not_running` |
@@ -108,7 +111,7 @@ zte/linuxbox-runtime/
 - 结束时日志追加 `__RTENV_DONE__ rc=<0|1|130>`：`0` 全部完成、`1` 存在失败组件或致命错误（如空间不足）、`130` 手动停止（已完成组件保留，可续装）。
 - 任务开始前校验：目标目录合法、组件名合法且非空、**目标所在存储可用空间大于 1G**、空间 ≥ 各组件 `size_mb` 之和（不足直接 `fail`，不开始下载）；随后确保 xz 可用（缺则尝试 apk/opkg 安装 `xz`/`xz-utils`）。
 - **存储空间下限（1G）**：`POST /api/install` 启动前与任务入口各校验一次目标位置所在文件系统可用空间，小于 1G 时直接拒绝并提示「存储空间小于 1G，不能安装（<目标> 当前可用 N MB）。请插入 U 盘等存储介质扩容，或更换安装位置后重试。」——界面立即提示，不创建目录/临时文件、不启动任务、不改写设置；界面磁盘下拉为空时也提示「未检测到可用磁盘（存储空间需大于 1G，可插入 U 盘等存储介质扩容）」。非 Linux 平台无法读取 Statfs 时跳过该校验。
-- **目标磁盘可执行性**：`POST /api/install` 启动前检查目标所在挂载：`noexec` 挂载或 `fmask`/`umask` 屏蔽执行位（如中兴 ZTEPlus 把 USB exfat 以 `noexec,fmask=0111` 挂载）时直接返回 400「目标磁盘……安装的运行时无法执行，不能安装……请将数据盘改为允许执行……或使用 ext4 等支持执行的文件系统」；界面磁盘项标注「不支持执行程序」并在目标提示中给出警告；`/api/detect` 每块磁盘返回 `exec / exec_reason`。`syncProfile()` 生成环境文件时，若 `/etc/profile.d` 不可写（原厂只读根文件系统）自动回退写入 `<target>/env.sh`，日志与界面提示实际 `source` 路径，并把该文件路径登记到 `/tmp/linuxbox-runtime.env` 供插件终端加载。只读根上 `/etc/pip.conf` 写入失败时回退 `<target>/python/pip.conf` 并在环境文件中导出 `PIP_CONFIG_FILE`；`/usr/bin` 不可写时跳过命令软链并只告警一次（不再逐条报错）。
+- **目标磁盘可执行性**：`POST /api/install` 启动前检查目标所在挂载：`noexec` 挂载或 `fmask`/`umask` 屏蔽执行位（如中兴 ZTEPlus 把 USB exfat 以 `noexec,fmask=0111` 挂载）时直接返回 400「目标磁盘……安装的运行时无法执行，不能安装……请将数据盘改为允许执行……或使用 ext4 等支持执行的文件系统」；界面磁盘项标注「不支持执行程序」并在目标提示中给出警告；`/api/detect` 每块磁盘返回 `exec / exec_reason`。`syncProfile()` 生成环境文件时，若 `/etc/profile.d` 不可写（原厂只读根文件系统）自动回退写入 `<target>/env.sh`，日志与界面提示实际 `source` 路径，并把该文件路径登记到 `/tmp/linuxbox-runtime.env` 供插件终端加载。`syncProfile()` 在存在 `busybox/bin` 时追加 `export PATH="<target>/busybox/bin:$PATH"`（仅含 `busybox` 本体），存在 `busybox/applets` 时追加 `export PATH="$PATH:<target>/busybox/applets"`（只兜底系统缺失命令）。只读根上 `/etc/pip.conf` 写入失败时回退 `<target>/python/pip.conf` 并在环境文件中导出 `PIP_CONFIG_FILE`；`/usr/bin` 不可写时跳过命令软链并只告警一次（不再逐条报错）。
 - 每个组件流程：步骤标题 → 跳过/切换判断（同版本且非覆盖 → `skip`；版本不同仅记录「下载成功后才删除旧目录」）→ 镜像优先的候选地址逐个下载（流式进度、SHA256 不通过或不可用则换下一个源）→ 清理旧目录（`overwrite` 模式或版本切换）→ 解压 → 配置（pip.conf / npmrc / go env / rust 配置 / php.ini 与包装脚本）→ 自检 → 标记 `.rtenv-version` → 建软链。
 - 收尾 `ensureLinks()` 补齐缺失的软链（Rust 额外检查 `rust-lld`；`links=true` 且无 `cc` 时提供 `/usr/libexec/runtime-installer/cc` 垫片仅用于 rustc 链接，不覆盖真实编译器）与 `syncProfile()` 生成环境文件（PATH 顺序与原版一致：zig → php → luajit → bun → deno → java → cargo → go-path → go → nodejs → python；`links=false` 时 `<target>/bin` 在最前，并追加 `GOROOT/GOPATH/GOENV/RUSTUP_HOME/CARGO_HOME/JAVA_HOME/ZIG_GLOBAL_CACHE_DIR/DENO_DIR/BUN_INSTALL/PHPRC`）。
 - 停止：`context.Cancel` + 杀进程组（含 `rustup-init`、`xz` 等子进程），删除 `<target>/.rtdl` 临时目录。
@@ -161,12 +164,12 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 
 ## 测试与验证
 
-- **Go 单测**（`go test ./...`，**共 26 项**：Linux 下 26 PASS；Windows 下 25 PASS + 1 SKIP（依赖 Unix 执行位的整树用例），`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净）：清单/顺序/默认版本/`Pick` 回退、版本清单归档、各组件各架构候选地址规则（镜像优先、gh-proxy、rsproxy）、目标目录校验、单位换算、日志尾部截取与进度字段清洗、`/proc/mounts` 解析与磁盘筛选/排序/自定义目标并入、`settings.json` 读写与损坏忽略、tar 解压 strip/权限/路径穿越拒绝、内嵌资源完整性与按架构裁剪（arm64 只含 aarch64 归档且不含 x86_64、x86_64 含 libgcc_s，归档可读可解）、php.ini 与包装脚本、环境文件与分组卸载、Rust 辅助函数（`isHex64`/`findRustToolchain`）、API（health/meta/detect/status/log、version/mirror 持久化联动、install 参数与目标校验、405/Allow、409 already_running/busy/not_running、并发、静态资源与前端 CSP 约束）、存储空间下限（<1G 拒绝且文案含「存储空间小于 1G / 不能安装 / 当前可用 N MB / U 盘 / 扩容」，恰好 1G 与 >1G 放行，无法获取空间时放行）、目标磁盘可执行性（noexec 挂载与 fmask/umask 屏蔽执行位拒绝且文案含 noexec / fmask/umask / 不能安装 / 允许执行 / 目标目录，ext4 与未知挂载放行，`parseProcMounts` 解析 Options）。
+- **Go 单测**（`go test ./...`，**共 33 项**：Linux 下 33 PASS；Windows 下 32 PASS + 1 SKIP（依赖 Unix 执行位的整树用例），`go vet` 与 `GOOS=linux GOARCH=arm64 go vet` 干净）：清单/顺序/默认版本/`Pick` 回退、版本清单归档、各组件各架构候选地址规则（镜像优先、gh-proxy、rsproxy）、BusyBox（组件元数据/3 版本顺序与默认 138/双架构固定地址与 SHA256/镜像+阿里云+清华+CDN 候选顺序/Alpine 目录页选取指定版本最大修订号/apk 多 gzip 流提取 `bin/busybox.static` 与缺文件报错/静态 ELF 校验（aarch64/x86_64 通过、带 PT_INTERP、架构不符、非 ELF 拒绝）/applet 列表解析去重过滤与软链创建幂等/版本输出匹配）、目标目录校验、单位换算、日志尾部截取与进度字段清洗、`/proc/mounts` 解析与磁盘筛选/排序/自定义目标并入、`settings.json` 读写与损坏忽略、tar 解压 strip/权限/路径穿越拒绝、内嵌资源完整性与按架构裁剪（arm64 只含 aarch64 归档且不含 x86_64、x86_64 含 libgcc_s，归档可读可解）、php.ini 与包装脚本、环境文件与分组卸载、Rust 辅助函数（`isHex64`/`findRustToolchain`）、API（health/meta/detect/status/log、version/mirror 持久化联动、install 参数与目标校验、405/Allow、409 already_running/busy/not_running、并发、静态资源与前端 CSP 约束）、存储空间下限（<1G 拒绝且文案含「存储空间小于 1G / 不能安装 / 当前可用 N MB / U 盘 / 扩容」，恰好 1G 与 >1G 放行，无法获取空间时放行）、目标磁盘可执行性（noexec 挂载与 fmask/umask 屏蔽执行位拒绝且文案含 noexec / fmask/umask / 不能安装 / 允许执行 / 目标目录，ext4 与未知挂载放行，`parseProcMounts` 解析 Options）。
 - **设备 E2E**（`Temp/lbx_rt_e2e.py`，ImmortalWrt 25.12 aarch64，隔离目录 `/mnt/mmcblk0p6/lbx-rt-e2e`，**168/168 PASS**，总耗时 **241.9 s**）：
 
 | 范围 | 实测内容 |
 |---|---|
-| 契约与接口 | RPKG 成员、manifest 字段、`xz -t`、`ui-schema.json` 键、图标；`/api/health`（arch=`arm64`）/`meta`/`detect`（含 `/mnt/mmcblk0p6` 候选）/`status`（10 组件 / 7 组版本选择 / links）/`log`（空日志）；未知 API 404、POST 路由 GET 405 + `Allow`、参数校验矩阵；仅回环监听（`127.0.0.1:19160`）；静态页无内联脚本 + CSP；SIGTERM 优雅退出「已停止」、无残留进程/端口 |
+| 契约与接口 | RPKG 成员、manifest 字段、`xz -t`、`ui-schema.json` 键、图标；`/api/health`（arch=`arm64`）/`meta`/`detect`（含 `/mnt/mmcblk0p6` 候选）/`status`（该轮 10 组件 / 7 组版本选择 / links；新增 BusyBox 后为 11 组件 / 8 组，真机已验）/`log`（空日志）；未知 API 404、POST 路由 GET 405 + `Allow`、参数校验矩阵；仅回环监听（`127.0.0.1:19160`）；静态页无内联脚本 + CSP；SIGTERM 优雅退出「已停止」、无残留进程/端口 |
 | 自动探测 | 默认目标自动识别原版遗留 `/mnt/mmcblk0p6/dev-env`（已装 `python` 3.13.18 等）为 `installed=true, match=true`；未装的 `luajit/deno/php` 为未安装 |
 | 内置与隔离模式 | `LBX_RUNTIME_TARGET=env` + `system_links:false`：自定义目录并入候选；LuaJIT 内置包安装（`luajit -e "print(6*7)"`=42、包装脚本带自带 `libluajit`、软链落 `<target>/bin`、`env.sh` 首行 PATH 前缀正确）；不触碰 `/etc/profile.d`、`/etc/pip.conf`、`/root/.cargo|.rustup` |
 | 真实下载安装 | PHP 8.5.8（官方源，自检 `php -r`，`PHPRC` 包装与 `php.ini`）；Python 3.13.18（进度采样 `download/extract`、修正 5 个含 `realpath` 包装脚本、`pip.conf` 阿里源、四个软链、`pip3 --version`）；Node v26.14.0（`node -e` 计算、`npmrc` npmmirror、`npm --version`）；Go 1.27.4（`go env` 落盘 GOPATH/GOCACHE/GOPROXY 等 6 项、`env.sh` 导出 `GOROOT/GOPATH/GOENV`）；Deno 2.9.8（走本地 HTTP 镜像 + 内置 glibc 兼容层真实执行 `deno eval`）；Bun 1.4.5（镜像 + `bun --version` + `BUN_INSTALL`）；Java 8（镜像缺包自动回退 Azul 官方源，`java -version` 含 `1.8.0_514`，切到 25 后 `match=false`、切回 8 恢复）；PHP 8.2.32（镜像包校验不符 → 换源成功，版本切换 `8.5.8→8.2.32` 且日志含切换提示，`status` 版本/`latest`/`match` 一致，再切回 8.5） |
@@ -182,6 +185,8 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
   - **终端调用**：统一插件「终端」`PATH` 首段为 `/mnt/usb1_1/dev-env/python/bin`，`python3 -V` → `Python 3.13.18`，`python3 -c 'import subprocess,sys; print(subprocess.run([sys.executable,"-c","print(6*7)"],capture_output=True,text=True).stdout)'` → `42`，`python3 -c 'import ssl,sqlite3,ctypes'` 正常，`pip3 --version` → `pip 26.3`。
   - **启动修复**：首次装新包启动后自动生成 `<target>/musl/ld-musl-aarch64.so.1`、`m` 软链与 `.musl-compat`，解释器 `PT_INTERP` 已改写为 `/mnt/usb1_1/dev-env/m`。
   - **只读根限制**：`/usr/bin`、`/etc/profile.d` 不可写，全局 SSH 会话不自动带 PATH，需执行 `. /mnt/usb1_1/dev-env/env.sh`；本插件「终端」会自动加载 `env.sh`/登记文件。
+  - **静态 BusyBox（§8.26）**：安装前 `head` / `od` / `env` 均为 `not found`（127）；经 `POST /env/api/install {target:'/mnt/usb1_1/dev-env',comps:['busybox'],mode:'skip'}` 约 1 s 完成：源 `https://mirrors.aliyun.com/alpine/v3.25/main/aarch64/busybox-static-1.38.0-r13.apk`、`SHA256 校验通过`、`BusyBox 自检通过（310 个内置命令）`、生成 310 个 applet 软链、`busybox -> 1.38.0`。版本下拉可选 **1.38.0（最新）/ 1.37.0 / 1.36.1（稳定分支）**，切换 1.37.0（305 个内置命令，Alpine v3.24 r35）与 1.36.1（305 个，v3.20 r31）后均校验通过并回切 1.38.0。统一插件「终端」中 `PATH` 为 `<target>/busybox/bin:<java>/<python>/系统路径:<target>/busybox/applets`，`command -v busybox` → `<target>/busybox/bin/busybox`，`busybox | head -1` → `BusyBox v1.38.0 (2026-12-17 16:06:55 UTC) multi-call binary.`，`echo ABCDEF | head -c 3` → `ABC`，`dd … | od -An -tx1` → `00 00`，`env | head -2` 正常；保持已打开会话卸载/重装 BusyBox 时终端自动热更新 PATH，`head` 从可用变回 `not found` 再恢复可用。
+  - **只读根限制**：`/usr/bin`、`/etc/profile.d` 不可写，全局 SSH 会话不自动带 PATH，需执行 `. /mnt/usb1_1/dev-env/env.sh`；本插件「终端」会自动加载 `env.sh`/登记文件。
 - **内存**：独立运行 VmRSS **< 30 MB**（单测断言；清单 `memory_mb: 24`）；统一插件 v1.3.0 单进程内六个模块共用一份运行时，整进程 VmRSS 约 17.1 MB（17,476 kB）。
 - **统一插件**：`zte/linuxbox` v1.3.0 将本模块作为第五个标签「运行环境」以库包方式链接进单进程集成，单测、设备 E2E（91/91）与 UI 冒烟（92/92）结果见 `zte/linuxbox/README.md`。
 
@@ -194,4 +199,5 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
 - `deno` 依赖内嵌 glibc 兼容层在 musl 系统上运行官方 glibc 二进制；极少数依赖系统 NSS/ dlopen 的场景可能受限（与原版一致）。
 - 卸载 `python`（`links=true`）会删除 `/etc/pip.conf`；`links=false` 时只删自身目录，不触碰系统文件。
 - 安装到内置存储（overlay 仅 25 MB 可用）不在默认候选内（`/`、`/rom`、`/overlay`、`/tmp` 等被排除），候选需 ≥ 2048 MB 可用空间。
-- 已在真实中兴星云 MAX（ZTEPlus 2.4.0）上安装验证 Python 与终端调用；子系统仍受宿主内核缺少 `ip-full / veth / udhcpc / cgroup2` 限制无法创建。未创建 tag / Release。
+- 已在真实中兴星云 MAX（ZTEPlus 2.4.0）上安装验证 Python、静态 BusyBox 与终端调用；子系统仍受宿主内核缺少 `ip-full / veth / udhcpc / cgroup2` 限制无法创建。未创建 tag / Release。
+- BusyBox 使用 Alpine 官方 `busybox-static` 包：内置固定 apk 地址与 SHA256（阿里云 / 清华 / 官方 CDN）；若 Alpine 更新包修订号（`-rNN`）导致固定地址 404，会自动查询仓库目录并改用当前构建，此时无预置哈希，改为校验静态 ELF（无 PT_INTERP、架构匹配）与 `BusyBox v<版本>` 输出。

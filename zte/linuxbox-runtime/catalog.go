@@ -86,6 +86,11 @@ func newCatalog() *Catalog {
 		c.comps = append(c.comps, comp)
 		c.byName[comp.Name] = comp
 	}
+	// BusyBox 为本插件扩展组件（原版清单没有），追加在清单末尾。
+	if bb := newBusyboxComponent(); bb != nil {
+		c.comps = append(c.comps, bb)
+		c.byName[bb.Name] = bb
+	}
 	return c
 }
 

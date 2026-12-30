@@ -711,3 +711,50 @@
 | sha256 | `329fb7d3acb82b7c09b669845772375450a87a34459b6ed50f5d6c073d86101c` |
 
 已覆盖安装到真机，`state=running`，`package_sha256` 与上表一致。
+
+
+### 8.26 运行环境新增静态 BusyBox（多版本可选）
+
+**背景**（2026-12-30 用户要求）：原厂固件自带 BusyBox 1.17.2 裁剪很厉害，终端缺 `head / od / dd / env` 等命令；希望在「运行环境」里能安装一份**静态 BusyBox**，并提供**各个仍在维护的版本选择**。
+
+**版本与来源**：BusyBox 上游当前三个近期发布版本（1.36.1 为最后一个标 stable 的稳定分支，1.37.0 / 1.38.0 为后续发布），均采用 Alpine 官方 `busybox-static` 包（musl 静态链接、无解释器、无需宿主 musl/glibc 兼容层）：
+
+| 界面选项 | 版本 | 默认 | Alpine 分支 | 固定 apk（双架构） | 内置命令数（真机实测） |
+|---|---|---|---|---|---|
+| 1.38.0（最新） | 1.38.0 | 是 | v3.25（fallback edge） | `busybox-static-1.38.0-r13.apk` | 310 |
+| 1.37.0 | 1.37.0 | 否 | v3.24（fallback v3.23 / v3.22） | `busybox-static-1.37.0-r35.apk` | 305 |
+| 1.36.1（稳定分支） | 1.36.1 | 否 | v3.20 | `busybox-static-1.36.1-r31.apk` | 305 |
+
+**改动**：
+
+| 层 | 改动 |
+|---|---|
+| 目录与设置 | 新增 `busybox.go`：`newBusyboxComponent()` 返回 11 号组件 `busybox`（`Sel=true`、默认 `138`、3 个选项×双架构固定 URL + SHA256）；`catalog.go` 在清单末尾追加该组件；`engine.go` 的 `Settings` 增 `busybox_ver` 字段（`/api/version` 切换与 `settings.json` 持久化直接生效）；`download.go` 的 `sourceURLs` 增 `busybox` 分支：镜像根 → 阿里云 → 清华 → 官方 CDN |
+| 下载与校验 | `downloadBusybox()` 先按固定地址 + 内置 SHA256 走正常 `fetchOne` 流程；若全部失败（Alpine 更新包修订号导致 404），`resolveBusyboxURLs()` 抓取阿里云 / 清华 / CDN 的 `<branch>/main/<arch>/` 目录页，用正则选出该版本修订号最大的 `busybox-static-<ver>-rNN.apk` 再下载，此时校验改为静态 ELF（`debug/elf`：64 位、架构匹配、无 `PT_INTERP`）+ 运行 `BusyBox v<版本>` 自检 |
+| 安装布局 | `extractBusyboxAPK()` 解压 Alpine 多 gzip 流串联 apk（签名 / 控制 / 数据 tar），提取 `bin/busybox.static` 到 `<target>/busybox/bin/busybox`（0755）；运行 `busybox --list` 得到 applet 名单，在 `<target>/busybox/applets/` 下为每个 applet 建相对软链 `../bin/busybox`（不覆盖系统命令）；写 `.rtenv-version`，并 `t.link(busybox)`（只读根上按既有逻辑跳过并提示一次） |
+| PATH 顺序 | `components.go` 的 `syncProfile()` 追加两行：`export PATH="<target>/busybox/bin:$PATH"`（该目录仅含 `busybox` 本体，使 `busybox` 命令指向新装版本）与 `export PATH="$PATH:<target>/busybox/applets"`（放在 PATH 末尾，仅补齐系统中不存在的 `head/od/dd/env/sha*` 等命令，不覆盖系统自带命令）；终端模块的环境解析/热更新自动处理这两行顺序 |
+| 卸载/收尾 | `installComponent` 分发 `busybox`；`ensureLinks` 补 `busybox` 软链；`uninstallComponent` 删 `<target>/busybox` 与软链并重写 `env.sh`；`manifest.json`（独立 + 统一插件）描述补 BusyBox；前端 `selOptionLabel` 为 BusyBox 选项加「（最新）/（稳定分支）」标注 |
+
+**真机验证**（星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000，只读根文件系统；升级至 sha256 `6605b6ab…`，`state=running`，PID 10527）：
+
+| 项 | 结果 |
+|---|---|
+| 运行环境页 | 11 行；BusyBox 行显示「已安装 1.38.0」「占用约 2 MB · 当前 1.1M」「已完成」；下拉三选项 `1.38.0（最新）`（默认）/`1.37.0`/`1.36.1（稳定分支）`；选 1.37.0 后提示「与所选版本不同，点『安装所选』会替换」；桌面 1440 与移动 430px 布局正常，无控制台错误、无 4xx/5xx |
+| 安装 1.38.0 | 安装前宿主 `head`/`od`/`env` 均 `not found`（127）；`POST /env/api/install {target:'/mnt/usb1_1/dev-env',comps:['busybox'],mode:'skip'}` 约 1 s 完成：源 `https://mirrors.aliyun.com/alpine/v3.25/main/aarch64/busybox-static-1.38.0-r13.apk`、`SHA256 校验通过`、`BusyBox 自检通过（310 个内置命令）`、生成 310 个 applet 软链、`busybox -> 1.38.0`、`__RTENV_DONE__ rc=0`，最终 1.1 MB |
+| 终端可用 | `PATH` 为 `<target>/busybox/bin:<python>/<java>/系统路径:<target>/busybox/applets`；`command -v busybox`→`<target>/busybox/bin/busybox`、`command -v head/od/dd/env` 均指向 `<target>/busybox/applets/*`；`busybox \| head -1`→`BusyBox v1.38.0 (2026-12-17 16:06:55 UTC) multi-call binary.`；`echo ABCDEF \| head -c 3`→`ABC`；`dd if=/dev/zero bs=1 count=2 \| od -An -tx1`→`00 00`；`env \| head -2` 正常 |
+| 版本切换 | `/env/api/version {comp:'busybox',key:'137'}` + 安装 → 日志「当前已装 1.38.0，将切换为 1.37.0」、源 v3.24 r35 校验通过、自检 305 命令、终端立即可见 `BusyBox v1.37.0`；切 1.36.1（v3.20 r31，305 命令）成功；回切 1.38.0 成功，`status` 显示 `installed=true version=1.38.0 match=true size=1.1M` |
+| 热更新 | 保持已打开的终端会话，经 API 卸载 BusyBox 后会话自动注入更新脚本，`head` 变回 `not found`（127）；重新安装后同一会话自动恢复，`head` 与 `busybox` 再次可用 |
+| 只读根 | `/usr/bin` 不可写只告警一次并跳过软链；`/etc/profile.d` 只读回退 `<target>/env.sh`；全局 SSH 需 `. /mnt/usb1_1/dev-env/env.sh`，插件终端自动加载 |
+
+**测试**：运行环境 `go test ./...` 共 33 项（Linux 33 PASS；Windows 32 PASS + 1 SKIP），新增 7 项：`TestBusyboxCatalog`、`TestBusyboxSourceURLs`、`TestPickBusyboxAPKName`、`TestExtractBusyboxAPK`（模拟 Alpine 三段 tar.gz 串联 apk 提取与缺文件报错）、`TestVerifyBusyboxStaticELF`（静态 ELF 通过，带 `PT_INTERP` / 架构不符 / 非 ELF 拒绝）、`TestParseBusyboxAppletListAndLinks`、`TestBusyboxVersionMatches`；另用真实 Alpine 三版本双架构 apk 离线验证提取结果与官方二进制 SHA256 一致、静态 ELF 校验通过。统一插件 9 项、其余模块全部 PASS；`gofmt`、`go vet`、`GOOS=linux GOARCH=arm64 go vet` 干净。
+
+**产物**（仅 arm64 统一包 `zte/linuxbox/dist/linuxbox-arm64.rpkg`；BusyBox 按需下载，不内嵌二进制）：
+
+| 项 | 大小 / 值 |
+|---|---|
+| 原始二进制 | 13,238,432 B |
+| xz 压缩 | 5,245,496 B（39.6%） |
+| rpkg | **5,263,360 B（5.02 MiB）** |
+| sha256 | `6605b6ab983f3a3eb6e89096406e0f447b1c333eb22df44d014d227d13d562ff` |
+
+较 §8.25 的 5,253,120 B 仅增加 10,240 B（代码与前端增量，未内嵌 BusyBox 二进制）。已通过 `POST /api/v1/rpkg/install?storage=internal` 覆盖安装到真机，`state=running`，`package_sha256` 与上表一致；截图 `ui-preview/zte-host-runtime-busybox.png`、`zte-host-runtime-busybox-full.png`。

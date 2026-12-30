@@ -22,11 +22,11 @@ import (
 func TestCatalog(t *testing.T) {
 	c := newCatalog()
 	names := c.Names()
-	want := []string{"python", "nodejs", "go", "rust", "zig", "java", "deno", "bun", "luajit", "php"}
+	want := []string{"python", "nodejs", "go", "rust", "zig", "java", "deno", "bun", "luajit", "php", "busybox"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("组件顺序=%v want %v", names, want)
 	}
-	counts := map[string]int{"python": 5, "nodejs": 3, "go": 1, "rust": 1, "zig": 1, "java": 5, "deno": 2, "bun": 1, "luajit": 1, "php": 5}
+	counts := map[string]int{"python": 5, "nodejs": 3, "go": 1, "rust": 1, "zig": 1, "java": 5, "deno": 2, "bun": 1, "luajit": 1, "php": 5, "busybox": 3}
 	for _, comp := range c.List() {
 		if len(comp.Options) != counts[comp.Name] {
 			t.Errorf("%s 版本数=%d want %d", comp.Name, len(comp.Options), counts[comp.Name])
@@ -42,7 +42,7 @@ func TestCatalog(t *testing.T) {
 		}
 	}
 	// 默认键
-	defs := map[string]string{"python": "313", "nodejs": "26", "java": "25", "deno": "29", "bun": "14", "luajit": "21", "php": "85"}
+	defs := map[string]string{"python": "313", "nodejs": "26", "java": "25", "deno": "29", "bun": "14", "luajit": "21", "php": "85", "busybox": "138"}
 	for n, k := range defs {
 		comp := c.Get(n)
 		if comp == nil || comp.DefaultKey != k {
@@ -862,8 +862,8 @@ func TestAPIHealthMetaDetectStatusLog(t *testing.T) {
 		t.Errorf("status 概要=%v", m)
 	}
 	list, _ := m["comps"].([]any)
-	if len(list) != 10 {
-		t.Fatalf("comps=%d want 10", len(list))
+	if len(list) != 11 {
+		t.Fatalf("comps=%d want 11", len(list))
 	}
 	first := list[0].(map[string]any)
 	if first["name"] != "python" || first["title"] != "Python" || first["latest"] != "3.13.18" || first["installed"] != false || first["size_mb"].(float64) != 140 || first["base_desc"] == "" {
@@ -873,7 +873,7 @@ func TestAPIHealthMetaDetectStatusLog(t *testing.T) {
 		t.Errorf("python display=%v", first["display"])
 	}
 	sel, _ := m["sel"].(map[string]any)
-	for _, k := range []string{"python", "nodejs", "java", "deno", "bun", "luajit", "php"} {
+	for _, k := range []string{"python", "nodejs", "java", "deno", "bun", "luajit", "php", "busybox"} {
 		if _, ok := sel[k]; !ok {
 			t.Errorf("sel 缺少 %s", k)
 		}
@@ -893,11 +893,15 @@ func TestAPIHealthMetaDetectStatusLog(t *testing.T) {
 	if j25["v"] != "25" || j25["vnd"] != "Eclipse Temurin" || j25["ver"] != "25.0.5.1+2" {
 		t.Errorf("sel.java 25=%v", j25)
 	}
-	for i := 5; i < 10; i++ {
+	for i := 5; i < len(list); i++ {
 		c := list[i].(map[string]any)
 		if c["display"] == "" || c["base_desc"] == "" {
 			t.Errorf("组件 %v 缺少 display/base_desc", c["name"])
 		}
+	}
+	bbSel := sel["busybox"].(map[string]any)
+	if bbSel["def"] != "138" || len(bbSel["opts"].([]any)) != 3 {
+		t.Errorf("sel.busybox=%v", bbSel)
 	}
 	links, _ := m["links"].(map[string]any)
 	if links["enabled"] != true || links["profile"] != profileSystem {
