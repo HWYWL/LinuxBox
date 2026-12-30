@@ -1003,3 +1003,29 @@
 | 测试 | 统一插件与六个模块 `go test ./...` 全部 PASS（子系统 31 项）；`gofmt` / `go vet` 无输出 |
 
 **说明**：私钥只保存在本机 `~/.zteplus-plugin-linuxbox/publisher.key`，不入库、不进 Release，请离线备份；如遗失需重新 `--keygen` 并更换 Release 公钥（publisher 同步变化，市场验签信任需重新建立）。后续发版保持 `id: linuxbox`、递增 `revision`，重新构建签名包并上传新 Release 即可被市场识别为更新。
+
+### 8.33 市场卡片简介优化：突出「运行环境一键安装 + Linux 子系统」并重新签名替换 Release 资产
+
+**背景**（2026-12-30 用户反馈）：社区插件市场卡片简介显示为「ZTEPlus 社区插件：LinuxBox 一体化路由器工具箱 — 概览、文件管理、终端、定时任务、运行环境与独立…」，主打的运行环境安装与 Linux 子系统被排在末尾并截断，完全看不出核心功能。排查确认市场卡片（`rpkg-desc`）取自 **GitHub 仓库 `description`**，而非包内 `manifest.description`。
+
+**修改**：
+
+| 位置 | 新内容 |
+|---|---|
+| GitHub 仓库 `description`（市场卡片来源） | 「一键安装运行环境与 Linux 子系统：支持 Python/Node.js/Go/Java 等运行时，以及 Alpine/Ubuntu/Debian 等发行版，内置 Web 终端、文件管理与定时任务。」 |
+| `zte/linuxbox/manifest.json` / 独立仓库 `manifest.json`（已安装插件卡片与详情） | 同上，保持一致 |
+| 独立仓库 README 开头 | 「路由器上的运行环境一键安装与独立 Linux 子系统」置顶，列出支持的运行时与发行版、辅助模块 |
+| 主仓库 `zte/linuxbox/README.md` 开头 | 首段改为核心能力说明：运行环境一键安装 / 独立 Linux 子系统，再介绍四个辅助模块与单进程合并 |
+| Release `v1.3.0` 资产 | 重新构建签名后原地替换 `linuxbox-arm64.rpkg`、`SHA256SUMS.txt`、`linuxbox.pub`（版本仍 1.3.0 / revision 1，`publisher` 不变） |
+
+**验证**：
+
+| 项 | 结果 |
+|---|---|
+| 市场卡片（真机 ZTEPlus 2.4.0，Playwright） | 搜索 `linuxbox`，卡片两行简介显示「一键安装运行环境与 Linux 子系统：支持 Python/Node.js/Go/Java 等运行时，以及…」，核心功能第一行即可见；控制台 0 错误；截图 `ui-preview/zte-host-market-card.png` |
+| 市场接口 | `POST /rpkg/market {"query":"linuxbox"}` 返回的新 `description` 与仓库一致 |
+| 官方验签 | 新包 `verify_rpkg.py --pub linuxbox.pub` → `signature_status: verified`、`publisher: 50adf41f…`、`version: 1.3.0`、`revision: 1`、`package_sha256: 8820be23…` |
+| Release 资产 | GitHub API 最新 Release 非 Draft/Pre-release，附件大小不变（rpkg 6,113,280 B / pub 80 B / SHA256SUMS 165 B），下载复算 sha256 为 `8820be2398a4ff1d6d3d2aaaf32be15d54c6f3a48b05f3c216458b0559eb7c55` |
+| 真机部署 | 新包 `inspect` / `install` 200，manifest.description 已为新文案；模块运行中、`hostfix.installed=true`，Ubuntu 26.04.1 子系统继续运行（192.168.5.3） |
+
+**产物**：raw 14,221,472 B；xz 6,098,732 B（42.9%）；`linuxbox-arm64.rpkg` **6,113,280 B（5.83 MiB）**，sha256 `8820be2398a4ff1d6d3d2aaaf32be15d54c6f3a48b05f3c216458b0559eb7c55`（替代 §8.32 的 `159bf582…`）；`linuxbox.pub` 80 B（公钥与 publisher 不变）；`SHA256SUMS.txt` 更新。独立仓库提交 `c8ef792`，主仓库同步提交。
