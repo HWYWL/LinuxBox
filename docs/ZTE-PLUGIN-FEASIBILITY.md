@@ -962,3 +962,44 @@
 **说明**：密码哈希仅在安装时同步一次（`syncRootPassword`），之后修改路由器管理员密码不会自动更新子系统 root 密码，页面文案已如实说明并建议设置独立密码。
 
 **验证**：`gofmt` / `go vet` / arm64 vet 干净，子系统单测 31 项与统一插件单测 PASS；重建部署至真机（统一包 6,113,280 B，sha256 `d922465a6ba7a9fd08d25efae6624683c3e75528b2bf2952bf50cbc9c9094b71`；独立子系统包 arm64 sha256 `d8d06df3…`、amd64 `43ce3f7f…`）。Playwright 打开真机页面核对：placeholder「不设置则使用路由器管理员密码」、新提示可见、卡片与详情文案正确、控制台 0 错误，截图 `ui-preview/zte-host-subsys-pwcopy.png`；模块重载后子系统继续运行（Ubuntu 26.04.1，192.168.5.3）。
+
+### 8.32 插件上架 ZTEPlus 社区市场：Ed25519 签名流程、独立发布仓库与 v1.3.0 Release
+
+**目标**（2026-12-30 用户要求）：按 ZTEPlus 文档把插件上架社区插件市场，补齐独立仓库 README（带预览截图）、manifest 市场字段、Release 说明，并把签名流程接入构建脚本。
+
+**market 上架规则**（`MiohalationM/zteplus` → `plugins/README.md` §三）：市场直接按 GitHub `topic:zteplus-plugin` 检索公开仓库并读取其 **Latest Release** 资产；每个插件独立公开仓库（未归档）、推荐 1 个分类 Topic、可选硬件 Topic；上传 `<id>-arm64.rpkg` 与可选 `.pub`（≤256 B 自动选中验签），`revision` 严格递增升级；无后台上传/审核入口。
+
+**签名接入**（`zte/linuxbox/rpkg_sign.py` + `build.py`）：
+
+| 项 | 实现 |
+|---|---|
+| 算法 | 纯标准库 Ed25519（RFC 8032，按 ZTEPlus `docs/design/RPKG-V1.md` 约定，无第三方依赖；20 组随机用例与 `cryptography` 交叉验证一致，并用官方 `tools/verify_rpkg.py` 验证） |
+| 密钥文件 | 私钥 `~/.zteplus-plugin-linuxbox/publisher.key`（`0600`，`rpkg-v1-seed <64hex>`），公钥 `publisher.pub` / `dist/linuxbox.pub`（`rpkg-v1-public <64hex>`，80 B） |
+| 构建参数 | `python build.py --keygen [--force]` 生成密钥；默认读取 `RPKG_KEY` 或 `~/.zteplus-plugin-linuxbox/publisher.key`；`--key PATH`、`--pub PATH`（核对公钥）、`--no-sign`（强制未签名）；无私钥时输出未签名包并提示 |
+| 签名过程 | 读 `manifest.json` → 注入 `publisher = sha256(32B 公钥).hexdigest()` → 序列化为 staging `manifest.json` 原始字节 → 对 `b"rpkg-v1\n" + manifest_raw` 签名 → 64 B `signature.sig` 入包（成员顺序 `manifest.json, signature.sig, ui-schema.json, assets/icon.svg, bin/linuxbox.xz`）→ 输出 `dist/linuxbox.pub`、`dist/SHA256SUMS.txt` |
+| 发布者 | 公钥 `457b0889dce23ceae12996a252a12e3891e554d592008e4988794e94ced82444`；`publisher` `50adf41f02f41c00aaa013971cb99189eaf1594f23bb0cfca85c7fc0be1c5a77` |
+| 产物 | 原始 14,221,472 B；xz 6,096,644 B（42.9%）；`linuxbox-arm64.rpkg` **6,113,280 B**，sha256 `159bf582fa711e1075834cd7009c8dadf6484189df190dcec315c097b29f3749`；`linuxbox.pub` 80 B；`SHA256SUMS.txt` |
+
+**manifest 补充**（`zte/linuxbox/manifest.json`）：`description` 收敛为市场卡片用的一句话（「ZTEPlus 一体化路由器工具箱：概览监控、文件管理、Web 终端、定时任务、开发运行环境与独立 Linux 子系统，单进程低占用。」）；`homepage` 指向独立发布仓库 `https://github.com/HWYWL/zteplus-plugin-linuxbox`；版本保持 `1.3.0` / `revision: 1` / `min_host_version: 2.1.0` / `requires.storage: usb_preferred`；`publisher` 由构建时注入签名清单，不改源文件。
+
+**独立发布仓库** `HWYWL/zteplus-plugin-linuxbox`（公开，MIT，`main` 分支）：
+
+| 项 | 内容 |
+|---|---|
+| Topics | `zteplus-plugin`、`zteplus-cat-tools`（7 选 1 分类）、`zteplus`、`linuxbox`、`router` |
+| Description | ZTEPlus 社区插件：LinuxBox 一体化路由器工具箱 — 概览、文件管理、终端、定时任务、运行环境与独立 Linux 子系统（ARM64） |
+| 文件 | `README.md`（功能一览、宿主适配表、系统要求、安装升级、校验签名、源码构建、已知限制）、`RELEASE.md`、`LICENSE`、`manifest.json`、`linuxbox.pub`、`docs/screenshots/{overview,files,terminal,runtime,subsystem,hostfix-running,mobile}.png`（均来自真机，另截图 `ui-preview/zte-host-subsys-current.png`） |
+| Release | `v1.3.0`「v1.3.0 — LinuxBox 一体化插件（ZTEPlus 社区版）」，非 Draft / 非 Pre-release，正文取 `RELEASE.md`；附件 `linuxbox-arm64.rpkg` 6,113,280 B、`linuxbox.pub` 80 B、`SHA256SUMS.txt` 165 B |
+| 仓库链接 | https://github.com/HWYWL/zteplus-plugin-linuxbox ；Release：https://github.com/HWYWL/zteplus-plugin-linuxbox/releases/tag/v1.3.0 |
+
+**验证**：
+
+| 验证项 | 结果 |
+|---|---|
+| 官方离线校验 | 下载 Release 资产后 `python -I -B -S verify_rpkg.py --in linuxbox-arm64.rpkg --pub linuxbox.pub` → `signature_status: verified`、`publisher: 50adf41f…`、`package_sha256: 159bf582…`、`revision: 1`、`version: 1.3.0`、`expanded_bytes: 6,104,054` |
+| Release 资产 | GitHub API 最新 Release 非 Draft/Prerelease，3 个附件大小与本地一致；下载复算 sha256 与 `SHA256SUMS.txt` 一致 |
+| 真机市场接口 | `POST /api/v1/rpkg/market {"query":"linuxbox"}` 返回 `HWYWL/zteplus-plugin-linuxbox`（topics 全含）；`{"repo":"HWYWL/zteplus-plugin-linuxbox"}` 返回 `tag_name: v1.3.0`，`assets` 中 `linuxbox-arm64.rpkg` `arch_match=true, fits_storage=true, fits_usb=true`，`linuxbox.pub` 80 B 已识别 |
+| 真机部署签名包 | `inspect` 返回 `signature_status: signed_unverified`（本地上传未带 `.pub`，符合预期）、`publisher: 50adf41f…`、`package_sha256: 159bf582…`；安装后模块 `running`、子系统 Ubuntu 26.04.1 继续运行（192.168.5.3） |
+| 测试 | 统一插件与六个模块 `go test ./...` 全部 PASS（子系统 31 项）；`gofmt` / `go vet` 无输出 |
+
+**说明**：私钥只保存在本机 `~/.zteplus-plugin-linuxbox/publisher.key`，不入库、不进 Release，请离线备份；如遗失需重新 `--keygen` 并更换 Release 公钥（publisher 同步变化，市场验签信任需重新建立）。后续发版保持 `id: linuxbox`、递增 `revision`，重新构建签名包并上传新 Release 即可被市场识别为更新。
