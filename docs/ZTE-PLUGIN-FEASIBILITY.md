@@ -758,3 +758,41 @@
 | sha256 | `6605b6ab983f3a3eb6e89096406e0f447b1c333eb22df44d014d227d13d562ff` |
 
 较 §8.25 的 5,253,120 B 仅增加 10,240 B（代码与前端增量，未内嵌 BusyBox 二进制）。已通过 `POST /api/v1/rpkg/install?storage=internal` 覆盖安装到真机，`state=running`，`package_sha256` 与上表一致；截图 `ui-preview/zte-host-runtime-busybox.png`、`zte-host-runtime-busybox-full.png`。
+
+### 8.27 运行环境改为子系统式卡片网格 + 详情面板
+
+**背景**（2026-12-30 用户要求）：运行环境页原为纵向列表（每行复选框 + 版本下拉 + 卸载），希望改成子系统页那种「卡片网格 + 下方详情面板 + 版本胶囊按钮」的排版。
+
+**界面改动**（仅前端，后端接口与行为不变）：
+
+| 部分 | 改动 |
+|---|---|
+| 卡片网格 | `#rt-rows` 改为 `.rt-grid`（`auto-fill, minmax(150px, 1fr)`，移动端 128px）；11 个组件各一张 `.rt-comp` 卡片：18px 品牌 Logo + 名称 + 右上角圆形勾选标记（✓）+ 一行简介（单行省略）+ 「已安装 x / 未安装」与「N 个版本」小徽标；点击卡片切换勾选（`.rt-on` 蓝框 + 浅蓝底），可多选；键盘 Enter/空格可切换；删除行内版本下拉、大小文字与卸载按钮 |
+| 详情面板 | 新增 `#rt-detail`（与子系统 `.sb-os-detail` 同款灰底圆角面板）：22px Logo + 组件名 + 安装状态/版本数量标签；完整描述（随所选版本变化）；版本胶囊按钮 `.rt-ver`（选中项主色实心，角标「最新 / 默认 / 稳定分支」，`title` 保留原下拉完整文案）；占用/当前大小/版本不同提示 + 安装目录（`comp.dir`）；右下角「卸载」按钮（仅已安装且非安装中可用） |
+| 进度显示 | 每个组件原有的 `.rt-prog`（进度条 + 文案）移入对应卡片底部，安装/完成/失败/等待时显示，未参与本次安装则隐藏；整体进度条与日志不变 |
+| 顶部交互 | 保留「全选 / 全不选」与底部「安装所选（N 个）/ 停止安装 / 刷新状态」；初始不勾选、详情面板隐藏，点卡片后显示 |
+| 图标资源 | 新增 `web/logos/*.svg` 11 个（Python/Node.js/Go/Rust/Zig/OpenJDK/Deno/Bun/Lua/PHP 取 Simple Icons 路径并调品牌色，Java 用 `#437291`、Rust `#CE422B`；BusyBox 自绘黄色六边形 + `>_`）；加载失败回退为品牌色圆点首字母 |
+
+**代码**：`web/index.html`（网格 + 详情面板结构、资源版本 `?v=0.2.0`）、`web/app.js`（`state.focus`；`compLogo/compDot/verBtnLabel/cardOf/setCardOn/toggleCard/toggleAll`；`buildRows` 生成卡片；`updateRows` 更新卡片徽标并调用 `updateDetail`；`renderVers` 生成版本按钮并保存版本；`applyProgress` 改为计算后统一设置进度条与显隐）；`web/style.css`（`.rt-grid/.rt-comp/.rt-comp-*/.rt-ver/.rt-detail*/.rt-tag*/.rt-logo-*`，删除旧 `.rt-row*` 样式；响应式 2 列）。`server_test.go` 的静态页断言由 `.rt-row` 改为 `.rt-grid/.rt-comp/.rt-ver/.rt-detail`，`app.js` 仍含 `rt-sel-`（版本按钮 id）等既有标记。
+
+**真机验证**（星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，固件 V1.0.0.2B7.8000；升级至 sha256 `319b398f…`，`state=running`）：
+
+| 项 | 结果 |
+|---|---|
+| 卡片与详情 | 11 张卡片、Logo 全部加载；点击 Python：详情面板显示「Python / 已安装 3.13.18 / 5 个版本可选」、描述、5 个版本按钮（`3.13.18 默认` 选中）与 `占用约 140 MB · 当前 141.7M · 安装目录 /mnt/usb1_1/dev-env/python`、卸载按钮；点击 BusyBox：`1.38.0 最新 / 1.37.0 / 1.36.1 稳定分支`；点击 Java：`JDK 8 / 11 / 17 / 21 / JDK 25 最新`；LuaJIT 单版本不显示版本按钮 |
+| 多选与计数 | 点 Python + BusyBox → 两卡蓝框 + ✓，底部按钮「安装所选（2 个）」；全选 → 11 个高亮且「安装所选（11 个）」；全不选 → 0 个高亮、按钮禁用并恢复「安装所选」 |
+| 版本切换 | 点 BusyBox `1.37.0` 按钮 → 元信息切换为「与所选版本不同，点『安装所选』会替换」，再点 `1.38.0` 恢复；`POST /env/api/version` 与 `settings.json` 持久化沿用原逻辑 |
+| 响应式 | 1440px 桌面 6 列卡片 + 通栏详情；420px 移动端 2 列卡片 + 详情面板单列换行正常，无横向溢出；无控制台错误、无 4xx/5xx |
+
+**测试**：运行环境 `go test ./...` 33 项 PASS（Windows 32 PASS + 1 SKIP）；统一插件 9 项、其他模块不变。
+
+**产物**（仅 arm64 统一包 `zte/linuxbox/dist/linuxbox-arm64.rpkg`）：
+
+| 项 | 大小 / 值 |
+|---|---|
+| 原始二进制 | 13,238,432 B |
+| xz 压缩 | 5,253,088 B（39.7%） |
+| rpkg | **5,273,600 B（5.03 MiB）** |
+| sha256 | `319b398fbd4be6cfb1dfdd2b15aab140abfbbd48295ed238b90d0d7a6adfc944` |
+
+较 §8.26 的 5,263,360 B 增加 10,240 B（11 个品牌 SVG 与卡片/详情样式脚本）。已通过 `POST /api/v1/rpkg/inspect|install?storage=internal` 覆盖安装到真机；截图 `ui-preview/zte-host-runtime-grid.png`、`zte-host-runtime-grid-detail.png`、`zte-host-runtime-grid-multi.png`、`zte-host-runtime-grid-mobile.png`。

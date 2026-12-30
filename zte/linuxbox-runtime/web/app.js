@@ -29,7 +29,8 @@
     polling: false,
     log: null,
     bound: false,
-    noticeTimer: 0
+    noticeTimer: 0,
+    focus: ''
   };
 
   // ---------------- 基础工具 ----------------
@@ -222,6 +223,20 @@
     return x.ver + tail;
   }
 
+  // 详情面板里的版本按钮文字（短标签 + 角标），参考子系统的版本胶囊按钮。
+  function verBtnLabel(comp, x, def) {
+    if (comp === 'java') return { text: 'JDK ' + x.v, flag: x.v === def ? '最新' : '' };
+    if (comp === 'nodejs') return { text: x.ver, flag: x.v === def ? '最新' : '' };
+    if (comp === 'deno') return { text: x.ver, flag: x.v === def ? '最新' : '' };
+    if (comp === 'bun') return { text: x.ver, flag: x.v === def ? '最新' : '' };
+    if (comp === 'luajit') return { text: 'v' + x.ver, flag: '' };
+    if (comp === 'php') return { text: x.v.charAt(0) + '.' + x.v.charAt(1), flag: x.v === def ? '默认' : '' };
+    if (comp === 'busybox') {
+      return { text: x.ver, flag: x.v === '138' ? '最新' : x.v === '136' ? '稳定分支' : '' };
+    }
+    return { text: x.ver, flag: x.v === def ? '默认' : '' };
+  }
+
   function modeValue() {
     var el = document.querySelector('input[name=rt-mode]:checked');
     return el ? el.value : 'skip';
@@ -243,10 +258,37 @@
 
   function selected() {
     var out = [];
-    document.querySelectorAll('#rt-rows input[type=checkbox][data-comp]').forEach(function (c) {
-      if (c.checked) out.push(c.getAttribute('data-comp'));
+    document.querySelectorAll('#rt-rows .rt-comp.rt-on').forEach(function (c) {
+      out.push(c.getAttribute('data-comp'));
     });
     return out;
+  }
+
+  function cardOf(name) {
+    return document.querySelector('#rt-rows .rt-comp[data-comp="' + name + '"]');
+  }
+
+  // 品牌图标：web/logos/<组件名>.svg，加载失败时退化为品牌色圆点字母。
+  function compLogoSrc(name) {
+    return BASE + 'logos/' + encodeURIComponent(name || '') + '.svg';
+  }
+
+  function compDot(name) {
+    var dot = mk('span', 'rt-logo-dot', String(name || '?').charAt(0).toUpperCase());
+    dot.setAttribute('aria-hidden', 'true');
+    return dot;
+  }
+
+  function compLogo(name) {
+    var img = mk('img', 'rt-logo-img');
+    img.alt = '';
+    img.setAttribute('aria-hidden', 'true');
+    img.decoding = 'async';
+    img.src = compLogoSrc(name);
+    img.addEventListener('error', function () {
+      if (img.parentNode) img.parentNode.replaceChild(compDot(name), img);
+    });
+    return img;
   }
 
   // ---------------- 渲染 ----------------
@@ -342,53 +384,36 @@
     clearNode(rows);
     comps().forEach(function (st) {
       var name = st.name;
-      var row = mk('label', 'rt-row');
-      row.setAttribute('data-comp', name);
+      var card = mk('div', 'rt-comp');
+      card.setAttribute('data-comp', name);
+      card.setAttribute('role', 'checkbox');
+      card.setAttribute('aria-checked', 'false');
+      card.setAttribute('tabindex', '0');
+      card.setAttribute('aria-label', '选择 ' + st.title + (st.display ? ' ' + st.display : ''));
 
-      var cb = mk('input');
-      cb.type = 'checkbox';
-      cb.setAttribute('data-comp', name);
-      cb.setAttribute('aria-label', '选择 ' + st.title + (st.display ? ' ' + st.display : ''));
-      row.appendChild(cb);
+      var top = mk('div', 'rt-comp-top');
+      top.appendChild(compLogo(name));
+      top.appendChild(mk('span', 'rt-comp-name', st.title));
+      top.appendChild(mk('span', 'rt-comp-tick'));
+      card.appendChild(top);
 
-      var main = mk('div', 'rt-row-main');
-      var title = mk('div', 'rt-row-title');
-      title.appendChild(mk('b', null, st.title));
-      var ver = mk('span', 'rt-ver', st.display || '');
-      ver.id = 'rt-ver-' + name;
-      title.appendChild(ver);
-      var badge = mk('span', 'rt-badge rt-row-badge');
-      title.appendChild(badge);
-      main.appendChild(title);
+      var tag = mk('div', 'rt-comp-tag', st.base_desc || st.desc || '');
+      tag.id = 'rt-tag-' + name;
+      card.appendChild(tag);
 
-      var descLine = mk('div', 'rt-desc-line');
-      var desc = mk('div', 'rt-desc', st.base_desc || st.desc || '');
-      desc.id = 'rt-desc-' + name;
-      descLine.appendChild(desc);
-      if (st.sel) {
-        var info = selInfo(state.status, name);
-        var sel = mk('select', 'rt-select rt-sel');
-        sel.id = 'rt-sel-' + name;
-        sel.setAttribute('data-comp', st.sel);
-        sel.title = '选择要安装的版本（aarch64 / x86_64 均有 musl 原生构建）';
-        sel.setAttribute('aria-label', st.title + ' 版本');
-        (info.opts || []).forEach(function (x) {
-          var o = mk('option', null, selOptionLabel(st.sel, x, info.def));
-          o.value = x.v;
-          if (x.v === info.key) o.selected = true;
-          sel.appendChild(o);
-        });
-        descLine.appendChild(sel);
-      }
-      main.appendChild(descLine);
-
-      var size = mk('div', 'rt-size');
-      size.id = 'rt-size-' + name;
-      main.appendChild(size);
-      row.appendChild(main);
+      var badges = mk('div', 'rt-comp-badges');
+      var stateBadge = mk('span', 'rt-badge rt-badge-mini rt-comp-state');
+      stateBadge.id = 'rt-state-' + name;
+      badges.appendChild(stateBadge);
+      var verBadge = mk('span', 'rt-badge rt-badge-mini rt-comp-vers');
+      verBadge.id = 'rt-vers-' + name;
+      verBadge.hidden = true;
+      badges.appendChild(verBadge);
+      card.appendChild(badges);
 
       var prog = mk('div', 'rt-prog');
-      prog.setAttribute('data-comp', name);
+      prog.id = 'rt-prog-' + name;
+      prog.hidden = true;
       var pbar = mk('div', 'rt-pbar');
       pbar.id = 'rt-pb-' + name;
       var pfill = mk('i');
@@ -398,40 +423,134 @@
       var pdesc = mk('div', 'rt-pdesc');
       pdesc.id = 'rt-pd-' + name;
       prog.appendChild(pdesc);
-      row.appendChild(prog);
+      card.appendChild(prog);
 
-      var btns = mk('div', 'rt-row-btns');
-      var ub = mk('button', 'rt-btn rt-btn-danger rt-btn-sm rt-uninst', '卸载');
-      ub.type = 'button';
-      ub.setAttribute('data-comp', name);
-      btns.appendChild(ub);
-      row.appendChild(btns);
-
-      rows.appendChild(row);
+      rows.appendChild(card);
     });
     updateRows(state.status);
   }
 
+  function setCardOn(card, on) {
+    if (!card) return;
+    card.classList.toggle('rt-on', !!on);
+    card.setAttribute('aria-checked', on ? 'true' : 'false');
+  }
+
+  // 点击卡片：勾选/取消（可多选），并把该组件显示在下方的详情面板里。
+  function toggleCard(name) {
+    var card = cardOf(name);
+    if (!card) return;
+    setCardOn(card, !card.classList.contains('rt-on'));
+    state.focus = name;
+    updateDetail(state.status);
+    updateActionButtons();
+    syncHeight();
+  }
+
+  function toggleAll(on) {
+    document.querySelectorAll('#rt-rows .rt-comp').forEach(function (c) {
+      setCardOn(c, on);
+    });
+    if (on && !state.focus) {
+      var first = document.querySelector('#rt-rows .rt-comp');
+      if (first) state.focus = first.getAttribute('data-comp');
+    }
+    updateDetail(state.status);
+    updateActionButtons();
+    setMsg(on ? '已勾选全部运行时' : '已取消全部勾选');
+    syncHeight();
+  }
+
   function updateRows(st) {
     if (!st) return;
-    var lock = state.running || state.busy;
     (st.comps || []).forEach(function (c) {
-      var row = document.querySelector('#rt-rows .rt-row[data-comp="' + c.name + '"]');
-      if (!row) return;
-      var info = c.sel ? selInfo(st, c.sel) : null;
-      var badge = row.querySelector('.rt-badge');
-      if (badge) {
-        badge.className = 'rt-badge rt-row-badge' + (c.installed ? ' rt-badge-ok' : '');
-        badge.textContent = c.installed ? ('已安装 ' + (c.version || '')) : '未安装';
+      var tag = $('rt-tag-' + c.name);
+      setText(tag, c.base_desc || c.desc || '');
+      var stateBadge = $('rt-state-' + c.name);
+      if (stateBadge) {
+        stateBadge.className = 'rt-badge rt-badge-mini rt-comp-state' + (c.installed ? ' rt-badge-ok' : '');
+        stateBadge.textContent = c.installed ? ('已安装 ' + (c.version || '')) : '未安装';
       }
-      setText($('rt-ver-' + c.name), c.sel ? selTitle(c.sel, info) : (c.display || c.ver || ''));
-      setText($('rt-desc-' + c.name), c.sel ? selDesc(c.sel, info, c) : (c.base_desc || c.desc || ''));
-      setText($('rt-size-' + c.name), c.sel ? selSizeLine(c.sel, info, c) : nonSelSizeLine(c));
-      var sel = $('rt-sel-' + c.name);
-      if (sel && info && document.activeElement !== sel && sel.value !== info.key) sel.value = info.key;
-      var ub = row.querySelector('.rt-uninst');
-      if (ub) ub.disabled = lock || !c.installed;
+      var verBadge = $('rt-vers-' + c.name);
+      if (verBadge) {
+        var opts = (c.sel && selInfo(st, c.sel).opts) || [];
+        if (opts.length > 1) {
+          verBadge.hidden = false;
+          verBadge.textContent = opts.length + ' 个版本';
+        } else {
+          verBadge.hidden = true;
+        }
+      }
     });
+    updateDetail(st);
+  }
+
+  function renderVers(c, info, versEl) {
+    clearNode(versEl);
+    (info.opts || []).forEach(function (x) {
+      var lb = verBtnLabel(c.sel, x, info.def);
+      var b = mk('button', 'rt-ver' + (x.v === info.key ? ' rt-on' : ''));
+      b.id = 'rt-sel-' + c.name + '-' + x.v;
+      b.type = 'button';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', x.v === info.key ? 'true' : 'false');
+      b.appendChild(document.createTextNode(lb.text));
+      if (lb.flag) b.appendChild(mk('span', 'rt-ver-flag', lb.flag));
+      b.title = selOptionLabel(c.sel, x, info.def);
+      b.addEventListener('click', function () {
+        if (x.v === info.key) return;
+        saveVer(c.sel, x.v);
+      });
+      versEl.appendChild(b);
+    });
+  }
+
+  function updateDetail(st) {
+    var box = $('rt-detail');
+    if (!box) return;
+    var c = (state.focus && st) ? findComp(state.focus) : null;
+    if (!c) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    var info = c.sel ? selInfo(st, c.sel) : null;
+
+    var logo = $('rt-d-logo');
+    if (logo) {
+      clearNode(logo);
+      logo.appendChild(compLogo(c.name));
+    }
+    setText($('rt-d-name'), c.title);
+
+    var tags = $('rt-d-tags');
+    if (tags) {
+      clearNode(tags);
+      var sb = mk('span', 'rt-badge rt-badge-mini' + (c.installed ? ' rt-badge-ok' : ''), c.installed ? ('已安装 ' + (c.version || '')) : '未安装');
+      tags.appendChild(sb);
+      if (info && (info.opts || []).length > 1) tags.appendChild(mk('span', 'rt-badge rt-badge-mini', info.opts.length + ' 个版本可选'));
+    }
+
+    setText($('rt-d-desc'), c.sel ? selDesc(c.sel, info, c) : (c.base_desc || c.desc || ''));
+
+    var vers = $('rt-d-vers');
+    if (vers) {
+      if (c.sel && info && (info.opts || []).length > 1) {
+        vers.hidden = false;
+        vers.setAttribute('aria-label', c.title + ' 版本');
+        renderVers(c, info, vers);
+      } else {
+        vers.hidden = true;
+        clearNode(vers);
+      }
+    }
+
+    var meta = c.sel ? selSizeLine(c.sel, info, c) : nonSelSizeLine(c);
+    if (c.dir) meta += '　·　安装目录 ' + c.dir;
+    setText($('rt-d-meta'), meta);
+
+    var du = $('rt-d-uninstall');
+    if (du) du.disabled = state.running || state.busy || !c.installed;
   }
 
   function updateActionButtons() {
@@ -451,10 +570,11 @@
       ib.disabled = lock || n === 0;
       ib.textContent = n ? ('安装所选（' + n + ' 个）') : '安装所选';
     }
-    document.querySelectorAll('#rt-rows .rt-uninst').forEach(function (b) {
-      var c = findComp(b.getAttribute('data-comp'));
-      b.disabled = lock || !(c && c.installed);
-    });
+    var du = $('rt-d-uninstall');
+    if (du) {
+      var fc = state.focus ? findComp(state.focus) : null;
+      du.disabled = lock || !(fc && fc.installed);
+    }
   }
 
   function updateModeTip() {
@@ -503,18 +623,9 @@
       }
       syncHeight();
     }).catch(function (e) {
-      var sel = $('rt-sel-' + comp);
-      if (sel && prev) sel.value = prev;
+      if (state.status) updateRows(state.status);
       setMsg('版本保存失败：' + e.message, true);
     });
-  }
-
-  function toggleAll(on) {
-    document.querySelectorAll('#rt-rows input[type=checkbox][data-comp]').forEach(function (c) {
-      c.checked = on;
-    });
-    updateActionButtons();
-    setMsg(on ? '已勾选全部运行时' : '已取消全部勾选');
   }
 
   function confirmSwitch(list, single) {
@@ -658,6 +769,7 @@
       var bar = $('rt-pb-' + c.name);
       var fill = $('rt-pi-' + c.name);
       var desc = $('rt-pd-' + c.name);
+      var prog = $('rt-prog-' + c.name);
       if (!bar || !fill || !desc) return;
 
       var isFail = failList.indexOf(c.name) >= 0;
@@ -666,45 +778,45 @@
       var isStopped = !active && p && p.stage === 'stop' && p.comp === c.name;
       var inRun = !runList.length || runList.indexOf(c.name) >= 0;
 
+      var cls = 'rt-pbar';
+      var width = '0%';
+      var txt = '';
+      var op = '';
+
       if (isCur) {
         var pct = parseInt(p.pct, 10) || 0;
         var indet = (p.stage === 'download' || p.stage === 'extract' || p.stage === 'toolchain') &&
           !(parseInt(p.bytes, 10) > 0);
-        bar.className = 'rt-pbar' + (indet ? ' rt-indet' : '');
-        fill.style.width = pct + '%';
+        cls = 'rt-pbar' + (indet ? ' rt-indet' : '');
+        width = pct + '%';
         var lab = STAGE_LABEL[p.stage] ? STAGE_LABEL[p.stage] : '进行中';
         var det = p.detail || '';
-        desc.textContent = (det.indexOf(lab) === 0) ? det : (lab + '：' + det);
-        desc.style.opacity = '.85';
+        txt = (det.indexOf(lab) === 0) ? det : (lab + '：' + det);
+        op = '.85';
       } else if (isStopped) {
-        bar.className = 'rt-pbar';
-        fill.style.width = '0%';
-        desc.textContent = '已停止（未装完）';
-        desc.style.opacity = '.7';
+        txt = '已停止（未装完）';
+        op = '.7';
       } else if (!inRun) {
-        bar.className = 'rt-pbar';
-        fill.style.width = '0%';
-        desc.textContent = '';
+        // 不在本次安装列表中：保持空白
       } else if (isFail) {
-        bar.className = 'rt-pbar rt-err';
-        fill.style.width = '100%';
-        desc.textContent = '安装失败，再点「安装所选」会重试';
-        desc.style.opacity = '.8';
+        cls = 'rt-pbar rt-err';
+        width = '100%';
+        txt = '安装失败，再点「安装所选」会重试';
+        op = '.8';
       } else if (isDone) {
-        bar.className = 'rt-pbar rt-ok';
-        fill.style.width = '100%';
-        desc.textContent = '已完成';
-        desc.style.opacity = '.6';
+        cls = 'rt-pbar rt-ok';
+        width = '100%';
+        txt = '已完成';
+        op = '.6';
       } else if (active) {
-        bar.className = 'rt-pbar';
-        fill.style.width = '0%';
-        desc.textContent = '等待中';
-        desc.style.opacity = '.5';
-      } else {
-        bar.className = 'rt-pbar';
-        fill.style.width = '0%';
-        desc.textContent = '';
+        txt = '等待中';
+        op = '.5';
       }
+      bar.className = cls;
+      fill.style.width = width;
+      desc.textContent = txt;
+      desc.style.opacity = op;
+      if (prog) prog.hidden = !txt;
     });
 
     var ovBar = $('rt-ov-bar');
@@ -814,6 +926,7 @@
       state.path = diskTarget(p);
       updateTargetHint();
       updateLinksHint();
+      updateDetail(state.status);
       syncHeight();
     });
 
@@ -846,33 +959,25 @@
     var rows = $('rt-rows');
     rows.addEventListener('click', function (ev) {
       var t = ev.target;
-      var un = t.closest ? t.closest('.rt-uninst') : null;
-      if (un) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        doUninstall(un.getAttribute('data-comp'));
-        return;
-      }
-      // 行外层是 <label>，点下拉框不能再触发行勾选
-      if (t.closest && t.closest('.rt-sel')) ev.stopPropagation();
+      var card = t.closest ? t.closest('.rt-comp') : null;
+      if (!card) return;
+      toggleCard(card.getAttribute('data-comp'));
     });
-    var stopIfSelect = function (ev) {
-      if (ev.target && ev.target.closest && ev.target.closest('.rt-sel')) ev.stopPropagation();
-    };
-    rows.addEventListener('mousedown', stopIfSelect);
-    rows.addEventListener('mouseup', stopIfSelect);
-
-    rows.addEventListener('change', function (ev) {
+    rows.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
       var t = ev.target;
-      if (!t || !t.matches) return;
-      if (t.matches('input[type=checkbox][data-comp]')) {
-        updateActionButtons();
-        return;
-      }
-      if (t.matches('select.rt-sel')) {
-        saveVer(t.getAttribute('data-comp'), t.value);
-      }
+      var card = t && t.closest ? t.closest('.rt-comp') : null;
+      if (!card) return;
+      ev.preventDefault();
+      toggleCard(card.getAttribute('data-comp'));
     });
+
+    var du = $('rt-d-uninstall');
+    if (du) {
+      du.addEventListener('click', function () {
+        if (state.focus) doUninstall(state.focus);
+      });
+    }
 
     window.addEventListener('resize', function () { syncHeight(); });
   }

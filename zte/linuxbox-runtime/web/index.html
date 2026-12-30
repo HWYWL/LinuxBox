@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>LinuxBox 运行环境</title>
   <link rel="stylesheet" href="/api/v1/rpkg-sdk/theme.css">
-  <link rel="stylesheet" href="style.css?v=0.1.0">
+  <link rel="stylesheet" href="style.css?v=0.2.0">
   <script src="/api/v1/rpkg-sdk/bridge.js" defer></script>
-  <script src="app.js?v=0.1.0" defer></script>
+  <script src="app.js?v=0.2.0" defer></script>
 </head>
 <body>
   <div class="rt-wrap" id="rt-root">
@@ -47,13 +47,29 @@
 
     <section class="rt-card" aria-label="选择运行时">
       <div class="rt-card-head">
-        <div class="rt-card-title">选择运行时（勾选后点下方「安装所选」）</div>
+        <div class="rt-card-title">选择运行时</div>
         <div class="rt-head-btns">
           <button class="rt-btn rt-btn-mini" id="rt-check-all" type="button">全选</button>
           <button class="rt-btn rt-btn-mini" id="rt-check-none" type="button">全不选</button>
         </div>
       </div>
-      <div class="rt-rows" id="rt-rows"></div>
+      <div class="rt-grid" id="rt-rows" role="group" aria-label="运行时列表"></div>
+      <div class="rt-detail" id="rt-detail" hidden>
+        <div class="rt-detail-head">
+          <div class="rt-detail-title">
+            <span class="rt-detail-logo" id="rt-d-logo" aria-hidden="true"></span>
+            <span class="rt-detail-name" id="rt-d-name">—</span>
+          </div>
+          <div class="rt-tags" id="rt-d-tags"></div>
+        </div>
+        <div class="rt-detail-desc" id="rt-d-desc"></div>
+        <div class="rt-vers" id="rt-d-vers" role="radiogroup" aria-label="版本"></div>
+        <div class="rt-detail-meta" id="rt-d-meta"></div>
+        <div class="rt-detail-actions">
+          <button class="rt-btn rt-btn-danger rt-btn-sm" id="rt-d-uninstall" type="button">卸载</button>
+        </div>
+      </div>
+      <div class="rt-hint">点击卡片勾选要安装的运行时（可多选，蓝框与右上角 ✓ 表示已选）；下方显示所选运行时的版本、占用与卸载操作。</div>
     </section>
 
     <section class="rt-card" aria-label="已安装组件处理">

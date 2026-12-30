@@ -1133,7 +1133,7 @@ func TestAPIStaticAndFrontendCSP(t *testing.T) {
 		t.Fatalf("style.css 状态码=%d ct=%q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	css := rec.Body.String()
-	for _, want := range []string{"--rt-primary: var(--primary", ".rt-row", ".rt-pbar", ".rt-log"} {
+	for _, want := range []string{"--rt-primary: var(--primary", ".rt-grid", ".rt-comp", ".rt-ver", ".rt-detail", ".rt-pbar", ".rt-log"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("style.css 缺少 %q", want)
 		}

@@ -53,7 +53,7 @@ zte/linuxbox-runtime/
 ├── cmd/linuxbox-runtime/main.go  # 独立插件薄入口（package main：日志前缀、信号后调用 runtimeenv.Serve）
 ├── server.go               # API 路由、参数校验、静态资源（内嵌 web）
 ├── server_test.go          # Go 单测
-├── web/                    # 内嵌前端：index.html / style.css / app.js（无 innerHTML、无内联脚本）
+├── web/                    # 内嵌前端：index.html / style.css / app.js（无 innerHTML、无内联脚本）+ logos/ 各组件品牌 SVG（Simple Icons 路径，BusyBox 自绘）
 └── build.py                # 交叉编译 → xz(dict=2MiB, CRC32) → 未压缩 USTAR tar .rpkg
 ```
 
@@ -73,7 +73,7 @@ zte/linuxbox-runtime/
 | `mirror` | string | 空 | 默认下载源根地址（`http://` 或 `https://`，≤512 字符）；界面内保存的自定义镜像优先于此项 |
 | `system_links` | bool | true | 是否把命令接入系统：`true` 时软链到 `/usr/bin`、环境写入 `/etc/profile.d/runtime-installer.sh`；`false` 时软链放 `<target>/bin`、环境写入 `<target>/env.sh`、pip.conf 写入 `<target>/python/pip.conf`、不碰 `/root/.cargo|.rustup`、不装 cc 垫片、不卸载系统 python3 包 |
 
-界面内的选择（版本下拉、自定义镜像、上次目标目录、已安装组件处理方式）保存在 `${数据目录}/settings.json`：
+界面内的选择（版本按钮、自定义镜像、上次目标目录、已安装组件处理方式）保存在 `${数据目录}/settings.json`：
 
 ```json
 {
@@ -186,7 +186,7 @@ python build.py --arch amd64 # 交叉编译 linux/amd64（仅用于本地/容器
   - **启动修复**：首次装新包启动后自动生成 `<target>/musl/ld-musl-aarch64.so.1`、`m` 软链与 `.musl-compat`，解释器 `PT_INTERP` 已改写为 `/mnt/usb1_1/dev-env/m`。
   - **只读根限制**：`/usr/bin`、`/etc/profile.d` 不可写，全局 SSH 会话不自动带 PATH，需执行 `. /mnt/usb1_1/dev-env/env.sh`；本插件「终端」会自动加载 `env.sh`/登记文件。
   - **静态 BusyBox（§8.26）**：安装前 `head` / `od` / `env` 均为 `not found`（127）；经 `POST /env/api/install {target:'/mnt/usb1_1/dev-env',comps:['busybox'],mode:'skip'}` 约 1 s 完成：源 `https://mirrors.aliyun.com/alpine/v3.25/main/aarch64/busybox-static-1.38.0-r13.apk`、`SHA256 校验通过`、`BusyBox 自检通过（310 个内置命令）`、生成 310 个 applet 软链、`busybox -> 1.38.0`。版本下拉可选 **1.38.0（最新）/ 1.37.0 / 1.36.1（稳定分支）**，切换 1.37.0（305 个内置命令，Alpine v3.24 r35）与 1.36.1（305 个，v3.20 r31）后均校验通过并回切 1.38.0。统一插件「终端」中 `PATH` 为 `<target>/busybox/bin:<java>/<python>/系统路径:<target>/busybox/applets`，`command -v busybox` → `<target>/busybox/bin/busybox`，`busybox | head -1` → `BusyBox v1.38.0 (2026-12-17 16:06:55 UTC) multi-call binary.`，`echo ABCDEF | head -c 3` → `ABC`，`dd … | od -An -tx1` → `00 00`，`env | head -2` 正常；保持已打开会话卸载/重装 BusyBox 时终端自动热更新 PATH，`head` 从可用变回 `not found` 再恢复可用。
-  - **只读根限制**：`/usr/bin`、`/etc/profile.d` 不可写，全局 SSH 会话不自动带 PATH，需执行 `. /mnt/usb1_1/dev-env/env.sh`；本插件「终端」会自动加载 `env.sh`/登记文件。
+  - **卡片网格排版（§8.27）**：运行环境「选择运行时」改为与子系统一致的排版——11 张运行时卡片（品牌 Logo + 名称 + 右上角 ✓ + 一行简介 + 「已安装 版本 / 未安装」与「N 个版本」徽标），点击卡片勾选并可多选（蓝框 + ✓，底部「安装所选（N 个）」）；下方详情面板显示 Logo、名称、安装状态、完整描述、版本胶囊按钮（如 Python 3.11.18…3.13.18 默认…3.15.2、Java JDK 8…JDK 25 最新、BusyBox 1.38.0 最新/1.36.1 稳定分支）、占用/当前大小/安装目录与「卸载」按钮；安装时进度条显示在对应卡片内。真机（sha256 `319b398f…`）验证：11 张卡片、点选/多选/全选/全不选计数（11→0 且安装按钮禁用）、版本按钮切换（BusyBox 1.38.0 最新/1.37.0/1.36.1 稳定分支、Java JDK 8/11/17/21/25）、LuaJIT 单版本不显示版本按钮、详情元信息（`/mnt/usb1_1/dev-env/python` 等）、移动端 2 列布局，无控制台错误与 4xx/5xx；截图 `ui-preview/zte-host-runtime-grid.png`、`zte-host-runtime-grid-detail.png`、`zte-host-runtime-grid-multi.png`、`zte-host-runtime-grid-mobile.png`。
 - **内存**：独立运行 VmRSS **< 30 MB**（单测断言；清单 `memory_mb: 24`）；统一插件 v1.3.0 单进程内六个模块共用一份运行时，整进程 VmRSS 约 17.1 MB（17,476 kB）。
 - **统一插件**：`zte/linuxbox` v1.3.0 将本模块作为第五个标签「运行环境」以库包方式链接进单进程集成，单测、设备 E2E（91/91）与 UI 冒烟（92/92）结果见 `zte/linuxbox/README.md`。
 
