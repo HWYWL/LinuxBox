@@ -540,3 +540,41 @@
 **已知限制（真机）**：该机原厂固件无 `ip-full`、`kmod-veth`、`udhcpc`、cgroup v2 且数据盘为 exfat，子系统无法运行；USB exfat 若要运行运行时需宿主将挂载改为允许执行（去掉 `noexec`，`fmask/dmask` 保留执行位）或改用 ext4 等文件系统。插件仅交付统一 arm64 包（`linuxbox-arm64.rpkg`，4,771,840 B，sha256 `908d91480a9101047248a80ff05dc9784e43ae9ae3553984c328dac7099e3010`，xz 4,752,212 B），独立模块包不再构建/交付。
 
 **验证**：运行环境 `go test ./...` 21 项 PASS、`go vet` 与 arm64 vet 干净；统一插件 `go test ./...` 9 项 PASS；真实 ZTE 宿主 UI 六标签无错误、核心接口与 MCP 联调通过；历史 ImmortalWrt E2E 91/91、UI 冒烟 92/92 沿用（本轮未重跑设备 E2E，因测试机当前不可达）。
+
+
+### 8.21 概览存储挂载全量展示与 U 盘 ext4 格式化
+
+**背景**：真实中兴宿主（星云 MAX / ZXSLC SR1010）的 `/proc/mounts` 含 `mtdblock3 /usercfg`、`mtdblock4 /defcfg`、`mtdblock9 /Plugin`（40 MB jffs2）等真实闪存分区，但概览只按固定候选 + `/mnt/*` 过滤，界面仅显示 `/`（jffs2 23.5 MB 只读 100%）、`/tmp`、`/mnt`、`/mnt/usb1_1` 4 项，用户误以为 flash 只有 23.5 MB；同时该机 U 盘以 exfat `noexec,fmask=0111` 挂载，运行环境无法执行安装的运行时（§8.20），需要提供把 U 盘格式化为 ext4 的入口。
+
+**改动**：
+
+| 层 | 改动 |
+|---|---|
+| 挂载列表 | `metrics.go` 的 `diskMountList` 改为：`/` 始终保留；所有真实块设备（`device` 以 `/dev/` 开头）且非伪/固件文件系统（排除 proc/sysfs/devtmpfs/tmpfs/overlay/squashfs 等）的挂载全部展示（`/Plugin`、`/usercfg`、`/defcfg` 等闪存分区与 eMMC 数据盘）；固定候选（`/tmp` 等 tmpfs）按实际挂载补充；`/mnt` 下一层外置存储挂载保留并去重。`DiskStat` 新增 `formattable`（omitempty），`collector_linux.go` 用 `isFormatCandidate(mount, dev, "/sys")` 标记 `/mnt/*` 下 USB 外接分区 |
+| 指标磁贴 | 存储磁贴由「根目录存储」改为「存储空间」：根分区可写且有余量时用 `/`，否则选剩余可用最多的可写闪存分区（本机即 `/Plugin` 40 MB），副标题与 note 展示该分区文件系统/挂载点/可用空间；避免只读根分区 100% 红条误导 |
+| 格式化后端 | 新增 `format.go` / `format_test.go`：`POST /api/format {mount, fs:"ext4"}` 异步任务，`GET /api/format/status` 返回 `state/step/message/error/mount/device/fs/startedAt/finishedAt`。校验：仅 `ext4`、仅 Linux、`/mnt/<x>` 挂载点存在、设备为 `/dev/sd*` 或 `/dev/mmcblk*`、且 `isUSBBlockDevice` 判定为 USB（`/sys/block/<disk>/device` 的 realpath 含 `/usb`，或 `removable=1`）；拒绝 `/`、`/Plugin`、`/mtdblock*`、`/loop*` 等内部设备并提示；需系统存在 `mkfs.ext4`/`umount`/`mount`（先 `exec.LookPath` 再回退 `/bin:/sbin:/usr/bin:/usr/sbin`）。执行顺序：`sync` → `umount <mount>` → 校验挂载表已卸载（仍在则报「仍在使用中」且不继续）→ `mkfs.ext4 -F -L LinuxBox -m 0 <dev>` → `mkdir -p <mount>` → `mount -t ext4 -o rw,noatime <dev> <mount>` → 校验挂载表出现同设备 `ext4` → `sync`；任一阶段失败写入明确中文错误（卸载/格式化/重新挂载/校验），并发任务返回 409，单任务超时 5 分钟 |
+| 前端 | 存储卡片对 `formattable` 挂载点显示「格式化为 ext4」按钮；点击展开内联确认面板：红色危险标题 + 目标设备/当前文件系统/已用与总量（如「已用 278 GB / 共 931 GB，无法恢复」）+ 必须勾选的确认复选框（未勾选「确认格式化」禁用）+ 取消/确认按钮；确认后提交 `POST api/format` 并每 600ms 轮询状态显示「正在卸载/正在格式化为 ext4/正在重新挂载」，期间不重建挂载列表（定时刷新不会清掉勾选与进度），完成后顶部提示并立即 `POST api/refresh`；错误在原面板展示可关闭。样式适配宿主 theme.css（修正 SDK 全局 `label` 的 `flex-direction: column` 影响，显式 row） |
+| 运行环境引导 | `linuxbox-runtime/web/app.js` 的 noexec 警告追加「或到『概览 → 存储挂载』将该 U 盘格式化为 ext4」 |
+
+**真机验证（星云 MAX / ZXSLC SR1010，ZTEPlus 2.4.0，2026-12-30）**：
+
+| 项 | 结果 |
+|---|---|
+| 挂载列表 | `/overview/api/overview` 返回 7 项：`/` jffs2 23.5 MB 只读 100%、`/Plugin` jffs2 40 MB 已用 24.2% 可用 30.3 MB、`/defcfg` 2 MB 20.7%、`/usercfg` 2 MB 24.4%、`/tmp` tmpfs 20 MB、`/mnt` tmpfs 16 KB、`/mnt/usb1_1` exfat 29.9% 且 `formattable=true`；界面徽标「7 个挂载」，磁贴「存储空间 24.2% 充足 /Plugin 可用 30.3 MB」 |
+| 接口安全校验 | 带同源 `Origin` 的 `POST /overview/api/format`：`/`、`/Plugin`、`/mnt` → 400「只能格式化挂载在 /mnt 下的 U 盘（系统分区与内部闪存不允许格式化）」；`/mnt/nope` → 400「挂载点不存在或 U 盘已拔出」；`fs=xfs` → 400「仅支持格式化为 ext4」；`GET /api/format` → 405 + `Allow: POST`；`GET /api/format/status` → idle；缺少 `Origin` → 宿主反代 403（证明来源校验生效） |
+| UI 交互 | 无控制台错误/4xx；点击按钮出现确认面板，未勾选确认禁用、勾选后启用；等待 3 秒定时刷新后勾选仍保留；点击取消后面板消失且未发送任何 `/api/format` 请求；`layout` 实测 checkbox 与文字横排（`flex-direction: row`） |
+| 宿主工具链 | 真机存在 `/bin/mkfs.ext4`（e2fsprogs 1.46.5，134,488 B，`-V` 正常）、busybox `mount/umount/sync`；`/proc/filesystems` 含 ext4，`/bin/mkfs.ext4` 对 `/tmp` 8 MB 临时镜像执行 `-F -q -L LBXTEST` 成功，`mount -t ext4 -o loop` 挂载成功并可读写文件，随后卸载清理成功（未触碰实有 U 盘） |
+| 未做 | 未对 `/mnt/usb1_1`（exfat，已用 278 GB / 931 GB）执行真实格式化，避免清空用户数据；后端成功/失败路径由新增 7 项单测以注入 fake runner 覆盖（含命令序列、卸载失败、挂载表仍占用、mkfs 失败、mount 失败、挂载校验失败、并发 409、缺工具/非 USB/系统分区拒绝） |
+
+**测试**：概览 `go test ./...` **27 项 PASS**（原 20 + 新 7）；运行环境 21 项 PASS、统一插件 9 项 PASS、子系统 20 项、文件管理/终端/定时任务单测全部 PASS；`go vet` 与 `gofmt -l` 干净。
+
+**产物**（仅 arm64 统一包 `zte/linuxbox/dist/linuxbox-arm64.rpkg`）：
+
+| 项 | 大小 / 值 |
+|---|---|
+| 原始二进制 | 12,583,072 B |
+| xz 压缩 | 4,765,440 B（37.9%） |
+| rpkg | **4,782,080 B（4.56 MiB）** |
+| sha256 | `4217ad5f77e97915dbf1de50f8293b0149ba8203aec5a95151323184d10e0598` |
+
+已通过 `POST /api/v1/rpkg/inspect?storage=internal` 预检并 `POST /api/v1/rpkg/install?storage=internal` 覆盖安装到真机，`state=running / healthy`，`package_sha256` 与上表一致；截图见 `ui-preview/zte-host-overview.png`、`zte-host-format-confirm.png`、`zte-host-format-checked.png`。

@@ -141,24 +141,33 @@ tmpfs /tmp tmpfs rw,nosuid,nodev 0 0
 
 func TestDiskMountList(t *testing.T) {
 	mounts := map[string]mountEntry{
-		"/":             {Device: "overlay", Mount: "/", FSType: "overlay"},
+		"/":             {Device: "/dev/root", Mount: "/", FSType: "jffs2"},
+		"/kmodule":      {Device: "/dev/loop0", Mount: "/kmodule", FSType: "squashfs"},
 		"/tmp":          {Device: "tmpfs", Mount: "/tmp", FSType: "tmpfs"},
+		"/var":          {Device: "tmpfs", Mount: "/var", FSType: "tmpfs"},
 		"/overlay":      {Device: "/dev/mmcblk0p2", Mount: "/overlay", FSType: "ext4"},
+		"/Plugin":       {Device: "/dev/mtdblock9", Mount: "/Plugin", FSType: "jffs2"},
+		"/usercfg":      {Device: "/dev/mtdblock3", Mount: "/usercfg", FSType: "jffs2"},
+		"/defcfg":       {Device: "/dev/mtdblock4", Mount: "/defcfg", FSType: "jffs2"},
 		"/mnt/usb1":     {Device: "/dev/sda1", Mount: "/mnt/usb1", FSType: "vfat"},
 		"/mnt/usb1/sub": {Device: "/dev/sda1", Mount: "/mnt/usb1/sub", FSType: "ext4"},
 		"/mnt/usb1/p":   {Device: "proc", Mount: "/mnt/usb1/p", FSType: "proc"},
 		"/mnt/router":   {Device: "overlay", Mount: "/mnt/router", FSType: "overlay"},
 		"/mnt/":         {Device: "dev", Mount: "/mnt/", FSType: "tmpfs"},
+		"/mnt":          {Device: "tmpfs", Mount: "/mnt", FSType: "tmpfs"},
 		"/other/mount":  {Device: "/dev/sdb1", Mount: "/other/mount", FSType: "ext4"},
 	}
 	got := diskMountList(mounts)
-	if len(got) != 4 {
-		t.Fatalf("diskMountList=%v", got)
+	want := []string{"/", "/Plugin", "/defcfg", "/other/mount", "/overlay", "/usercfg", "/tmp", "/mnt", "/mnt/usb1"}
+	if len(got) != len(want) {
+		t.Fatalf("diskMountList=%v want=%v", got, want)
 	}
-	if got[0] != "/" || got[1] != "/tmp" || got[2] != "/overlay" || got[3] != "/mnt/usb1" {
-		t.Fatalf("顺序或过滤错误: %v", got)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("顺序或过滤错误: got=%v want=%v", got, want)
+		}
 	}
-	// 仅有 / 在挂载表中 / 不存在时仍保留 /
+	// 挂载表中 / 不存在时仍保留 /
 	if got := diskMountList(map[string]mountEntry{}); len(got) != 1 || got[0] != "/" {
 		t.Fatalf("空挂载表应保留 /: %v", got)
 	}

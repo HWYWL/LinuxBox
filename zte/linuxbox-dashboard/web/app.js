@@ -26,7 +26,10 @@
     hostPlugins: null,
     hostCtx: null,
     hostDeadline: 0,
-    renderCount: 0
+    renderCount: 0,
+    fmt: null,
+    fmtTimer: 0,
+    noticeHoldUntil: 0
   };
 
   var DEFAULT_THRESHOLDS = { cpuWarnPct: 90, memWarnPct: 85, diskWarnPct: 90, tempWarnC: 75 };
@@ -130,9 +133,11 @@
     $('db-notice-text').textContent = String(msg || '');
     box.hidden = false;
     if (state.noticeTimer) { clearTimeout(state.noticeTimer); state.noticeTimer = 0; }
+    state.noticeHoldUntil = autoHideMs ? (Date.now() + autoHideMs) : 0;
     if (autoHideMs) {
       state.noticeTimer = setTimeout(function () {
         state.noticeTimer = 0;
+        state.noticeHoldUntil = 0;
         box.hidden = true;
       }, autoHideMs);
     }
@@ -142,6 +147,7 @@
     var box = $('db-notice');
     if (box) box.hidden = true;
     if (state.noticeTimer) { clearTimeout(state.noticeTimer); state.noticeTimer = 0; }
+    state.noticeHoldUntil = 0;
   }
 
   // ---------------- HTTP ----------------
@@ -494,19 +500,26 @@
       drawSparkEmptyCanvas('db-mem-spark');
     }
 
-    // 根目录存储
+    // 存储空间：根分区可写时看根分区，否则选剩余最多的可写闪存分区（如 /Plugin），避免只读根分区显示 100% 误导
     var disks = Array.isArray(snap.disks) ? snap.disks : [];
     var root = null;
-    for (var i = 0; i < disks.length; i++) { if (disks[i].mount === '/') { root = disks[i]; break; } }
-    if (!root && disks.length) root = disks[0];
+    var bestDisk = null;
+    for (var i = 0; i < disks.length; i++) {
+      var di = disks[i];
+      if (di.mount === '/') root = di;
+      if (di.totalBytes > 0 && !di.readOnly && !di.formattable && !/^\/mnt(\/|$)/.test(di.mount || '')) {
+        if (!bestDisk || (Number(di.availBytes) || 0) > (Number(bestDisk.availBytes) || 0)) bestDisk = di;
+      }
+    }
+    var primary = (root && !root.readOnly && (Number(root.availBytes) || 0) > 0) ? root : (bestDisk || root || disks[0] || null);
     var fill = $('db-disk-fill');
-    if (root && root.totalBytes > 0) {
-      var dPct = Number(root.usedPct) || 0;
+    if (primary && primary.totalBytes > 0) {
+      var dPct = Number(primary.usedPct) || 0;
       var lvDisk = levelOf(dPct, th.diskWarnPct, 75);
       setText('db-disk-val', dPct.toFixed(1));
-      setText('db-disk-sub', '已用 ' + fmtBytes(root.usedBytes) + ' / 共 ' + fmtBytes(root.totalBytes) + (root.readOnly ? ' · 只读' : ''));
-      setText('db-disk-note-left', (root.fsType || '挂载') + ' · ' + root.mount);
-      setText('db-disk-note-right', '可用 ' + fmtBytes(root.availBytes));
+      setText('db-disk-sub', '已用 ' + fmtBytes(primary.usedBytes) + ' / 共 ' + fmtBytes(primary.totalBytes) + (primary.readOnly ? ' · 只读' : ''));
+      setText('db-disk-note-left', (primary.fsType || '挂载') + ' · ' + primary.mount);
+      setText('db-disk-note-right', '可用 ' + fmtBytes(primary.availBytes));
       setPill('db-disk-pill', lvDisk, lvDisk === 'hot' ? '告急' : (lvDisk === 'warn' ? '偏高' : '充足'));
       setTileLevel('tile-disk', lvDisk);
       if (fill) {
@@ -670,10 +683,177 @@
 
   // ---------------- 渲染：存储挂载 ----------------
 
+  function fillFmtPanel(panel) {
+    var f = state.fmt;
+    if (!panel || !f) return;
+    clearNode(panel);
+    panel.className = 'db-fmt-panel' + (f.phase === 'error' ? ' is-error' : '');
+    if (f.phase === 'confirm') {
+      var warn = mk('div', 'db-fmt-warn');
+      warn.appendChild(mk('b', '', '危险操作：格式化会清空 ' + f.mount + '（' + (f.device || 'U 盘') + '）上的全部数据'));
+      warn.appendChild(mk('div', '', '当前文件系统 ' + (f.fsType || '未知') + '，已用 ' + fmtBytes(f.usedBytes) + ' / 共 ' + fmtBytes(f.totalBytes) +
+        '。格式化为 ext4 后原有文件无法恢复，完成后会重新挂载到原路径 ' + f.mount + '。'));
+      panel.appendChild(warn);
+      var lab = mk('label', 'db-fmt-check');
+      var cb = mk('input');
+      cb.type = 'checkbox';
+      cb.id = 'db-fmt-ok';
+      cb.checked = !!f.checked;
+      cb.addEventListener('change', function () {
+        f.checked = cb.checked;
+        var btn = $('db-fmt-confirm');
+        if (btn) btn.disabled = !f.checked;
+      });
+      lab.appendChild(cb);
+      lab.appendChild(mk('span', '', '我已了解数据会被全部清空，确认将该 U 盘格式化为 ext4'));
+      panel.appendChild(lab);
+      var actions = mk('div', 'db-fmt-actions');
+      var cancel = mk('button', 'db-fmt-cancel', '取消');
+      cancel.type = 'button';
+      cancel.addEventListener('click', closeFormatPanel);
+      var ok = mk('button', 'db-fmt-confirm', '确认格式化');
+      ok.type = 'button';
+      ok.id = 'db-fmt-confirm';
+      ok.disabled = !f.checked;
+      ok.addEventListener('click', confirmFormat);
+      actions.appendChild(cancel);
+      actions.appendChild(ok);
+      panel.appendChild(actions);
+    } else if (f.phase === 'running') {
+      var row = mk('div', 'db-fmt-progress');
+      row.appendChild(mk('span', 'db-fmt-spin'));
+      var txt = mk('div', 'db-fmt-progress-text');
+      txt.appendChild(mk('div', 'db-fmt-step', f.message || '正在格式化…'));
+      txt.appendChild(mk('div', 'db-fmt-sub', '格式化期间请勿拔出 U 盘或关闭页面'));
+      row.appendChild(txt);
+      panel.appendChild(row);
+    } else if (f.phase === 'error') {
+      panel.appendChild(mk('div', 'db-fmt-error', f.error || '格式化失败'));
+      var actions2 = mk('div', 'db-fmt-actions');
+      var close = mk('button', 'db-fmt-cancel', '关闭');
+      close.type = 'button';
+      close.addEventListener('click', closeFormatPanel);
+      actions2.appendChild(close);
+      panel.appendChild(actions2);
+    }
+  }
+
+  function updateFmtPanel() {
+    var panel = $('db-fmt-panel');
+    if (panel) fillFmtPanel(panel);
+  }
+
+  function openFormatPanel(d) {
+    if (state.fmt && (state.fmt.phase === 'confirm' || state.fmt.phase === 'running')) return;
+    state.fmt = {
+      mount: d.mount, device: d.device, fsType: d.fsType,
+      totalBytes: d.totalBytes, usedBytes: d.usedBytes,
+      phase: 'confirm', checked: false, step: 'prepare', message: '', error: ''
+    };
+    renderMounts();
+  }
+
+  function closeFormatPanel() {
+    if (state.fmtTimer) { clearTimeout(state.fmtTimer); state.fmtTimer = 0; }
+    state.fmt = null;
+    renderMounts();
+  }
+
+  function scheduleFmtPoll() {
+    if (state.fmtTimer) { clearTimeout(state.fmtTimer); state.fmtTimer = 0; }
+    state.fmtTimer = setTimeout(fmtPollOnce, 600);
+  }
+
+  function refreshAfterFormat() {
+    if (state.loading) { setTimeout(refreshAfterFormat, 300); return; }
+    manualRefresh();
+  }
+
+  function fmtPollOnce() {
+    state.fmtTimer = 0;
+    if (!state.fmt || state.fmt.phase !== 'running') return;
+    api('api/format/status').then(function (r) {
+      if (!state.fmt) return;
+      var st = (r && r.status) || {};
+      if (st.state === 'running') {
+        state.fmt.pollErrors = 0;
+        state.fmt.step = st.step || '';
+        state.fmt.message = st.message || '正在格式化…';
+        updateFmtPanel();
+        scheduleFmtPoll();
+      } else if (st.state === 'done') {
+        var mnt = state.fmt.mount;
+        state.fmt = null;
+        showNotice('已将 ' + mnt + ' 格式化为 ext4 并重新挂载', '', 6000);
+        if (state.timer) { clearTimeout(state.timer); state.timer = 0; }
+        refreshAfterFormat();
+      } else if (st.state === 'error') {
+        state.fmt.phase = 'error';
+        state.fmt.error = st.error || st.message || '格式化失败';
+        updateFmtPanel();
+      } else {
+        state.fmt.phase = 'error';
+        state.fmt.error = '未获取到格式化状态（任务可能已被中断）';
+        updateFmtPanel();
+      }
+    }).catch(function (e) {
+      if (!state.fmt) return;
+      state.fmt.pollErrors = (state.fmt.pollErrors || 0) + 1;
+      if (state.fmt.pollErrors <= 5) { scheduleFmtPoll(); return; }
+      state.fmt.phase = 'error';
+      state.fmt.error = '查询格式化状态失败：' + (e && e.message ? e.message : e);
+      updateFmtPanel();
+    });
+  }
+
+  function confirmFormat() {
+    var f = state.fmt;
+    if (!f || f.phase !== 'confirm' || !f.checked) return;
+    f.phase = 'running';
+    f.step = 'prepare';
+    f.message = '正在启动格式化…';
+    updateFmtPanel();
+    api('api/format', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mount: f.mount, fs: 'ext4' })
+    }).then(function (r) {
+      if (!state.fmt || state.fmt !== f) return;
+      var st = (r && r.status) || {};
+      if (st.state === 'done') {
+        var mnt = f.mount;
+        state.fmt = null;
+        showNotice('已将 ' + mnt + ' 格式化为 ext4 并重新挂载', '', 6000);
+        if (state.timer) { clearTimeout(state.timer); state.timer = 0; }
+        refreshAfterFormat();
+        return;
+      }
+      if (st.state === 'error') {
+        f.phase = 'error';
+        f.error = st.error || st.message || '格式化失败';
+        updateFmtPanel();
+        return;
+      }
+      f.message = st.message || '正在格式化…';
+      updateFmtPanel();
+      scheduleFmtPoll();
+    }).catch(function (e) {
+      if (!state.fmt || state.fmt !== f) return;
+      f.phase = 'error';
+      f.error = '启动格式化失败：' + (e && e.message ? e.message : e);
+      updateFmtPanel();
+    });
+  }
+
   function renderMounts() {
     var snap = state.snap;
     var box = $('db-mounts');
     if (!box || !snap) return;
+    // 确认面板/进度展示期间不重建列表，避免定时刷新清掉勾选状态与进度
+    if (state.fmt && $('db-fmt-panel')) {
+      updateFmtPanel();
+      return;
+    }
     var disks = Array.isArray(snap.disks) ? snap.disks : [];
     var th = thresholds();
     clearNode(box);
@@ -691,6 +871,13 @@
       head.appendChild(mk('span', 'db-mount-path', d.mount || '—'));
       head.appendChild(mk('span', 'db-mount-meta',
         (d.fsType || '未知文件系统') + ' · ' + pct.toFixed(1) + '%' + (d.readOnly ? ' · 只读' : '')));
+      if (d.formattable) {
+        var fbtn = mk('button', 'db-fmt-btn', '格式化为 ext4');
+        fbtn.type = 'button';
+        fbtn.title = '清空该 U 盘全部数据并格式化为 ext4，完成后重新挂载到原路径';
+        fbtn.addEventListener('click', function () { openFormatPanel(d); });
+        head.appendChild(fbtn);
+      }
       wrap.appendChild(head);
       var bar = mk('div', 'db-bar');
       var fill = mk('i', lv === 'ok' ? '' : lv, '');
@@ -701,6 +888,12 @@
       val.appendChild(mk('span', '', '已用 ' + fmtBytes(d.usedBytes) + ' / 共 ' + fmtBytes(d.totalBytes)));
       val.appendChild(mk('span', 'db-mount-pct', '可用 ' + fmtBytes(d.availBytes)));
       wrap.appendChild(val);
+      if (state.fmt && state.fmt.mount === d.mount) {
+        var panel = mk('div', 'db-fmt-panel');
+        panel.id = 'db-fmt-panel';
+        fillFmtPanel(panel);
+        wrap.appendChild(panel);
+      }
       box.appendChild(wrap);
     });
   }
@@ -1075,7 +1268,7 @@
       .then(function (data) {
         if (!data || !data.snapshot) throw new Error('响应格式异常');
         applyOverview(data);
-        hideNotice();
+        if (Date.now() > state.noticeHoldUntil) hideNotice();
         afterLoad();
       })
       .catch(function (err) {
@@ -1092,7 +1285,7 @@
       .then(function (data) {
         if (!data || !data.snapshot) throw new Error('响应格式异常');
         applyOverview(data);
-        hideNotice();
+        if (Date.now() > state.noticeHoldUntil) hideNotice();
         state.hostDeadline = 0;
         afterLoad();
       })

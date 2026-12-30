@@ -19,10 +19,11 @@ var webAssets embed.FS
 
 // Server 承载概览页的 HTTP 接口与内嵌前端。
 type Server struct {
-	cfg     Config
-	col     *Collector
-	web     fs.FS
-	started time.Time
+	cfg       Config
+	col       *Collector
+	web       fs.FS
+	started   time.Time
+	formatter *formatManager
 }
 
 func NewServer(cfg Config, col *Collector) *Server {
@@ -30,7 +31,7 @@ func NewServer(cfg Config, col *Collector) *Server {
 	if err != nil {
 		panic(err)
 	}
-	return &Server{cfg: cfg, col: col, web: sub, started: time.Now()}
+	return &Server{cfg: cfg, col: col, web: sub, started: time.Now(), formatter: newFormatManager()}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -40,6 +41,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/overview", s.handleOverview)
 	mux.HandleFunc("POST /api/refresh", s.handleRefresh)
 	mux.HandleFunc("GET /api/refresh", s.handleRefreshMethodNotAllowed)
+	mux.HandleFunc("POST /api/format", s.handleFormat)
+	mux.HandleFunc("GET /api/format", methodNotAllowedFormat)
+	mux.HandleFunc("GET /api/format/status", s.handleFormatStatus)
 	mux.HandleFunc("GET /", s.handleStatic)
 	return s.withLogging(mux)
 }
@@ -210,4 +214,9 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	_, _ = w.Write(data)
+}
+
+func methodNotAllowedFormat(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Allow", "POST")
+	writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "请使用 POST /api/format")
 }

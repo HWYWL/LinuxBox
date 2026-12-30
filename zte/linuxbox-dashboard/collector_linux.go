@@ -74,14 +74,15 @@ func readDisks(mounts map[string]mountEntry) []DiskStat {
 		}
 		me := mounts[mnt]
 		out = append(out, DiskStat{
-			Mount:      mnt,
-			FSType:     me.FSType,
-			Device:     me.Device,
-			TotalBytes: total,
-			UsedBytes:  used,
-			AvailBytes: avail,
-			UsedPct:    pct,
-			ReadOnly:   me.ReadOnly,
+			Mount:       mnt,
+			FSType:      me.FSType,
+			Device:      me.Device,
+			TotalBytes:  total,
+			UsedBytes:   used,
+			AvailBytes:  avail,
+			UsedPct:     pct,
+			ReadOnly:    me.ReadOnly,
+			Formattable: isFormatCandidate(mnt, me.Device, "/sys"),
 		})
 	}
 	return out

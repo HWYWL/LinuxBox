@@ -34,14 +34,15 @@ type MemStat struct {
 
 // DiskStat 为一个挂载点的容量使用情况。
 type DiskStat struct {
-	Mount      string  `json:"mount"`
-	FSType     string  `json:"fsType"`
-	Device     string  `json:"device"`
-	TotalBytes uint64  `json:"totalBytes"`
-	UsedBytes  uint64  `json:"usedBytes"`
-	AvailBytes uint64  `json:"availBytes"`
-	UsedPct    float64 `json:"usedPct"`
-	ReadOnly   bool    `json:"readOnly"`
+	Mount       string  `json:"mount"`
+	FSType      string  `json:"fsType"`
+	Device      string  `json:"device"`
+	TotalBytes  uint64  `json:"totalBytes"`
+	UsedBytes   uint64  `json:"usedBytes"`
+	AvailBytes  uint64  `json:"availBytes"`
+	UsedPct     float64 `json:"usedPct"`
+	ReadOnly    bool    `json:"readOnly"`
+	Formattable bool    `json:"formattable,omitempty"` // 可通过本插件格式化为 ext4 的 USB 外接存储
 }
 
 // IfaceStat 为单个网络接口的累计字节与当前速率（字节/秒）。
@@ -369,28 +370,57 @@ var pseudoFSTypes = map[string]bool{
 	"rpc_pipefs": true, "binfmt_misc": true, "efivarfs": true,
 }
 
-// diskMountList 从候选挂载点与实际挂载表中挑出要展示的挂载点：
-// 固定候选只保留真实挂载（/ 始终保留），并补充 /mnt 下的真实外置存储挂载。
+// diskMountList 从挂载表中挑出要展示的存储挂载点：
+//   - / 始终保留；
+//   - 真实块设备上的本地文件系统（如闪存 /Plugin、/usercfg、/defcfg，或 eMMC 数据分区）全部展示；
+//   - 固定候选中的内存挂载（/tmp 等）按需保留；
+//   - 补充 /mnt 下一层的真实外置存储挂载，跳过嵌套挂载与伪文件系统。
 func diskMountList(mounts map[string]mountEntry) []string {
 	out := []string{}
 	seen := map[string]bool{}
-	for _, mnt := range diskCandidates {
-		if mnt != "/" {
-			if _, ok := mounts[mnt]; !ok {
-				continue
-			}
-		}
+	add := func(mnt string) {
 		if !seen[mnt] {
-			out = append(out, mnt)
 			seen[mnt] = true
+			out = append(out, mnt)
 		}
 	}
+	add("/")
+	// 真实块设备挂载（闪存分区、eMMC 数据分区等）；/mnt/* 外置存储稍后追加。
+	blocks := []string{}
+	for mnt, me := range mounts {
+		if mnt == "/" || seen[mnt] {
+			continue
+		}
+		if !strings.HasPrefix(me.Device, "/dev/") {
+			continue
+		}
+		if pseudoFSTypes[strings.ToLower(me.FSType)] {
+			continue
+		}
+		if strings.HasPrefix(mnt, "/mnt/") {
+			continue
+		}
+		blocks = append(blocks, mnt)
+	}
+	sort.Strings(blocks)
+	for _, mnt := range blocks {
+		add(mnt)
+	}
+	// 固定候选（/tmp 等内存挂载）。
+	for _, mnt := range diskCandidates {
+		if mnt == "/" {
+			continue
+		}
+		if _, ok := mounts[mnt]; ok {
+			add(mnt)
+		}
+	}
+	// /mnt 下一层的外置存储挂载（如 /mnt/usb1_1）。
 	extra := []string{}
 	for mnt, me := range mounts {
 		if seen[mnt] || !strings.HasPrefix(mnt, "/mnt/") {
 			continue
 		}
-		// 只补充 /mnt 下一层的挂载点（如 /mnt/sda1、/mnt/mmcblk0p6），跳过容器嵌套挂载
 		if rest := strings.TrimPrefix(mnt, "/mnt/"); rest == "" || strings.Contains(rest, "/") {
 			continue
 		}
@@ -400,7 +430,10 @@ func diskMountList(mounts map[string]mountEntry) []string {
 		extra = append(extra, mnt)
 	}
 	sort.Strings(extra)
-	return append(out, extra...)
+	for _, mnt := range extra {
+		add(mnt)
+	}
+	return out
 }
 
 // parseProcStat 解析 /proc/<pid>/stat（含含空格或括号的 comm）。

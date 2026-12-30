@@ -302,7 +302,7 @@
     var cur = selEl ? selEl.value : '';
     (state.disks || []).forEach(function (d) {
       if (d.path === cur && d.exec === false) {
-        warn = ' · 警告：该磁盘不支持执行程序（noexec 或未保留执行权限），安装后的运行时无法运行，请改用可执行的数据盘或调整挂载选项';
+        warn = ' · 警告：该磁盘不支持执行程序（noexec 或未保留执行权限），安装后的运行时无法运行，请改用可执行的数据盘、调整挂载选项，或到「概览 → 存储挂载」将该 U 盘格式化为 ext4';
       }
     });
     el.textContent = '将安装到 ' + state.path + warn;
