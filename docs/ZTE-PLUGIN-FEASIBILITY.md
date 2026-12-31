@@ -1065,3 +1065,27 @@
 | 版本与发布 | `manifest.revision` 递增为 **2**（version 仍 1.3.0）；重签 rpkg 6,113,280 B，sha256 `54832b5de12adcc7fdea699f20fcc68f71cccab6de7e9302a2df43adefdafcaf`（raw 14,221,472 B，xz 6,100,760 B 42.9%）；`verify_rpkg.py` → `verified`、`revision: 2`；Release `v1.3.0` 资产与正文已替换；真机 `inspect`/`install` 200，模块运行中、Ubuntu 26.04.1 子系统继续运行（192.168.5.3） |
 
 **说明**：仅 `SoC` 一路温度（原厂未暴露其它 thermal zone）；若未来固件提供标准 thermal/hwmon 仍优先使用标准接口。
+
+### 8.36 版本号调整为 v1.3.1（revision 3）
+
+**背景**（2026-12-31 用户要求）：已上架的版本改为 **v1.3.1**。
+
+**修改**：
+
+| 位置 | 变更 |
+|---|---|
+| `zte/linuxbox/manifest.json`、独立仓库 `manifest.json` | `version` 1.3.0 → **1.3.1**；`revision` 2 → **3**（严格递增，保证市场识别为更新） |
+| `zte/linuxbox/main.go`、`zte/linuxbox/web/index.html` | `buildVersion` 与壳页版本徽标、静态资源查询串改为 `1.3.1` |
+| 主仓库 `zte/linuxbox/README.md`、独立仓库 `README.md` / `RELEASE.md` | 当前版本号、产物哈希与发布说明同步为 v1.3.1 |
+| 构建与签名 | 重新 `python build.py`（Ed25519 签名，公钥 / publisher 不变） |
+
+**产物**：raw 14,221,472 B；xz 6,099,452 B（42.9%）；`linuxbox-arm64.rpkg` **6,113,280 B（5.83 MiB）**，sha256 `eb2910daa5669c069b9d068174bc0163283fa57324c1aced53696359d74d368a`（替代 §8.35 的 `54832b5d…`）；`linuxbox.pub` 80 B（不变）。
+
+**验证**：
+
+| 项 | 结果 |
+|---|---|
+| 官方验签 | `verify_rpkg.py --in linuxbox-arm64.rpkg --pub linuxbox.pub` → `signature_status: verified`、`version: 1.3.1`、`revision: 3`、`publisher: 50adf41f…`、`package_sha256: eb2910da…`、`expanded_bytes: 6,106,782` |
+| 单测 | 统一插件 `go test ./...` PASS |
+| 发布 | 独立仓库提交并推送 `main`；GitHub Release `v1.3.1`（非 Draft / 非 Pre-release）上传 rpkg / pub / SHA256SUMS，旧 `v1.3.0` Release 与 tag 移除 |
+| 真机 | 部署 v1.3.1 包后 `inspect`/`install` 200，模块运行中，壳页版本徽标 `v1.3.1`，概览温度仍为 `SoC 58–59 °C`，子系统（Ubuntu 26.04.1，192.168.5.3）继续运行 |

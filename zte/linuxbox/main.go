@@ -13,7 +13,7 @@ import (
 )
 
 // buildVersion 由构建脚本通过 -ldflags "-X main.buildVersion=..." 注入。
-var buildVersion = "1.3.0"
+var buildVersion = "1.3.1"
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
