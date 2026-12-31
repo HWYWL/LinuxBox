@@ -1029,3 +1029,22 @@
 | 真机部署 | 新包 `inspect` / `install` 200，manifest.description 已为新文案；模块运行中、`hostfix.installed=true`，Ubuntu 26.04.1 子系统继续运行（192.168.5.3） |
 
 **产物**：raw 14,221,472 B；xz 6,098,732 B（42.9%）；`linuxbox-arm64.rpkg` **6,113,280 B（5.83 MiB）**，sha256 `8820be2398a4ff1d6d3d2aaaf32be15d54c6f3a48b05f3c216458b0559eb7c55`（替代 §8.32 的 `159bf582…`）；`linuxbox.pub` 80 B（公钥与 publisher 不变）；`SHA256SUMS.txt` 更新。独立仓库提交 `c8ef792`，主仓库同步提交。
+
+### 8.34 市场卡片简介再次精简为方案 C（两行完整显示）
+
+**背景**：§8.33 的简介仍超两行，第二行末尾被省略号截断（用户截图反馈），要求简写、只保留重要信息，先看草稿再发布。给出 A/B/C 三版及显示宽度估算（卡片两行可见容量约 76 单位，当前 142），用户选定 **C**。
+
+**最终文案**（GitHub 仓库 `description`、`manifest.description`、独立仓库 `manifest.json` 同步）：
+
+> 一键安装 Python/Node.js 等运行环境与 Ubuntu/Alpine 等 Linux 子系统。
+
+**验证**：
+
+| 项 | 结果 |
+|---|---|
+| 真机市场卡片（Playwright 2x） | `.rpkg-desc` 文本与文案完全一致；`clientHeight=40`、`scrollHeight=40`（两行 `line-height: 20.15px`），**无溢出、无省略号**；控制台 0 错误；截图 `ui-preview/zte-host-market-card.png` |
+| 重新签名 | raw 14,221,472 B；xz 6,098,328 B（42.9%）；rpkg **6,113,280 B**，sha256 `7eb67dcb5f0d308580a15c4bf4f245d5f8bbc40790ef1f13fc28b7ad455e0369`；`verify_rpkg.py` → `verified`，publisher/公钥不变 |
+| Release `v1.3.0` | 原地替换 rpkg / SHA256SUMS / pub，非 Draft/Pre-release，附件大小不变 |
+| 真机部署 | `inspect` / `install` 200，manifest.description 为方案 C；模块运行中、`hostfix.installed=true`，Ubuntu 26.04.1 子系统继续运行（192.168.5.3） |
+
+独立仓库提交 `661f934`；主仓库同步提交。
