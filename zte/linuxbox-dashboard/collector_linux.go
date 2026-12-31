@@ -123,6 +123,15 @@ func readTemps() []TempSensor {
 			}
 		}
 	}
+	// 部分中兴原厂固件（如 ZX279133 / 星云 MAX）不注册 thermal / hwmon，
+	// 而是通过 /proc/tempsensor 暴露 SoC 温度（文本里的 "temper value: 59"）。
+	if len(out) == 0 {
+		if b, err := os.ReadFile("/proc/tempsensor"); err == nil {
+			if v, ok := parseProcTempSensor(string(b)); ok {
+				out = append(out, TempSensor{Name: "SoC", Source: "proc", TempC: v})
+			}
+		}
+	}
 	return out
 }
 

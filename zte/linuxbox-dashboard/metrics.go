@@ -480,6 +480,30 @@ func parseTempRaw(raw string) (float64, bool) {
 	return round1(v), true
 }
 
+// parseProcTempSensor 从中兴原厂 /proc/tempsensor 文本中解析 SoC 温度。
+// 真机样例（ZX279133）："power:on ... temper value: 59\ntemper dout: 470 (0x1d6) ..."，
+// 仅接受 "temper value" / "temperature" / "temp" 键，避免把 "temper dout" 误当温度。
+func parseProcTempSensor(text string) (float64, bool) {
+	for _, line := range strings.Split(text, "\n") {
+		idx := strings.IndexByte(line, ':')
+		if idx <= 0 {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(line[:idx]))
+		if key != "temper value" && key != "temperature" && key != "temp" {
+			continue
+		}
+		val := strings.TrimSpace(line[idx+1:])
+		if f := strings.Fields(val); len(f) > 0 {
+			val = strings.TrimRight(f[0], "°Cc")
+		}
+		if v, ok := parseTempRaw(val); ok {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
 // sortSensors 按温度从高到低排序（同温按名称），保证输出稳定。
 func sortSensors(list []TempSensor) {
 	sort.Slice(list, func(i, j int) bool {

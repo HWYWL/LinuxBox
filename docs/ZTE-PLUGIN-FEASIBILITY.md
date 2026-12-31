@@ -1048,3 +1048,20 @@
 | 真机部署 | `inspect` / `install` 200，manifest.description 为方案 C；模块运行中、`hostfix.installed=true`，Ubuntu 26.04.1 子系统继续运行（192.168.5.3） |
 
 独立仓库提交 `661f934`；主仓库同步提交。
+
+### 8.35 概览温度不再显示「无传感器」：回退读取中兴原厂 `/proc/tempsensor`
+
+**背景**（2026-12-31 用户截图）：星云 MAX 概览「温度」磁贴显示 `—°C`、`未检测到温度传感器`，用户询问是否真的无法获取。排查发现该固件**没有注册 `/sys/class/thermal` 与 `/sys/class/hwmon`**（`ls` 均为 No such file or directory），但内核提供 **`/proc/tempsensor`**，内容含 `temper value: 59`（同时还有 `temper dout / voltage / svt / hvt / lvt` 等电压与工艺角信息），多次读取在 **58–59 °C** 间变化。
+
+**实现**（`zte/linuxbox-dashboard`）：`readTemps()` 在原 thermal / hwmon 采集后，若仍无任何传感器则读取 `/proc/tempsensor`，用新增的 `parseProcTempSensor()` 解析 `temper value`（仅匹配 `temper value` / `temperature` / `temp` 键，忽略 `temper dout`，支持小数、负数、`°C`/`C` 后缀，复用 `parseTempRaw` 的 −50–200 °C 合法范围校验），生成 `{name:"SoC", source:"proc", tempC:58}`；无需改前端与接口，卡片/传感器列表/趋势历史自动生效。
+
+**验证**：
+
+| 项 | 结果 |
+|---|---|
+| 单测 | 新增 `TestParseProcTempSensor`（真机样例、大小写与空格、小数、负数、单位后缀、空值、`temper dout` 不误判）；概览模块 `go test ./...` **28 项 PASS**，`gofmt` / `go vet` / arm64 vet 干净 |
+| 真机接口 | `GET /rpkg-ui/linuxbox/overview/api/overview` → `temp: {"maxC":58,"sensor":"SoC","sensors":[{"name":"SoC","source":"proc","tempC":58}]}`；历史点 `temp` 随采样记录（58–59） |
+| 真机页面（Playwright） | 温度磁贴 `59.0 °C`、副标题 `SoC`、状态徽标「正常」；「温度传感器」面板列出 `SoC 59.0°C`；「无传感器 / 未检测到温度传感器」不再出现；控制台 0 错误；截图 `ui-preview/zte-host-overview-temp.png` |
+| 版本与发布 | `manifest.revision` 递增为 **2**（version 仍 1.3.0）；重签 rpkg 6,113,280 B，sha256 `54832b5de12adcc7fdea699f20fcc68f71cccab6de7e9302a2df43adefdafcaf`（raw 14,221,472 B，xz 6,100,760 B 42.9%）；`verify_rpkg.py` → `verified`、`revision: 2`；Release `v1.3.0` 资产与正文已替换；真机 `inspect`/`install` 200，模块运行中、Ubuntu 26.04.1 子系统继续运行（192.168.5.3） |
+
+**说明**：仅 `SoC` 一路温度（原厂未暴露其它 thermal zone）；若未来固件提供标准 thermal/hwmon 仍优先使用标准接口。

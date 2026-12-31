@@ -3,7 +3,7 @@
   "id": "linuxbox",
   "name": "LinuxBox",
   "version": "1.3.0",
-  "revision": 1,
+  "revision": 2,
   "min_host_version": "2.1.0",
   "description": "一键安装 Python/Node.js 等运行环境与 Ubuntu/Alpine 等 Linux 子系统。",
   "icon": "assets/icon.svg",

@@ -218,6 +218,35 @@ func TestParseTempRaw(t *testing.T) {
 	}
 }
 
+func TestParseProcTempSensor(t *testing.T) {
+	real := "power:on\n\nvoltage:890 (mV)\n\nsvt:477\n\nhvt:331\n\nlvt:630\n\ntemper value: 59\ntemper dout: 470 (0x1d6)\n\nefuse T sensor trim: 8 (0x8)\n"
+	got, ok := parseProcTempSensor(real)
+	if !ok || got != 59 {
+		t.Fatalf("真机样例: got (%v,%v), want (59,true)", got, ok)
+	}
+	cases := []struct {
+		in   string
+		want float64
+		ok   bool
+	}{
+		{"temper value: 58\n", 58, true},
+		{"Temper Value : 61.5\n", 61.5, true},
+		{"temperature: 47°C\n", 47, true},
+		{"temp: -5\n", -5, true},
+		{"temper value: 61 C\n", 61, true},
+		{"temper value: \n", 0, false},
+		{"temper dout: 470 (0x1d6)\ntemper value: abc\n", 0, false}, // 不能把 temper dout 当温度
+		{"temper dout: 470 (0x1d6)\n", 0, false},
+		{"", 0, false},
+	}
+	for _, c := range cases {
+		got, ok := parseProcTempSensor(c.in)
+		if ok != c.ok || (ok && got != c.want) {
+			t.Fatalf("parseProcTempSensor(%q)=(%v,%v), want (%v,%v)", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
 func TestParseOSReleaseCPUModel(t *testing.T) {
 	rel := "NAME=\"ImmortalWrt\"\nPRETTY_NAME=\"ImmortalWrt 25.12.0 r1234\"\nID=immortalwrt\n"
 	if got := parseOSRelease(rel); got != "ImmortalWrt 25.12.0 r1234" {
